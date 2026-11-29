@@ -256,6 +256,11 @@ begin
     for v_rsvp in
       select r.user_id
       from public.cw_crew_event_rsvps r
+      join public.cw_conversation_members m
+        on m.conversation_id = v_event.conversation_id
+       and m.user_id = r.user_id
+       and m.status = 'active'
+       and m.left_at is null
       where r.event_id = v_event.id and r.status = 'in'
     loop
       v_kind := case
