@@ -151,7 +151,7 @@ begin
     end loop;
   end if;
 
-  insert into public.cw_profiles as p (
+  insert into public.cw_profiles (
     id, display_name, friend_code, gym, location, stance, weight_class, tagline, avatar,
     level, level_name, xp, streak, longest_streak, sessions, total_minutes, total_rounds,
     week_minutes, week_days, last30, updated_at
@@ -190,8 +190,11 @@ begin
     week_minutes = excluded.week_minutes,
     week_days = excluded.week_days,
     last30 = excluded.last30,
-    updated_at = now()
-  returning to_jsonb(p) into v_profile;
+    updated_at = now();
+
+  select to_jsonb(p) into v_profile
+  from public.cw_profiles p
+  where p.id = v_uid;
 
   return v_profile;
 end;

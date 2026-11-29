@@ -101,9 +101,13 @@ function mapNotification(raw: Record<string, unknown>): CircleNotification {
   return {
     id: String(raw.id ?? ''),
     type: raw.type === 'friend_accepted' ? 'friend_accepted' : 'friend_request',
-    actorId: raw.actorId ? String(raw.actorId) : undefined,
-    actorName: String(raw.actorName ?? 'Athlete').slice(0, 40),
-    friendshipId: raw.friendshipId ? String(raw.friendshipId) : undefined,
+    actorId:
+      raw.actorId != null || raw.actor_id != null ? String(raw.actorId ?? raw.actor_id) : undefined,
+    actorName: String(raw.actorName ?? raw.actor_name ?? 'Athlete').slice(0, 40),
+    friendshipId:
+      raw.friendshipId != null || raw.friendship_id != null
+        ? String(raw.friendshipId ?? raw.friendship_id)
+        : undefined,
     read: Boolean(raw.read),
     createdAt: String(raw.createdAt ?? raw.created_at ?? new Date().toISOString()),
   };
@@ -254,14 +258,18 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     ) {
       const latest = next.notifications.find((n) => !n.read);
       if (latest) {
-        new Notification('CORNERWORK Circle', {
-          body:
-            latest.type === 'friend_accepted'
-              ? `${latest.actorName} accepted your friend request.`
-              : `${latest.actorName || 'Someone'} wants to join your Circle.`,
-          icon: new URL('icons/icon-192.png', window.location.href).href,
-          tag: latest.id,
-        });
+        try {
+          new Notification('CORNERWORK Circle', {
+            body:
+              latest.type === 'friend_accepted'
+                ? `${latest.actorName} accepted your friend request.`
+                : `${latest.actorName || 'Someone'} wants to join your Circle.`,
+            icon: new URL('icons/icon-192.png', window.location.href).href,
+            tag: latest.id,
+          });
+        } catch {
+          /* some browsers expose Notification but refuse constructing one */
+        }
       }
     }
     lastUnread.current = next.unread;
@@ -411,7 +419,11 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const enableAlerts = useCallback(async (): Promise<NotificationPermission | 'unsupported'> => {
     if (typeof Notification === 'undefined') return 'unsupported';
     if (Notification.permission === 'granted') return 'granted';
-    return Notification.requestPermission();
+    try {
+      return await Notification.requestPermission();
+    } catch {
+      return Notification.permission;
+    }
   }, []);
 
   const value = useMemo<SocialValue>(

@@ -23,7 +23,7 @@ The app runs standalone after installation and keeps working without a connectio
 - Week planner: goal, level, training days and session length → a seven-day plan with rest days
 - Calendar for classes, gym sessions, roadwork and other commitments
 - Circle: mutual friend requests by code or invite link, request badges and shared progress cards
-- Progress, check-ins, rivals and custom workouts
+- Progress, check-ins, older saved cards and custom workouts
 
 ## Development
 

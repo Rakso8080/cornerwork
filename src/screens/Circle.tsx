@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { CircleNotification, CircleProfile, CircleRequest, Rival } from '../types';
 import { useStore } from '../lib/store';
 import { circleInviteLink, socialConfigured, useSocial } from '../lib/social';
@@ -84,17 +84,13 @@ export default function Circle({
     initialCode && initialCode.startsWith('CW1.') ? decodeSnapshot(initialCode) : null,
   );
   const [showLegacy, setShowLegacy] = useState(false);
-  const markedRead = useRef(false);
 
   useEffect(() => {
     if (initialCode && !initialCode.startsWith('CW1.')) setCodeInput(initialCode);
   }, [initialCode]);
 
   useEffect(() => {
-    if (social.unread > 0 && !markedRead.current) {
-      markedRead.current = true;
-      void social.markRead();
-    }
+    if (social.unread > 0) void social.markRead();
   }, [social.markRead, social.unread]);
 
   const me = social.me;
@@ -225,6 +221,16 @@ export default function Circle({
         <section className="card circle-error">
           <span className="eyebrow accent-text">Circle needs attention</span>
           <p className="small">{social.error}</p>
+          <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => void social.refresh()}>
+            Try again
+          </button>
+        </section>
+      )}
+
+      {!social.loading && !me && !social.error && (
+        <section className="card circle-error">
+          <span className="eyebrow accent-text">Circle is not ready</span>
+          <p className="small">Refresh to start your Circle card.</p>
           <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => void social.refresh()}>
             Try again
           </button>
