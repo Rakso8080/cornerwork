@@ -14,6 +14,7 @@ import type {
   ConversationSummary,
   CrewEvent,
   CrewInvite,
+  GymPresence,
 } from '../types';
 import { useStore } from './store';
 import { snapshotForState } from './share';
@@ -377,6 +378,11 @@ interface SocialValue {
     location?: string,
   ) => Promise<{ ok: boolean; message: string }>;
   setCrewRsvp: (eventId: string, status: 'in' | 'maybe' | 'out') => Promise<{ ok: boolean; message: string }>;
+  loadPresence: () => Promise<GymPresence[]>;
+  setPresence: (gym: string, minutes: number) => Promise<{ ok: boolean; message: string }>;
+  clearPresence: () => Promise<{ ok: boolean; message: string }>;
+  getCrewCode: (conversationId: string) => Promise<{ ok: boolean; message: string; code?: string }>;
+  joinCrewCode: (code: string) => Promise<{ ok: boolean; message: string; conversationId?: string }>;
   createCrew: (input: {
     name: string;
     description?: string;
@@ -851,6 +857,73 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     [session],
   );
 
+  const loadPresence = useCallback(async () => {
+    if (!client || !session) return [];
+    const { data: result, error: rpcError } = await client.rpc('cw_get_presence');
+    if (rpcError) throw new Error(friendlyError(rpcError));
+    return Array.isArray(result) ? (result as GymPresence[]) : [];
+  }, [session]);
+
+  const setPresence = useCallback(
+    async (gym: string, minutes: number) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { error: rpcError } = await client.rpc('cw_set_presence', {
+        p_gym: gym || null,
+        p_minutes: minutes,
+      });
+      return rpcError
+        ? { ok: false, message: friendlyError(rpcError) }
+        : { ok: true, message: 'Your Circle can see you are at the gym.' };
+    },
+    [session],
+  );
+
+  const clearPresence = useCallback(async () => {
+    if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+    const { error: rpcError } = await client.rpc('cw_clear_presence');
+    return rpcError
+      ? { ok: false, message: friendlyError(rpcError) }
+      : { ok: true, message: 'Presence turned off.' };
+  }, [session]);
+
+  const getCrewCode = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_get_crew_code', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string; code?: string };
+      if (value.status === 'ok' && value.code) return { ok: true, message: '', code: value.code };
+      return { ok: false, message: 'Only the crew owner can share the crew QR.' };
+    },
+    [session],
+  );
+
+  const joinCrewCode = useCallback(
+    async (code: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_join_crew_by_code', {
+        p_code: code.trim().toUpperCase(),
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string; conversationId?: string };
+      if ((value.status === 'joined' || value.status === 'already_member') && value.conversationId) {
+        await refreshConversations().catch(() => undefined);
+        return {
+          ok: true,
+          message: value.status === 'joined' ? 'Joined the crew.' : 'You are already in this crew.',
+          conversationId: value.conversationId,
+        };
+      }
+      if (value.status === 'full') return { ok: false, message: 'That crew is full.' };
+      if (value.status === 'not_found') return { ok: false, message: 'That crew QR is no longer valid.' };
+      if (value.status === 'blocked') return { ok: false, message: 'That crew cannot be joined from this account.' };
+      return { ok: false, message: 'That crew could not be joined.' };
+    },
+    [refreshConversations, session],
+  );
+
   const saveAccount = useCallback(
     async (email: string, password: string) => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
@@ -1151,6 +1224,11 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       loadCrewEvents,
       createCrewEvent,
       setCrewRsvp,
+      loadPresence,
+      setPresence,
+      clearPresence,
+      getCrewCode,
+      joinCrewCode,
       setConversationMuted,
       saveAccount,
       signInAccount,
@@ -1175,6 +1253,11 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       loadCrewEvents,
       createCrewEvent,
       setCrewRsvp,
+      loadPresence,
+      setPresence,
+      clearPresence,
+      getCrewCode,
+      joinCrewCode,
       markConversationRead,
       markRead,
       openDirect,

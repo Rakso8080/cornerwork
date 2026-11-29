@@ -6,6 +6,7 @@ import type {
   CircleRequest,
   ConversationSummary,
   CrewInvite,
+  GymPresence,
   Rival,
 } from '../types';
 import { useStore } from '../lib/store';
@@ -68,6 +69,11 @@ function subtitle(profile: CircleProfile) {
   return [profile.gym, profile.levelName].filter(Boolean).join(' · ') || `Level ${profile.level}`;
 }
 
+function crewCodeFromQr(value: string) {
+  const match = value.trim().match(/CWCREW:([A-Z0-9]{6,12})/i);
+  return match?.[1]?.toUpperCase() ?? null;
+}
+
 function notificationText(notification: CircleNotification) {
   switch (notification.type) {
     case 'friend_accepted':
@@ -126,6 +132,8 @@ export default function Circle({
     initialCode && initialCode.startsWith('CW1.') ? decodeSnapshot(initialCode) : null,
   );
   const [showLegacy, setShowLegacy] = useState(false);
+  const [presence, setPresence] = useState<GymPresence[]>([]);
+  const [presenceBusy, setPresenceBusy] = useState(false);
 
   useEffect(() => {
     if (initialCode && !initialCode.startsWith('CW1.')) setCodeInput(initialCode);
@@ -136,6 +144,39 @@ export default function Circle({
   }, [social.markRead, social.unread]);
 
   const me = social.me;
+
+  const refreshPresence = async () => {
+    try {
+      setPresence(await social.loadPresence());
+    } catch {
+      setPresence([]);
+    }
+  };
+
+  useEffect(() => {
+    if (!me) return;
+    void refreshPresence();
+    const timer = window.setInterval(() => void refreshPresence(), 60000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [me?.id]);
+
+  const checkIn = async (minutes: number) => {
+    setPresenceBusy(true);
+    const result = await social.setPresence(state.athlete.gym ?? '', minutes);
+    setPresenceBusy(false);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) await refreshPresence();
+  };
+
+  const checkOut = async () => {
+    setPresenceBusy(true);
+    const result = await social.clearPresence();
+    setPresenceBusy(false);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) await refreshPresence();
+  };
+
   const ownStats = useMemo(
     () => [
       { label: 'min this week', value: me?.weekMinutes ?? 0 },
@@ -357,6 +398,17 @@ export default function Circle({
       )}
 
       {tab === 'friends' && me && (
+        <PresenceCard
+          me={me}
+          friends={social.friends}
+          presence={presence}
+          busy={presenceBusy}
+          onCheckIn={(minutes) => void checkIn(minutes)}
+          onCheckOut={() => void checkOut()}
+        />
+      )}
+
+      {tab === 'friends' && me && (
         <FriendsTab
           me={me}
           social={social}
@@ -492,6 +544,15 @@ export default function Circle({
         open={scannerOpen}
         onClose={() => setScannerOpen(false)}
         onCode={(value) => {
+          const crewCode = crewCodeFromQr(value);
+          if (crewCode) {
+            setScannerOpen(false);
+            void social.joinCrewCode(crewCode).then((result) => {
+              setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+              if (result.ok && result.conversationId) navigate(`crew/${result.conversationId}`);
+            });
+            return;
+          }
           const code = extractFriendCode(value);
           setScannerOpen(false);
           if (!code) {
@@ -597,6 +658,74 @@ export default function Circle({
         </section>
       )}
     </div>
+  );
+}
+
+function PresenceCard({
+  me,
+  friends,
+  presence,
+  busy,
+  onCheckIn,
+  onCheckOut,
+}: {
+  me: CircleProfile;
+  friends: CircleProfile[];
+  presence: GymPresence[];
+  busy: boolean;
+  onCheckIn: (minutes: number) => void;
+  onCheckOut: () => void;
+}) {
+  const mine = presence.find((entry) => entry.userId === me.id);
+  return (
+    <section className="card presence-card">
+      <SectionHead title="At the gym" />
+      <p className="small muted">
+        Opt in only when you want company. Accepted friends see this for the next 15–240 minutes; it clears itself.
+      </p>
+      {mine ? (
+        <div className="presence-now">
+          <span className="presence-dot" aria-hidden />
+          <span>
+            You are visible at <strong>{mine.gym}</strong> until{' '}
+            {new Date(mine.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.
+          </span>
+          <button type="button" className="text-link danger-text" disabled={busy} onClick={onCheckOut}>
+            Turn off
+          </button>
+        </div>
+      ) : (
+        <div className="chip-wrap presence-actions">
+          {[60, 90, 120].map((minutes) => (
+            <button key={minutes} type="button" className="chip" disabled={busy} onClick={() => onCheckIn(minutes)}>
+              I&apos;m in for {minutes} min
+            </button>
+          ))}
+        </div>
+      )}
+      {presence.filter((entry) => entry.userId !== me.id).length > 0 && (
+        <div className="presence-list">
+          {presence
+            .filter((entry) => entry.userId !== me.id)
+            .map((entry) => {
+              const friend = friends.find((candidate) => candidate.id === entry.userId);
+              if (!friend) return null;
+              return (
+                <div className="presence-row" key={entry.userId}>
+                  <Avatar name={friend.name} avatar={friend.avatar} size={32} />
+                  <span className="list-main">
+                    <span className="mini-title">{friend.name}</span>
+                    <span className="tiny muted block">{entry.gym}</span>
+                  </span>
+                  <span className="tiny muted">
+                    until {new Date(entry.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                  </span>
+                </div>
+              );
+            })}
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import type { ConversationData, CrewEvent } from '../types';
 import { useSocial } from '../lib/social';
 import { Chip, Modal, PageHead, SectionHead } from '../components/ui';
-import { IconArrowRight, IconCheck, IconPlus, IconShield, IconTrash, IconUsers } from '../components/Icons';
+import { IconArrowRight, IconCheck, IconPlus, IconQr, IconShield, IconTrash, IconUsers } from '../components/Icons';
 
 function initials(name: string) {
   return name
@@ -60,6 +61,9 @@ export default function Crew({
   const [eventLocation, setEventLocation] = useState('');
   const [eventBusy, setEventBusy] = useState(false);
   const [eventError, setEventError] = useState('');
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrCode, setQrCode] = useState('');
+  const [qrError, setQrError] = useState('');
 
   const load = async (showLoading = false) => {
     if (showLoading) setLoading(true);
@@ -127,6 +131,15 @@ export default function Crew({
       text: failed || `${selectedIds.length} invite${selectedIds.length === 1 ? '' : 's'} sent.`,
     });
     await load();
+  };
+
+  const openCrewQr = async () => {
+    setQrOpen(true);
+    setQrError('');
+    if (qrCode) return;
+    const result = await social.getCrewCode(id);
+    if (result.ok && result.code) setQrCode(result.code);
+    else setQrError(result.message);
   };
 
   const addEvent = async () => {
@@ -247,6 +260,11 @@ export default function Crew({
                   }}
                 >
                   <IconPlus size={15} /> Invite
+                </button>
+              )}
+              {isOwner && (
+                <button type="button" className="btn btn-ghost" onClick={() => void openCrewQr()}>
+                  <IconQr size={15} /> Crew QR
                 </button>
               )}
             </div>
@@ -387,6 +405,32 @@ export default function Crew({
           </section>
         </>
       )}
+
+      <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Crew QR">
+        {qrCode ? (
+          <div className="qr-card">
+            <div className="qr-code-wrap">
+              <QRCodeSVG value={`CWCREW:${qrCode}`} size={214} bgColor="#ffffff" fgColor="#111111" />
+            </div>
+            <p className="display qr-code-label">{qrCode}</p>
+            <p className="small muted">
+              A friend scans this inside CORNERWORK and joins this crew directly. Share it only with people you trust.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                void navigator.clipboard.writeText(`CWCREW:${qrCode}`);
+                setMessage({ tone: 'ok', text: 'Crew QR code copied.' });
+              }}
+            >
+              Copy crew code
+            </button>
+          </div>
+        ) : (
+          <p className="small muted">{qrError || 'Loading the crew QR…'}</p>
+        )}
+      </Modal>
 
       <Modal
         open={eventOpen}

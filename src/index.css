@@ -6553,6 +6553,54 @@ section.card,
 .crew-event-rsvp {
   gap: 6px;
 }
+.presence-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.presence-card .field {
+  margin: 0;
+}
+.presence-actions {
+  margin-top: 2px;
+}
+.presence-now {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-size: 13px;
+}
+.presence-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.presence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.presence-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.presence-row .list-main {
+  flex: 1;
+  min-width: 0;
+}
+.presence-card .presence-actions .chip {
+  min-height: 38px;
+}
 .chat-time {
   align-self: flex-end;
   color: var(--muted-2);

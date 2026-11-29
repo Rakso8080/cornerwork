@@ -216,6 +216,12 @@ export interface ConversationSummary {
   lastMessage?: ConversationLastMessage;
 }
 
+export interface GymPresence {
+  userId: string;
+  gym: string;
+  until: string;
+}
+
 export interface CrewEvent {
   id: string;
   title: string;
