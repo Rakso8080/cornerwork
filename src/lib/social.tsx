@@ -381,7 +381,9 @@ interface SocialValue {
   loadPresence: () => Promise<GymPresence[]>;
   setPresence: (gym: string, minutes: number) => Promise<{ ok: boolean; message: string }>;
   clearPresence: () => Promise<{ ok: boolean; message: string }>;
-  getCrewCode: (conversationId: string) => Promise<{ ok: boolean; message: string; code?: string }>;
+  getCrewCode: (conversationId: string) => Promise<{ ok: boolean; message: string; code?: string; expiresAt?: string }>;
+  rotateCrewCode: (conversationId: string) => Promise<{ ok: boolean; message: string; code?: string; expiresAt?: string }>;
+  revokeCrewCode: (conversationId: string) => Promise<{ ok: boolean; message: string }>;
   joinCrewCode: (code: string) => Promise<{ ok: boolean; message: string; conversationId?: string }>;
   createCrew: (input: {
     name: string;
@@ -893,9 +895,45 @@ export function SocialProvider({ children }: { children: ReactNode }) {
         p_conversation: conversationId,
       });
       if (rpcError) return { ok: false, message: friendlyError(rpcError) };
-      const value = (result ?? {}) as { status?: string; code?: string };
-      if (value.status === 'ok' && value.code) return { ok: true, message: '', code: value.code };
+      const value = (result ?? {}) as { status?: string; code?: string; expiresAt?: string };
+      if (value.status === 'ok' && value.code) {
+        return { ok: true, message: '', code: value.code, expiresAt: value.expiresAt };
+      }
+      if (value.status === 'inactive') {
+        return { ok: false, message: 'This crew QR has expired or was revoked. Generate a new one.' };
+      }
       return { ok: false, message: 'Only the crew owner can share the crew QR.' };
+    },
+    [session],
+  );
+
+  const rotateCrewCode = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_rotate_crew_code', {
+        p_conversation: conversationId,
+        p_hours: 24,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string; code?: string; expiresAt?: string };
+      if (value.status === 'rotated' && value.code) {
+        return { ok: true, message: 'New 24-hour crew QR generated.', code: value.code, expiresAt: value.expiresAt };
+      }
+      return { ok: false, message: 'Only the crew owner can rotate the crew QR.' };
+    },
+    [session],
+  );
+
+  const revokeCrewCode = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_revoke_crew_code', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'revoked') return { ok: true, message: 'Crew QR revoked. It cannot be used anymore.' };
+      return { ok: false, message: 'Only the crew owner can revoke the crew QR.' };
     },
     [session],
   );
@@ -917,6 +955,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
         };
       }
       if (value.status === 'full') return { ok: false, message: 'That crew is full.' };
+      if (value.status === 'expired') return { ok: false, message: 'That crew QR expired or was revoked. Ask the owner for a new one.' };
       if (value.status === 'not_found') return { ok: false, message: 'That crew QR is no longer valid.' };
       if (value.status === 'blocked') return { ok: false, message: 'That crew cannot be joined from this account.' };
       return { ok: false, message: 'That crew could not be joined.' };
@@ -1228,6 +1267,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       setPresence,
       clearPresence,
       getCrewCode,
+      rotateCrewCode,
+      revokeCrewCode,
       joinCrewCode,
       setConversationMuted,
       saveAccount,
@@ -1257,6 +1298,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       setPresence,
       clearPresence,
       getCrewCode,
+      rotateCrewCode,
+      revokeCrewCode,
       joinCrewCode,
       markConversationRead,
       markRead,

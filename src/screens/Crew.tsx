@@ -63,7 +63,9 @@ export default function Crew({
   const [eventError, setEventError] = useState('');
   const [qrOpen, setQrOpen] = useState(false);
   const [qrCode, setQrCode] = useState('');
+  const [qrExpiresAt, setQrExpiresAt] = useState('');
   const [qrError, setQrError] = useState('');
+  const [qrBusy, setQrBusy] = useState(false);
 
   const load = async (showLoading = false) => {
     if (showLoading) setLoading(true);
@@ -136,10 +138,42 @@ export default function Crew({
   const openCrewQr = async () => {
     setQrOpen(true);
     setQrError('');
-    if (qrCode) return;
     const result = await social.getCrewCode(id);
-    if (result.ok && result.code) setQrCode(result.code);
-    else setQrError(result.message);
+    if (result.ok && result.code) {
+      setQrCode(result.code);
+      setQrExpiresAt(result.expiresAt ?? '');
+    } else {
+      setQrError(result.message);
+    }
+  };
+
+  const rotateQr = async () => {
+    setQrBusy(true);
+    setQrError('');
+    const result = await social.rotateCrewCode(id);
+    setQrBusy(false);
+    if (!result.ok || !result.code) {
+      setQrError(result.message);
+      return;
+    }
+    setQrCode(result.code);
+    setQrExpiresAt(result.expiresAt ?? '');
+    setMessage({ tone: 'ok', text: result.message });
+  };
+
+  const revokeQr = async () => {
+    if (!window.confirm('Revoke this crew QR? Anyone who already has it will no longer be able to join.')) return;
+    setQrBusy(true);
+    const result = await social.revokeCrewCode(id);
+    setQrBusy(false);
+    if (!result.ok) {
+      setQrError(result.message);
+      return;
+    }
+    setQrCode('');
+    setQrExpiresAt('');
+    setQrError('This QR was revoked. Generate a new one when you are ready to invite someone.');
+    setMessage({ tone: 'ok', text: result.message });
   };
 
   const addEvent = async () => {
@@ -414,21 +448,42 @@ export default function Crew({
             </div>
             <p className="display qr-code-label">{qrCode}</p>
             <p className="small muted">
-              A friend scans this inside CORNERWORK and joins this crew directly. Share it only with people you trust.
+              A friend scans this inside CORNERWORK and joins this crew directly. This code expires
+              {qrExpiresAt
+                ? ` ${new Date(qrExpiresAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+                : ' soon'}.
             </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => {
-                void navigator.clipboard.writeText(`CWCREW:${qrCode}`);
-                setMessage({ tone: 'ok', text: 'Crew QR code copied.' });
-              }}
-            >
-              Copy crew code
-            </button>
+            <div className="circle-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  void navigator.clipboard.writeText(`CWCREW:${qrCode}`);
+                  setMessage({ tone: 'ok', text: 'Crew QR code copied.' });
+                }}
+              >
+                Copy crew code
+              </button>
+              <button type="button" className="btn btn-ghost" disabled={qrBusy} onClick={() => void rotateQr()}>
+                {qrBusy ? 'Working…' : 'New 24-hour QR'}
+              </button>
+              <button type="button" className="btn btn-danger" disabled={qrBusy} onClick={() => void revokeQr()}>
+                Revoke
+              </button>
+            </div>
           </div>
         ) : (
-          <p className="small muted">{qrError || 'Loading the crew QR…'}</p>
+          <>
+            <p className="small muted">{qrError || 'Loading the crew QR…'}</p>
+            <button
+              type="button"
+              className="btn btn-primary mt-12"
+              disabled={qrBusy}
+              onClick={() => void rotateQr()}
+            >
+              {qrBusy ? 'Generating…' : 'Generate a 24-hour QR'}
+            </button>
+          </>
         )}
       </Modal>
 
