@@ -1,5 +1,5 @@
 /* CORNERWORK service worker — app shell offline support. No analytics; pose assets are cached only after the camera is used. */
-const CACHE = 'cornerwork-v7';
+const CACHE = 'cornerwork-v8';
 const SHELL = [
   './',
   './index.html',
