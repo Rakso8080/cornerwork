@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, ConversationData, ConversationMember } from '../types';
 import { useSocial } from '../lib/social';
-import { IconArrowRight, IconBell, IconSend, IconUsers } from '../components/Icons';
-import { BackButton } from '../components/ui';
+import { useStore } from '../lib/store';
+import { programById } from '../data/programs';
+import { IconArrowRight, IconBell, IconSend, IconTimer, IconUsers } from '../components/Icons';
+import { BackButton, Modal } from '../components/ui';
 
 function initials(name: string) {
   return name
@@ -73,7 +75,19 @@ function MessageBubble({
       )}
       <div className={`chat-bubble${mine ? ' is-mine' : ''}${message.deletedAt ? ' is-deleted' : ''}`}>
         {!mine && showSender && <span className="chat-sender-name">{message.senderName}</span>}
-        <span className="chat-text">{message.deletedAt ? 'Message removed' : message.body}</span>
+        {message.deletedAt ? (
+          <span className="chat-text">Message removed</span>
+        ) : message.kind === 'workout' || message.kind === 'plan' ? (
+          <span className="chat-share-card">
+            <span className="eyebrow">{message.kind === 'plan' ? 'Training plan' : 'Workout'}</span>
+            <span className="mini-title">{String(message.payload.title ?? message.body)}</span>
+            {typeof message.payload.summary === 'string' && (
+              <span className="tiny muted">{message.payload.summary}</span>
+            )}
+          </span>
+        ) : (
+          <span className="chat-text">{message.body}</span>
+        )}
         <span className="chat-time">
           {timeLabel(message.createdAt)}
           {message.deletedAt ? ' · removed' : ''}
@@ -86,6 +100,7 @@ function MessageBubble({
 
 export default function Chat({ id, navigate, back }: { id: string; navigate: (path: string) => void; back: () => void }) {
   const social = useSocial();
+  const { state } = useStore();
   const [data, setData] = useState<ConversationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -93,6 +108,8 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [muteBusy, setMuteBusy] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastMessageRef = useRef('');
   const myId = social.session?.user.id;
@@ -159,6 +176,26 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       return;
     }
     setBody('');
+    await load();
+  };
+
+  const recentSessions = useMemo(
+    () => [...state.sessions].sort((a, b) => new Date(b.endedAt).getTime() - new Date(a.endedAt).getTime()).slice(0, 3),
+    [state.sessions],
+  );
+  const activeProgram = state.program ? programById(state.program.id) : undefined;
+
+  const share = async (kind: 'workout' | 'plan', body: string, payload: Record<string, unknown>) => {
+    if (shareBusy) return;
+    setShareBusy(true);
+    setSendError('');
+    const result = await social.sendMessage(id, body, kind, payload);
+    setShareBusy(false);
+    if (!result.ok) {
+      setSendError(result.message);
+      return;
+    }
+    setShareOpen(false);
     await load();
   };
 
@@ -300,6 +337,16 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           </div>
 
           <div className="chat-composer-wrap">
+            <button
+              type="button"
+              className="text-link chat-share-trigger"
+              onClick={() => {
+                setSendError('');
+                setShareOpen(true);
+              }}
+            >
+              <IconTimer size={13} /> Share a workout or plan
+            </button>
             {sendError && (
               <p className="form-error" role="alert">
                 {sendError}
@@ -348,8 +395,69 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             Back to Circle
           </button>
         </section>
-      )}
+            )}
 
+      <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share training">
+        <p className="small muted">Your friend sees the card, not your private notes or full training history.</p>
+        {recentSessions.length === 0 && !activeProgram && (
+          <p className="small muted mt-12">Log a workout or start a plan first, then share it here.</p>
+        )}
+        {recentSessions.length > 0 && (
+          <>
+            <p className="eyebrow crew-subhead">Recent workouts</p>
+            <div className="share-options">
+              {recentSessions.map((session) => (
+                <button
+                  type="button"
+                  className="list-card"
+                  key={session.id}
+                  disabled={shareBusy}
+                  onClick={() =>
+                    void share('workout', session.title, {
+                      title: session.title,
+                      summary: `${session.rounds} rounds · ${Math.max(1, Math.round(session.durationSec / 60))} min · ${session.type}`,
+                      rounds: session.rounds,
+                      minutes: Math.max(1, Math.round(session.durationSec / 60)),
+                    })
+                  }
+                >
+                  <span className="list-main">
+                    <span className="mini-title">{session.title}</span>
+                    <span className="tiny muted block">
+                      {new Date(session.endedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} ·{' '}
+                      {session.rounds} rounds
+                    </span>
+                  </span>
+                  <IconSend size={15} />
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+        {activeProgram && (
+          <>
+            <p className="eyebrow crew-subhead">Active plan</p>
+            <button
+              type="button"
+              className="list-card"
+              disabled={shareBusy}
+              onClick={() =>
+                void share('plan', activeProgram.name, {
+                  title: activeProgram.name,
+                  summary: `${activeProgram.weeks} weeks · ${activeProgram.focus.join(' · ')}`,
+                  programId: activeProgram.id,
+                })
+              }
+            >
+              <span className="list-main">
+                <span className="mini-title">{activeProgram.name}</span>
+                <span className="tiny muted block">{activeProgram.tagline}</span>
+              </span>
+              <IconSend size={15} />
+            </button>
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

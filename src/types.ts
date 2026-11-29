@@ -216,6 +216,19 @@ export interface ConversationSummary {
   lastMessage?: ConversationLastMessage;
 }
 
+export interface CrewEvent {
+  id: string;
+  title: string;
+  startsAt: string;
+  location?: string;
+  createdBy: string;
+  createdByName: string;
+  going: number;
+  maybe: number;
+  out: number;
+  mine?: 'in' | 'maybe' | 'out';
+}
+
 export interface CrewInvite {
   conversationId: string;
   crewName: string;

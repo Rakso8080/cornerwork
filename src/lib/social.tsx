@@ -12,6 +12,7 @@ import type {
   ConversationRole,
   ConversationStatus,
   ConversationSummary,
+  CrewEvent,
   CrewInvite,
 } from '../types';
 import { useStore } from './store';
@@ -361,8 +362,21 @@ interface SocialValue {
   refresh: () => Promise<void>;
   loadConversation: (id: string) => Promise<ConversationData | null>;
   openDirect: (peerId: string) => Promise<{ ok: boolean; message: string; conversationId?: string }>;
-  sendMessage: (conversationId: string, body: string) => Promise<{ ok: boolean; message: string }>;
+  sendMessage: (
+    conversationId: string,
+    body: string,
+    kind?: 'text' | 'workout' | 'plan',
+    payload?: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; message: string }>;
   markConversationRead: (conversationId: string) => Promise<void>;
+  loadCrewEvents: (conversationId: string) => Promise<CrewEvent[]>;
+  createCrewEvent: (
+    conversationId: string,
+    title: string,
+    startsAt: string,
+    location?: string,
+  ) => Promise<{ ok: boolean; message: string }>;
+  setCrewRsvp: (eventId: string, status: 'in' | 'maybe' | 'out') => Promise<{ ok: boolean; message: string }>;
   createCrew: (input: {
     name: string;
     description?: string;
@@ -731,11 +745,18 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   );
 
   const sendMessage = useCallback(
-    async (conversationId: string, body: string) => {
+    async (
+      conversationId: string,
+      body: string,
+      kind: 'text' | 'workout' | 'plan' = 'text',
+      payload: Record<string, unknown> = {},
+    ) => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
       const { data: result, error: rpcError } = await client.rpc('cw_send_message', {
         p_conversation: conversationId,
         p_body: body,
+        p_kind: kind,
+        p_payload: payload,
       });
       if (rpcError) return { ok: false, message: friendlyError(rpcError) };
       const value = (result ?? {}) as { status?: string };
@@ -780,6 +801,52 @@ export function SocialProvider({ children }: { children: ReactNode }) {
         ),
       );
       return { ok: true, message: muted ? 'Alerts muted for this chat.' : 'Alerts turned back on.' };
+    },
+    [session],
+  );
+
+  const loadCrewEvents = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return [];
+      const { data: result, error: rpcError } = await client.rpc('cw_get_crew_events', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) throw new Error(friendlyError(rpcError));
+      return Array.isArray(result) ? (result as CrewEvent[]) : [];
+    },
+    [session],
+  );
+
+  const createCrewEvent = useCallback(
+    async (conversationId: string, title: string, startsAt: string, location?: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_create_crew_event', {
+        p_conversation: conversationId,
+        p_title: title,
+        p_starts_at: startsAt,
+        p_location: location ?? null,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'created') return { ok: true, message: 'Session added to the crew board.' };
+      if (value.status === 'invalid_title') return { ok: false, message: 'Give the session a title.' };
+      if (value.status === 'invalid_time') return { ok: false, message: 'Choose a time in the future.' };
+      return { ok: false, message: 'That session could not be added.' };
+    },
+    [session],
+  );
+
+  const setCrewRsvp = useCallback(
+    async (eventId: string, status: 'in' | 'maybe' | 'out') => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_set_crew_rsvp', {
+        p_event: eventId,
+        p_status: status,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'updated') return { ok: true, message: '' };
+      return { ok: false, message: 'That RSVP could not be saved.' };
     },
     [session],
   );
@@ -1081,6 +1148,9 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       enableAlerts,
       accountEmail: session?.user.email ?? undefined,
       accountPendingEmail: session?.user.new_email ?? undefined,
+      loadCrewEvents,
+      createCrewEvent,
+      setCrewRsvp,
       setConversationMuted,
       saveAccount,
       signInAccount,
@@ -1102,6 +1172,9 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       leaveCrew,
       loadConversation,
       loading,
+      loadCrewEvents,
+      createCrewEvent,
+      setCrewRsvp,
       markConversationRead,
       markRead,
       openDirect,

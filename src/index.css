@@ -6504,6 +6504,46 @@ section.card,
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.chat-share-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 190px;
+  padding: 4px 1px 2px;
+}
+.chat-share-trigger {
+  margin: 0 0 7px 4px;
+  color: var(--muted);
+}
+.share-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.crew-events {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.crew-event {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+.crew-event:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.crew-event-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.crew-event-rsvp {
+  gap: 6px;
+}
 .chat-time {
   align-self: flex-end;
   color: var(--muted-2);

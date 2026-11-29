@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { ConversationData } from '../types';
+import type { ConversationData, CrewEvent } from '../types';
 import { useSocial } from '../lib/social';
-import { Modal, PageHead, SectionHead } from '../components/ui';
+import { Chip, Modal, PageHead, SectionHead } from '../components/ui';
 import { IconArrowRight, IconCheck, IconPlus, IconShield, IconTrash, IconUsers } from '../components/Icons';
 
 function initials(name: string) {
@@ -11,6 +11,19 @@ function initials(name: string) {
     .slice(0, 2)
     .map((word) => word[0]?.toUpperCase())
     .join('');
+}
+
+function eventWhen(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function tomorrowEvening() {
+  const date = new Date();
+  date.setDate(date.getDate() + 1);
+  date.setHours(18, 0, 0, 0);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
 function Avatar({ name, avatar, size = 42 }: { name: string; avatar?: string; size?: number }) {
@@ -40,6 +53,13 @@ export default function Crew({
   const [inviteRole, setInviteRole] = useState<'member' | 'coach'>('member');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [events, setEvents] = useState<CrewEvent[]>([]);
+  const [eventOpen, setEventOpen] = useState(false);
+  const [eventTitle, setEventTitle] = useState('');
+  const [eventStart, setEventStart] = useState(tomorrowEvening);
+  const [eventLocation, setEventLocation] = useState('');
+  const [eventBusy, setEventBusy] = useState(false);
+  const [eventError, setEventError] = useState('');
 
   const load = async (showLoading = false) => {
     if (showLoading) setLoading(true);
@@ -59,8 +79,17 @@ export default function Crew({
     }
   };
 
+  const loadEvents = async () => {
+    try {
+      setEvents(await social.loadCrewEvents(id));
+    } catch {
+      setEvents([]);
+    }
+  };
+
   useEffect(() => {
     void load(true);
+    void loadEvents();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -98,6 +127,37 @@ export default function Crew({
       text: failed || `${selectedIds.length} invite${selectedIds.length === 1 ? '' : 's'} sent.`,
     });
     await load();
+  };
+
+  const addEvent = async () => {
+    const startsAt = new Date(eventStart);
+    if (!eventTitle.trim() || Number.isNaN(startsAt.getTime())) {
+      setEventError('Add a title and choose a time.');
+      return;
+    }
+    setEventBusy(true);
+    setEventError('');
+    const result = await social.createCrewEvent(id, eventTitle.trim(), startsAt.toISOString(), eventLocation.trim());
+    setEventBusy(false);
+    if (!result.ok) {
+      setEventError(result.message);
+      return;
+    }
+    setEventOpen(false);
+    setEventTitle('');
+    setEventLocation('');
+    setEventStart(tomorrowEvening());
+    await loadEvents();
+    await load();
+  };
+
+  const setRsvp = async (eventId: string, status: 'in' | 'maybe' | 'out') => {
+    const result = await social.setCrewRsvp(eventId, status);
+    if (!result.ok) {
+      setMessage({ tone: 'error', text: result.message });
+      return;
+    }
+    await loadEvents();
   };
 
   const leave = async () => {
@@ -199,6 +259,47 @@ export default function Crew({
           )}
 
           <section className="card">
+            <SectionHead
+              title="Training board"
+              action={isActive ? 'Add session' : undefined}
+              onAction={() => {
+                setEventError('');
+                setEventOpen(true);
+              }}
+            />
+            {events.length === 0 ? (
+              <p className="small muted">
+                No sessions planned. Add a time and the crew can tap in or say maybe.
+              </p>
+            ) : (
+              <div className="crew-events">
+                {events.map((event) => (
+                  <div className="crew-event" key={event.id}>
+                    <div className="crew-event-main">
+                      <span className="eyebrow">{eventWhen(event.startsAt)}</span>
+                      <span className="mini-title">{event.title}</span>
+                      <span className="tiny muted block">
+                        {[event.location, `${event.createdByName} added`].filter(Boolean).join(' · ')}
+                      </span>
+                    </div>
+                    <div className="chip-wrap crew-event-rsvp">
+                      <Chip active={event.mine === 'in'} onClick={() => void setRsvp(event.id, 'in')}>
+                        In · {event.going}
+                      </Chip>
+                      <Chip active={event.mine === 'maybe'} onClick={() => void setRsvp(event.id, 'maybe')}>
+                        Maybe · {event.maybe}
+                      </Chip>
+                      <Chip active={event.mine === 'out'} onClick={() => void setRsvp(event.id, 'out')}>
+                        Out
+                      </Chip>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="card">
             <SectionHead title={`Members · ${activeMembers.length}`} />
             <div className="crew-member-list">
               {activeMembers.map((member) => (
@@ -286,6 +387,54 @@ export default function Crew({
           </section>
         </>
       )}
+
+      <Modal
+        open={eventOpen}
+        onClose={() => setEventOpen(false)}
+        title="Add a crew session"
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setEventOpen(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" disabled={eventBusy} onClick={() => void addEvent()}>
+              {eventBusy ? 'Adding…' : 'Add to board'}
+            </button>
+          </div>
+        }
+      >
+        <label className="field">
+          <span className="eyebrow">Session</span>
+          <input
+            className="input"
+            maxLength={80}
+            placeholder="e.g. Saturday pads and bags"
+            value={eventTitle}
+            onChange={(event) => setEventTitle(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="eyebrow">When</span>
+          <input
+            className="input"
+            type="datetime-local"
+            value={eventStart}
+            onChange={(event) => setEventStart(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="eyebrow">Where</span>
+          <input
+            className="input"
+            maxLength={80}
+            placeholder="Optional"
+            value={eventLocation}
+            onChange={(event) => setEventLocation(event.target.value)}
+          />
+        </label>
+        {eventError && <p className="form-error">{eventError}</p>}
+        <p className="tiny muted">Only this crew sees the board. You are marked in automatically.</p>
+      </Modal>
 
       <Modal
         open={inviteOpen}
