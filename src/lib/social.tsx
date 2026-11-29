@@ -16,6 +16,7 @@ import type {
 } from '../types';
 import { useStore } from './store';
 import { snapshotForState } from './share';
+import { getOrCreatePushSubscription } from './push';
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
@@ -337,6 +338,11 @@ export function circleInviteLink(code: string): string {
   return `${window.location.origin}${path}#/circle/${code}`;
 }
 
+export interface AlertResult {
+  permission: NotificationPermission | 'unsupported';
+  subscribed: boolean;
+}
+
 interface SocialValue {
   configured: boolean;
   loading: boolean;
@@ -376,7 +382,7 @@ interface SocialValue {
   respond: (friendshipId: string, accept: boolean) => Promise<{ ok: boolean; message: string }>;
   removeFriend: (friendshipId: string) => Promise<{ ok: boolean; message: string }>;
   markRead: () => Promise<void>;
-  enableAlerts: () => Promise<NotificationPermission | 'unsupported'>;
+  enableAlerts: () => Promise<AlertResult>;
 }
 
 const SocialContext = createContext<SocialValue | null>(null);
@@ -393,6 +399,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState('');
   const loadedOnce = useRef(false);
   const lastUnread = useRef(0);
+  const pushReady = useRef(false);
 
   useEffect(() => {
     if (!client) {
@@ -501,7 +508,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       next.unread > lastUnread.current &&
       typeof Notification !== 'undefined' &&
       Notification.permission === 'granted' &&
-      document.visibilityState !== 'visible'
+      document.visibilityState !== 'visible' &&
+      !pushReady.current
     ) {
       const latest = next.notifications.find((n) => !n.read);
       if (latest) {
@@ -936,15 +944,51 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     lastUnread.current = 0;
   }, [session]);
 
-  const enableAlerts = useCallback(async (): Promise<NotificationPermission | 'unsupported'> => {
-    if (typeof Notification === 'undefined') return 'unsupported';
-    if (Notification.permission === 'granted') return 'granted';
+  const registerPush = useCallback(async () => {
+    if (!client || !session) return false;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
     try {
-      return await Notification.requestPermission();
+      const subscription = await getOrCreatePushSubscription();
+      if (!subscription) return false;
+      const { error: saveError } = await client.from('cw_push_subscriptions').upsert(
+        {
+          user_id: session.user.id,
+          endpoint: subscription.endpoint,
+          p256dh: subscription.p256dh,
+          auth: subscription.auth,
+          user_agent: navigator.userAgent.slice(0, 300),
+          last_seen_at: new Date().toISOString(),
+        },
+        { onConflict: 'endpoint' },
+      );
+      pushReady.current = !saveError;
+      return !saveError;
     } catch {
-      return Notification.permission;
+      pushReady.current = false;
+      return false;
     }
-  }, []);
+  }, [session]);
+
+  useEffect(() => {
+    if (!session) return;
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      void registerPush();
+    }
+  }, [registerPush, session]);
+
+  const enableAlerts = useCallback(async (): Promise<AlertResult> => {
+    if (typeof Notification === 'undefined') return { permission: 'unsupported', subscribed: false };
+    let permission = Notification.permission;
+    if (permission !== 'granted') {
+      try {
+        permission = await Notification.requestPermission();
+      } catch {
+        permission = Notification.permission;
+      }
+    }
+    const subscribed = permission === 'granted' ? await registerPush() : false;
+    return { permission, subscribed };
+  }, [registerPush]);
 
   const value = useMemo<SocialValue>(
     () => ({

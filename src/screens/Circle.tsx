@@ -9,7 +9,7 @@ import type {
   Rival,
 } from '../types';
 import { useStore } from '../lib/store';
-import { circleInviteLink, extractFriendCode, socialConfigured, useSocial } from '../lib/social';
+import { circleInviteLink, extractFriendCode, socialConfigured, useSocial, type AlertResult } from '../lib/social';
 import { decodeSnapshot } from '../lib/share';
 import { relativeDate, uid } from '../lib/format';
 import { Modal, PageHead, SectionHead } from '../components/ui';
@@ -118,9 +118,10 @@ export default function Circle({
   const [reportTarget, setReportTarget] = useState<CircleProfile | null>(null);
   const [reportReason, setReportReason] = useState('harassment');
   const [reportDetails, setReportDetails] = useState('');
-  const [alerts, setAlerts] = useState<NotificationPermission | 'unsupported'>(
-    typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
-  );
+  const [alerts, setAlerts] = useState<AlertResult>(() => ({
+    permission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+    subscribed: false,
+  }));
   const [legacyIncoming] = useState(() =>
     initialCode && initialCode.startsWith('CW1.') ? decodeSnapshot(initialCode) : null,
   );
@@ -227,13 +228,18 @@ export default function Circle({
   };
 
   const enableAlerts = async () => {
-    const permission = await social.enableAlerts();
-    setAlerts(permission);
-    if (permission === 'unsupported') {
+    const result = await social.enableAlerts();
+    setAlerts(result);
+    if (result.permission === 'unsupported') {
       setMessage({ tone: 'error', text: 'This browser does not support device alerts. The in-app badge still works.' });
-    } else if (permission === 'granted') {
-      setMessage({ tone: 'ok', text: 'Request alerts are on while CORNERWORK is open.' });
-    } else if (permission === 'denied') {
+    } else if (result.permission === 'granted' && result.subscribed) {
+      setMessage({ tone: 'ok', text: 'Phone alerts are on, including when CORNERWORK is closed.' });
+    } else if (result.permission === 'granted') {
+      setMessage({
+        tone: 'error',
+        text: 'Android and desktop can retry now. On iPhone, add CORNERWORK to your Home Screen first, then tap this again.',
+      });
+    } else if (result.permission === 'denied') {
       setMessage({ tone: 'error', text: 'Alerts are blocked in your browser settings.' });
     }
   };
@@ -641,7 +647,7 @@ function FriendsTab({
   onRotate: () => void;
   onSelectFriend: (friend: CircleProfile) => void;
   onOpenChat: (peerId: string) => void;
-  alerts: NotificationPermission | 'unsupported';
+  alerts: AlertResult;
   onEnableAlerts: () => void;
   legacyIncoming: ReturnType<typeof decodeSnapshot>;
   saveLegacy: () => void;
@@ -749,10 +755,20 @@ function FriendsTab({
             </span>
           )}
         </div>
-        {alerts !== 'granted' && (
-          <button type="button" className="text-link circle-alert-link" onClick={onEnableAlerts}>
-            <IconBell size={14} /> {alerts === 'unsupported' ? 'In-app alerts only' : 'Turn on request alerts'}
-          </button>
+        {(alerts.permission !== 'granted' || !alerts.subscribed) && (
+          <>
+            <button type="button" className="text-link circle-alert-link" onClick={onEnableAlerts}>
+              <IconBell size={14} />{' '}
+              {alerts.permission === 'unsupported'
+                ? 'In-app alerts only'
+                : alerts.permission === 'granted'
+                  ? 'Finish phone alerts'
+                  : 'Turn on phone alerts'}
+            </button>
+            {alerts.permission === 'granted' && !alerts.subscribed && (
+              <p className="tiny muted">On iPhone, add CORNERWORK to your Home Screen first, then try again.</p>
+            )}
+          </>
         )}
       </section>
 
@@ -884,7 +900,7 @@ function FriendsTab({
             <IconUsers size={15} /> Chats are only between accepted friends; crews are invite-only.
           </li>
           <li>
-            <IconBell size={15} /> Requests and messages show a badge and can alert you while the app is open.
+            <IconBell size={15} /> Phone alerts can arrive when the app is closed; in-app badges work everywhere.
           </li>
           <li>
             <IconCheck size={15} /> No feed, no rankings, no public profile.
