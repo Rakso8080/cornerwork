@@ -3,6 +3,7 @@ import type { Equipment, Level, Profile as ProfileType, Stance } from '../types'
 import { EQUIPMENT_LABELS } from '../data/strength';
 import { programById } from '../data/programs';
 import { useStore } from '../lib/store';
+import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
 import { useInstallPrompt } from '../lib/install';
 import { fileToAvatar } from '../lib/image';
@@ -44,6 +45,7 @@ function initials(name: string) {
 
 export default function Profile({ navigate }: { navigate: (path: string) => void }) {
   const { state, saveProfile, saveAthlete, setSettings, stopProgram, exportData, reset } = useStore();
+  const { friends, incoming } = useSocial();
   const [draft, setDraft] = useState<ProfileType>({ ...state.profile });
   const [saved, setSaved] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -174,7 +176,8 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
 
         <div className="athlete-actions">
           <button type="button" className="btn btn-primary" onClick={() => navigate('circle')}>
-            <IconUsers size={15} /> Circle{state.rivals.length ? ` · ${state.rivals.length}` : ''}
+            <IconUsers size={15} /> Circle{friends.length ? ` · ${friends.length}` : ''}
+            {incoming.length > 0 && <span className="circle-button-dot" aria-label={`${incoming.length} requests`} />}
           </button>
           <button type="button" className="btn btn-ghost" onClick={() => navigate('custom')}>
             <IconTimer size={15} /> My workouts
@@ -369,7 +372,8 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
       <section className="card">
         <SectionHead title="Your data" />
         <p className="small muted">
-          Training history, profile and settings live in this browser. No account, no server, no third-party analytics.
+          Training history, profile and settings live in this browser. No third-party analytics. If you use Circle,
+          only your shared training totals are stored in the cloud for accepted friends to see.
         </p>
         <div className="combo-actions">
           <button type="button" className="btn btn-ghost" onClick={download}>

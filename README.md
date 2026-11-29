@@ -22,6 +22,7 @@ The app runs standalone after installation and keeps working without a connectio
 - Conditioning and strength sessions
 - Week planner: goal, level, training days and session length → a seven-day plan with rest days
 - Calendar for classes, gym sessions, roadwork and other commitments
+- Circle: mutual friend requests by code or invite link, request badges and shared progress cards
 - Progress, check-ins, rivals and custom workouts
 
 ## Development
@@ -50,6 +51,31 @@ That builds the app and pushes only the production files to `gh-pages`. The `mai
 
 The app uses hash routing (`/#/week`, `/#/camera`, etc.), so GitHub Pages needs no SPA rewrite rule. `public/.nojekyll` keeps Pages from processing the build as a Jekyll site.
 
+## Enabling the live Circle
+
+The Circle needs a free Supabase project so two phones can share requests and progress. Until it is configured, the rest of the app works normally and the Circle shows a setup message.
+
+1. Create a free project at [database.new](https://database.new/).
+2. In **SQL Editor**, paste the contents of [`supabase/social.sql`](./supabase/social.sql) and run it once.
+3. In **Authentication → Providers**, enable **Anonymous sign-ins**. CORNERWORK uses an anonymous device identity, so friends do not need to create an email/password account.
+4. In **Project Settings → API**, copy the **Project URL** and the **anon public** key.
+5. Create `.env.local` next to `package.json`:
+
+```bash
+VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+VITE_SUPABASE_ANON_KEY=YOUR_ANON_PUBLIC_KEY
+```
+
+6. Rebuild and deploy:
+
+```bash
+npm run deploy
+```
+
+The anon key is designed to be public in a browser app. Do **not** put the service-role key in this project or in `.env.local`.
+
+Circle identities are stored in the browser. Clearing site data creates a new identity; current training data and friends do not transfer automatically. Request alerts appear in the app and as browser notifications while CORNERWORK is open; background push while the app is closed is not included.
+
 ## Privacy
 
-No account is required and there is no analytics. Camera frames are processed on the device; nothing is uploaded. Calendar entries and training history stay in local storage on the device.
+No account is required and there is no analytics. Camera frames are processed on the device; nothing is uploaded. Calendar entries and training history stay in local storage on the device. If you join the Circle, only your display card and aggregate training totals are stored in Supabase and shown to accepted friends.

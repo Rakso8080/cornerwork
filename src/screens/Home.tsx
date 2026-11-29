@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useStore } from '../lib/store';
+import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
 import { makeRecoveryPlan, planMinutes, recommendedPlan } from '../lib/build';
 import { programById, programDays } from '../data/programs';
@@ -39,6 +40,7 @@ function greeting() {
 
 export default function Home({ navigate }: { navigate: (path: string) => void }) {
   const { state, addCheckin } = useStore();
+  const { configured: circleConfigured, friends, incoming } = useSocial();
   const stats = useMemo(() => computeStats(state), [state]);
   const pick = useMemo(() => recommendedPlan(state), [state]);
   const program = state.program ? programById(state.program.id) : undefined;
@@ -54,6 +56,15 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
   const checkin = state.checkins.find((c) => c.date === today);
   const minutes = planMinutes(pick.plan);
   const firstName = state.profile.name?.trim();
+  const friendLabel = friends.length === 1 ? 'friend' : 'friends';
+  const requestLabel = incoming.length === 1 ? 'request' : 'requests';
+  const circleSubtitle =
+    circleConfigured && friends.length
+      ? `${friends.length} ${friendLabel}` +
+        (incoming.length ? ` · ${incoming.length} ${requestLabel}` : ' · see their progress')
+      : state.rivals.length
+        ? `${state.rivals.length} saved ${state.rivals.length === 1 ? 'card' : 'cards'} · add a friend code for live progress`
+        : "Add a friend by code and see each other's progress";
 
   const check = (energy: number, soreness: number, stress: number) => {
     addCheckin({ date: today, energy, soreness, stress });
@@ -163,11 +174,7 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
         </span>
         <span className="list-main">
           <span className="mini-title">Your circle</span>
-          <span className="tiny muted block">
-            {state.rivals.length
-              ? `${state.rivals.length} training partner${state.rivals.length === 1 ? '' : 's'} · compare the work`
-              : 'Compare minutes, streaks and rounds with a friend'}
-          </span>
+          <span className="tiny muted block">{circleSubtitle}</span>
         </span>
         <IconArrowRight size={17} />
       </button>

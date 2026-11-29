@@ -223,6 +223,13 @@ export const IconUsers = (p: IconProps) => (
   </svg>
 );
 
+export const IconBell = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M6.5 9.5a5.5 5.5 0 0 1 11 0c0 4.1 1.4 5.5 1.4 5.5H5.1s1.4-1.4 1.4-5.5Z" />
+    <path d="M9.7 18.2a2.5 2.5 0 0 0 4.6 0" />
+  </svg>
+);
+
 export const IconEdit = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M4 20h4.2L19.4 8.8a2.1 2.1 0 0 0 0-3l-1.2-1.2a2.1 2.1 0 0 0-3 0L4 15.8V20Z" />

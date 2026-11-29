@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
 import type { Location } from '../lib/router';
 import { useStore } from '../lib/store';
+import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
-import { IconCalendar, IconChart, IconFlame, IconGlove, IconHome, IconUser } from './Icons';
+import { IconBell, IconCalendar, IconChart, IconFlame, IconGlove, IconHome, IconUser } from './Icons';
 
 const NAV = [
   { key: 'home', label: 'Home', icon: IconHome },
@@ -48,6 +49,7 @@ export default function Layout({
   navigate: (path: string) => void;
 }) {
   const { state } = useStore();
+  const { configured, session, unread } = useSocial();
   const stats = computeStats(state);
 
   return (
@@ -103,6 +105,17 @@ export default function Layout({
               <IconFlame size={15} />
               {stats.streak}
             </span>
+            {configured && session && (
+              <button
+                type="button"
+                className="icon-btn topbar-notify"
+                aria-label={unread ? `Circle, ${unread} new request${unread === 1 ? '' : 's'}` : 'Circle'}
+                onClick={() => navigate('circle')}
+              >
+                <IconBell size={19} />
+                {unread > 0 && <span className="notify-dot">{unread > 9 ? '9+' : unread}</span>}
+              </button>
+            )}
             <button type="button" className="icon-btn" aria-label="Profile" onClick={() => navigate('profile')}>
               <IconUser size={19} />
             </button>

@@ -164,7 +164,7 @@ export default function Train({ navigate }: { navigate: (path: string) => void }
             </span>
             <span className="list-main">
               <span className="mini-title">Your circle</span>
-              <span className="tiny muted block">Share a card, compare the work with a partner</span>
+              <span className="tiny muted block">Add a friend by code and see each other&apos;s progress</span>
             </span>
             <IconArrowRight size={16} />
           </button>

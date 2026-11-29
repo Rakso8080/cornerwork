@@ -1,27 +1,65 @@
-import { useMemo, useState } from 'react';
-import type { Rival } from '../types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { CircleNotification, CircleProfile, CircleRequest, Rival } from '../types';
 import { useStore } from '../lib/store';
-import { computeStats } from '../lib/stats';
-import { compareRows, decodeSnapshot, encodeSnapshot, shareLink, snapshotForState } from '../lib/share';
+import { circleInviteLink, socialConfigured, useSocial } from '../lib/social';
+import { decodeSnapshot } from '../lib/share';
 import { relativeDate, uid } from '../lib/format';
-import { Chip, PageHead, SectionHead } from '../components/ui';
-import { IconArrowRight, IconCheck, IconFlame, IconGlove, IconPlus, IconTarget } from '../components/Icons';
+import { Modal, PageHead, SectionHead } from '../components/ui';
+import {
+  IconArrowRight,
+  IconBell,
+  IconCheck,
+  IconGlove,
+  IconPlus,
+  IconTrash,
+  IconUsers,
+} from '../components/Icons';
 
 function initials(name: string) {
   return name
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase())
+    .map((word) => word[0]?.toUpperCase())
     .join('');
 }
 
-function Avatar({ name, size = 48 }: { name: string; size?: number }) {
+function Avatar({ name, avatar, size = 48 }: { name: string; avatar?: string; size?: number }) {
+  if (avatar) {
+    return <img className="avatar avatar-img" src={avatar} alt="" width={size} height={size} />;
+  }
   return (
     <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.36 }} aria-hidden>
       {initials(name) || '?'}
     </span>
   );
+}
+
+function heatCells(minutes: number[]) {
+  return Array.from({ length: 30 }, (_, index) => minutes[index] ?? 0);
+}
+
+function Heat({ minutes }: { minutes: number[] }) {
+  return (
+    <div className="consistency-grid circle-heat" aria-label="Training over the last 30 days">
+      {heatCells(minutes).map((value, index) => (
+        <span
+          key={index}
+          className={`heat-cell${value > 0 ? ' is-on' : ''}${value >= 40 ? ' is-hard' : ''}`}
+          title={`${value} min`}
+        />
+      ))}
+    </div>
+  );
+}
+
+function subtitle(profile: CircleProfile) {
+  return [profile.gym, profile.levelName].filter(Boolean).join(' · ') || `Level ${profile.level}`;
+}
+
+function notificationText(notification: CircleNotification) {
+  if (notification.type === 'friend_accepted') return `${notification.actorName} accepted your request.`;
+  return `${notification.actorName || 'Someone'} sent you a Circle request.`;
 }
 
 export default function Circle({
@@ -34,357 +72,543 @@ export default function Circle({
   initialCode?: string;
 }) {
   const { state, addRival, removeRival } = useStore();
-  const stats = useMemo(() => computeStats(state), [state]);
-  const mine = useMemo(() => snapshotForState(state), [state]);
-  const [incoming, setIncoming] = useState(() => (initialCode ? decodeSnapshot(initialCode) : null));
-  const [code, setCode] = useState('');
-  const [error, setError] = useState('');
-  const [copied, setCopied] = useState<'code' | 'link' | ''>('');
-  const [selected, setSelected] = useState<string | null>(state.rivals[0]?.id ?? null);
-  const [added, setAdded] = useState<string | null>(null);
-  const [shareNote, setShareNote] = useState('');
+  const social = useSocial();
+  const [codeInput, setCodeInput] = useState('');
+  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [selected, setSelected] = useState<CircleProfile | null>(null);
+  const [busyRequest, setBusyRequest] = useState<string | null>(null);
+  const [alerts, setAlerts] = useState<NotificationPermission | 'unsupported'>(
+    typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
+  );
+  const [legacyIncoming] = useState(() =>
+    initialCode && initialCode.startsWith('CW1.') ? decodeSnapshot(initialCode) : null,
+  );
+  const [showLegacy, setShowLegacy] = useState(false);
+  const markedRead = useRef(false);
 
-  const rival = state.rivals.find((r) => r.id === selected) ?? state.rivals[0];
-  const rows = rival ? compareRows(mine, rival.snapshot) : [];
-  const wins = rows.filter((r) => r.mine > r.theirs).length;
-  const theirs = rows.filter((r) => r.theirs > r.mine).length;
-  const link = shareLink(mine);
+  useEffect(() => {
+    if (initialCode && !initialCode.startsWith('CW1.')) setCodeInput(initialCode);
+  }, [initialCode]);
 
-  const add = () => {
-    const snapshot = decodeSnapshot(code);
-    if (!snapshot) {
-      setError('That code is not valid. Ask your friend to copy their full card or link again.');
-      return;
+  useEffect(() => {
+    if (social.unread > 0 && !markedRead.current) {
+      markedRead.current = true;
+      void social.markRead();
     }
-    commit(snapshot);
-    setCode('');
+  }, [social.markRead, social.unread]);
+
+  const me = social.me;
+  const ownStats = useMemo(
+    () => [
+      { label: 'min this week', value: me?.weekMinutes ?? 0 },
+      { label: 'day streak', value: me?.streak ?? 0 },
+      { label: 'sessions', value: me?.sessions ?? 0 },
+      { label: 'rounds', value: me?.totalRounds ?? 0 },
+    ],
+    [me],
+  );
+
+  const copy = async (value: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setMessage({ tone: 'ok', text: `${label} copied.` });
+    } catch {
+      setMessage({
+        tone: 'error',
+        text: 'Copying was blocked. Select the code and copy it manually.',
+      });
+    }
   };
 
-  const commit = (snapshot: NonNullable<ReturnType<typeof decodeSnapshot>>) => {
+  const shareInvite = async () => {
+    if (!me?.friendCode) return;
+    const url = circleInviteLink(me.friendCode);
+    const text = `Add me on CORNERWORK. My Circle code is ${me.friendCode}.`;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: 'CORNERWORK Circle', text, url });
+        return;
+      } catch {
+        /* cancelled — fall through to copying */
+      }
+    }
+    await copy(url, 'Invite link');
+  };
+
+  const sendRequest = async () => {
+    if (!codeInput.trim()) return;
+    const result = await social.addFriend(codeInput);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) setCodeInput('');
+  };
+
+  const answer = async (request: CircleRequest, accept: boolean) => {
+    setBusyRequest(request.friendshipId);
+    const result = await social.respond(request.friendshipId, accept);
+    setBusyRequest(null);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+  };
+
+  const enableAlerts = async () => {
+    const permission = await social.enableAlerts();
+    setAlerts(permission);
+    if (permission === 'unsupported') {
+      setMessage({ tone: 'error', text: 'This browser does not support device alerts. The in-app badge still works.' });
+    } else if (permission === 'granted') {
+      setMessage({ tone: 'ok', text: 'Request alerts are on while CORNERWORK is open.' });
+    } else if (permission === 'denied') {
+      setMessage({ tone: 'error', text: 'Alerts are blocked in your browser settings.' });
+    }
+  };
+
+  const removeLegacy = (rival: Rival) => {
+    removeRival(rival.id);
+  };
+
+  const saveLegacy = () => {
+    if (!legacyIncoming) return;
     const entry: Rival = {
       id: uid('rival'),
-      name: snapshot.name,
-      gym: snapshot.gym,
-      snapshot,
+      name: legacyIncoming.name,
+      gym: legacyIncoming.gym,
+      snapshot: legacyIncoming,
       addedAt: new Date().toISOString(),
     };
     addRival(entry);
-    setSelected(entry.id);
-    setIncoming(null);
-    setError('');
-    setAdded(snapshot.name);
+    setMessage({ tone: 'ok', text: `${legacyIncoming.name}'s old snapshot was saved.` });
   };
 
-  const copy = async (text: string, which: 'code' | 'link') => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(which);
-      setShareNote('');
-      window.setTimeout(() => setCopied(''), 2400);
-    } catch {
-      setShareNote('Copying was blocked by the browser. Select the code and copy it manually.');
-    }
-  };
-
-  const share = async () => {
-    const text = `My CORNERWORK week: ${mine.weekMinutes} min, ${mine.streak}-day streak, level ${mine.level}. Beat it.`;
-    if (navigator.share) {
-      try {
-        await navigator.share({ title: 'CORNERWORK', text, url: link });
-        return;
-      } catch {
-        /* the athlete cancelled the sheet — fall through to copying */
-      }
-    }
-    await copy(link, 'link');
-  };
+  if (!socialConfigured) {
+    return (
+      <div className="screen">
+        <PageHead
+          eyebrow="Circle"
+          title="Your people."
+          sub="A shared Circle so friend requests arrive on both phones."
+          onBack={back}
+        />
+        <section className="card circle-empty">
+          <span className="empty-icon">
+            <IconUsers size={26} />
+          </span>
+          <p className="display">Cloud Circle is not connected.</p>
+          <p className="small muted">
+            This build needs a Supabase project. Add <code>VITE_SUPABASE_URL</code> and{' '}
+            <code>VITE_SUPABASE_ANON_KEY</code>, run <code>supabase/social.sql</code>, then rebuild.
+          </p>
+          <p className="tiny muted">
+            The old one-way cards still work below, but they cannot notify you when someone adds you.
+          </p>
+        </section>
+        {state.rivals.length > 0 && <LegacyCards rivals={state.rivals} onRemove={removeLegacy} />}
+      </div>
+    );
+  }
 
   return (
     <div className="screen">
       <PageHead
         eyebrow="Circle"
         title="Your people."
-        sub="Compare the work with training partners. No feed, no followers, no posting — just totals you can both trust."
+        sub="See each other's training, not each other's rankings. Requests only become visible when you both accept."
         onBack={back}
       />
 
-      {incoming && (
-        <section className="card circle-incoming">
-          <span className="eyebrow accent-text">Card received</span>
-          <div className="circle-person">
-            <Avatar name={incoming.name} size={54} />
-            <div>
-              <p className="display circle-name">{incoming.name}</p>
-              <p className="tiny muted">
-                {incoming.gym ? `${incoming.gym} · ` : ''}
-                Level {incoming.level} · {incoming.sessions} sessions · {incoming.weekMinutes} min this week
-              </p>
-            </div>
-          </div>
-          <div className="circle-actions">
-            <button type="button" className="btn btn-primary" onClick={() => commit(incoming)}>
-              <IconPlus size={15} /> Add to my circle
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={() => setIncoming(null)}>
-              Dismiss
-            </button>
-          </div>
-          <p className="tiny muted">
-            This card holds totals only: training minutes, rounds, streak and level. It contains no sessions, notes or
-            personal details.
-          </p>
+      {social.loading && (
+        <section className="card circle-loading" aria-live="polite">
+          <span className="camera-spinner" aria-hidden />
+          <p className="small muted">Setting up your Circle card…</p>
         </section>
       )}
 
-      {added && (
-        <div className="circle-toast" role="status">
-          <IconCheck size={16} /> {added} is in your circle.
-        </div>
+      {social.error && (
+        <section className="card circle-error">
+          <span className="eyebrow accent-text">Circle needs attention</span>
+          <p className="small">{social.error}</p>
+          <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => void social.refresh()}>
+            Try again
+          </button>
+        </section>
       )}
 
-      <section className="card my-card">
-        <div className="my-card-top">
-          <div className="circle-person">
-            {state.athlete.avatar ? (
-              <img className="avatar avatar-img" src={state.athlete.avatar} alt="" width={62} height={62} />
-            ) : (
-              <Avatar name={state.profile.name || 'You'} size={62} />
-            )}
-            <div>
-              <span className="eyebrow">Your card</span>
-              <p className="display circle-name">{(state.profile.name || 'Unnamed athlete').trim()}</p>
-              <p className="tiny muted">
-                {state.athlete.stance}
-                {state.athlete.weightClass ? ` · ${state.athlete.weightClass}` : ''}
-                {state.athlete.gym ? ` · ${state.athlete.gym}` : ''}
-              </p>
+      {me && (
+        <section className="card my-card">
+          <div className="my-card-top">
+            <div className="circle-person">
+              <Avatar name={me.name} avatar={me.avatar} size={62} />
+              <div>
+                <span className="eyebrow">Your Circle card</span>
+                <p className="display circle-name">{me.name}</p>
+                <p className="tiny muted">
+                  {[me.stance, me.weightClass, me.gym].filter(Boolean).join(' · ') || 'Add your gym and stance in Profile'}
+                </p>
+              </div>
             </div>
+            <span className="level-badge">LVL {me.level}</span>
           </div>
-          <span className="level-badge">LVL {stats.level.index}</span>
-        </div>
 
-        <div className="my-card-stats">
-          <div>
-            <span className="display">{mine.weekMinutes}</span>
-            <span className="tiny muted">min this week</span>
+          <div className="my-card-stats circle-stats-4">
+            {ownStats.map((stat) => (
+              <div key={stat.label}>
+                <span className="display">{stat.value}</span>
+                <span className="tiny muted">{stat.label}</span>
+              </div>
+            ))}
           </div>
-          <div>
-            <span className="display">{mine.streak}</span>
-            <span className="tiny muted">day streak</span>
+
+          <div className="circle-actions">
+            <button type="button" className="btn btn-primary" onClick={() => void shareInvite()}>
+              <IconArrowRight size={15} /> Share invite
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={() => void copy(me.friendCode ?? '', 'Code')}>
+              Copy code
+            </button>
           </div>
-          <div>
-            <span className="display">{mine.sessions}</span>
-            <span className="tiny muted">sessions</span>
+          <div className="circle-code-line">
+            <span className="eyebrow">Your code</span>
+            <strong className="circle-code display">{me.friendCode}</strong>
+            <span className="tiny muted">Anyone with this code can ask to join. You still choose whether to accept.</span>
           </div>
-        </div>
+        </section>
+      )}
 
-        <div className="circle-actions">
-          <button type="button" className="btn btn-primary" onClick={() => void share()}>
-            <IconArrowRight size={15} /> Share my card
-          </button>
-          <button type="button" className="btn btn-ghost" onClick={() => void copy(encodeSnapshot(mine), 'code')}>
-            {copied === 'code' ? 'Code copied' : 'Copy code'}
-          </button>
-        </div>
-        <p className="tiny muted">
-          {shareNote ||
-            'Sending a card is a snapshot, not a live feed. There is no account and no server: the link or code is the whole invite. Your friend opens it, adds your card, then sends their own code back.'}
-        </p>
-      </section>
-
-      <section className="card">
-        <SectionHead title="Add a training partner" />
-        <p className="small muted">
-          Paste the code or link a friend sends you. You can compare last week, streaks, rounds and total time — and keep
-          each other honest.
-        </p>
-        <p className="tiny muted">
-          The link works on any static host, including GitHub Pages. There are no live requests or notifications — each
-          card is a snapshot from the moment it was shared.
-        </p>
-        <label className="field">
-          <span className="eyebrow">Their code or link</span>
-          <textarea
-            className="input textarea"
-            rows={2}
-            placeholder="CW1.… or a cornerwork link"
-            value={code}
-            onChange={(e) => {
-              setCode(e.target.value);
-              setError('');
-            }}
-          />
-        </label>
-        {error && <p className="form-error">{error}</p>}
-        <button type="button" className="btn btn-primary" onClick={add} disabled={!code.trim()}>
-          Add to circle
-        </button>
-      </section>
-
-      {state.rivals.length > 0 && rival && (
-        <section className="circle-compare">
-          <SectionHead title="Head to head" />
-          {state.rivals.length > 1 && (
-            <div className="chip-wrap">
-              {state.rivals.map((r) => (
-                <Chip key={r.id} active={r.id === rival.id} onClick={() => setSelected(r.id)}>
-                  {r.name}
-                </Chip>
-              ))}
-            </div>
+      {me && (
+        <section className="card">
+          <SectionHead title="Add a friend" />
+          <p className="small muted">
+            Ask your friend for their six-character code, or open the invite link they send. One request, then you both
+            see the same cards.
+          </p>
+          <label className="field">
+            <span className="eyebrow">Friend code or invite link</span>
+            <input
+              className="input circle-code-input"
+              value={codeInput}
+              maxLength={160}
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="e.g. 7KQ4M2"
+              onChange={(event) => {
+                setCodeInput(event.target.value);
+                setMessage(null);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') void sendRequest();
+              }}
+            />
+          </label>
+          {message && (
+            <p className={message.tone === 'ok' ? 'notice' : 'form-error'} role="status">
+              {message.text}
+            </p>
           )}
-
-          <div className="card vs-card">
-            <div className="vs-head">
-              <div className="vs-side">
-                <Avatar name={state.profile.name || 'You'} size={44} />
-                <span className="mini-title">You</span>
-                <span className="tiny muted">LVL {mine.level}</span>
-              </div>
-              <span className="vs-mark display">VS</span>
-              <div className="vs-side">
-                <Avatar name={rival.name} size={44} />
-                <span className="mini-title">{rival.name}</span>
-                <span className="tiny muted">LVL {rival.snapshot.level}</span>
-              </div>
-            </div>
-
-            <p className="vs-summary">
-              {wins === theirs
-                ? 'Level on the numbers. The next session decides it.'
-                : wins > theirs
-                  ? `You lead on ${wins} of ${rows.length} measures.`
-                  : `${rival.name} leads on ${theirs} of ${rows.length} measures.`}
-            </p>
-
-            <div className="vs-rows">
-              {rows.map((row) => {
-                const max = Math.max(row.mine, row.theirs, 1);
-                return (
-                  <div key={row.key} className="vs-row">
-                    <div className="vs-values">
-                      <span className={row.mine >= row.theirs ? 'is-ahead' : ''}>
-                        {row.mine}
-                        {row.unit && <span className="tiny muted"> {row.unit}</span>}
-                      </span>
-                      <span className="tiny muted">{row.label}</span>
-                      <span className={row.theirs >= row.mine ? 'is-ahead' : ''}>
-                        {row.theirs}
-                        {row.unit && <span className="tiny muted"> {row.unit}</span>}
-                      </span>
-                    </div>
-                    <div className="vs-bars">
-                      <span className="vs-bar is-mine" style={{ width: `${Math.max(3, (row.mine / max) * 100)}%` }} />
-                      <span className="vs-bar is-theirs" style={{ width: `${Math.max(3, (row.theirs / max) * 100)}%` }} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+          <div className="circle-add-actions">
+            <button type="button" className="btn btn-primary" onClick={() => void sendRequest()} disabled={!codeInput.trim()}>
+              <IconPlus size={15} /> Send request
+            </button>
+            {social.outgoing.length > 0 && (
+              <span className="tiny muted">
+                Waiting on {social.outgoing.map((request) => request.profile.name).join(', ')}
+              </span>
+            )}
           </div>
+          {alerts !== 'granted' && (
+            <button type="button" className="text-link circle-alert-link" onClick={() => void enableAlerts()}>
+              <IconBell size={14} /> {alerts === 'unsupported' ? 'In-app alerts only' : 'Turn on request alerts'}
+            </button>
+          )}
+        </section>
+      )}
 
-          <div className="card">
-            <span className="eyebrow">Last 30 days</span>
-            <div className="consistency">
-              <div className="consistency-row">
-                <span className="tiny muted">You</span>
-                <div className="consistency-grid">
-                  {mine.last30.map((m, i) => (
-                    <span
-                      key={`me-${i}`}
-                      className={`heat-cell${m > 0 ? ' is-on' : ''}${m >= 40 ? ' is-hard' : ''}`}
-                      title={`${m} min`}
-                    />
-                  ))}
-                </div>
-              </div>
-              <div className="consistency-row">
-                <span className="tiny muted">{rival.name}</span>
-                <div className="consistency-grid">
-                  {rival.snapshot.last30.map((m, i) => (
-                    <span
-                      key={`them-${i}`}
-                      className={`heat-cell${m > 0 ? ' is-on' : ''}${m >= 40 ? ' is-hard' : ''}`}
-                      title={`${m} min`}
-                    />
-                  ))}
-                </div>
-              </div>
-            </div>
-            <p className="tiny muted mt-12">
-              {recentLine(mine.last30, rival.snapshot.last30)}
-            </p>
-          </div>
-
-          <div className="rival-list">
-            {state.rivals.map((r) => (
-              <div key={r.id} className="rival-row">
-                <Avatar name={r.name} size={34} />
+      {social.incoming.length > 0 && (
+        <section className="card">
+          <SectionHead title={`Requests · ${social.incoming.length}`} />
+          <p className="small muted">Someone wants to see your progress. Accept only people you know.</p>
+          <div className="circle-requests">
+            {social.incoming.map((request) => (
+              <div className="circle-request" key={request.friendshipId}>
+                <Avatar name={request.profile.name} avatar={request.profile.avatar} size={42} />
                 <span className="list-main">
-                  <span className="mini-title">{r.name}</span>
+                  <span className="mini-title">{request.profile.name}</span>
                   <span className="tiny muted block">
-                    Card from {relativeDate(r.snapshot.at)} · {r.snapshot.weekMinutes} min that week
+                    {request.profile.gym || request.profile.levelName} · asked {relativeDate(request.createdAt)}
                   </span>
                 </span>
-                <button
-                  type="button"
-                  className="text-link"
-                  onClick={() => {
-                    removeRival(r.id);
-                    if (selected === r.id) setSelected(null);
-                  }}
-                >
-                  Remove
-                </button>
+                <span className="circle-request-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={busyRequest === request.friendshipId}
+                    onClick={() => void answer(request, true)}
+                  >
+                    <IconCheck size={13} /> Accept
+                  </button>
+                  <button
+                    type="button"
+                    className="text-link"
+                    disabled={busyRequest === request.friendshipId}
+                    onClick={() => void answer(request, false)}
+                  >
+                    Decline
+                  </button>
+                </span>
               </div>
             ))}
           </div>
         </section>
       )}
 
-      {!state.rivals.length && (
-        <section className="card circle-empty">
-          <span className="empty-icon">
-            <IconGlove size={26} />
-          </span>
-          <p className="display">Train with someone.</p>
-          <p className="small muted">
-            A partner does not need to be in the same gym. Send your card, they send theirs, and both of you see the
-            honest numbers.
-          </p>
+      <section>
+        <SectionHead title={`Your circle${social.friends.length ? ` · ${social.friends.length}` : ''}`} />
+        {social.friends.length ? (
+          <div className="circle-friend-grid">
+            {social.friends.map((friend) => (
+              <button key={friend.id} type="button" className="card friend-card" onClick={() => setSelected(friend)}>
+                <span className="friend-card-top">
+                  <Avatar name={friend.name} avatar={friend.avatar} size={44} />
+                  <span className="list-main">
+                    <span className="mini-title">{friend.name}</span>
+                    <span className="tiny muted block">{subtitle(friend)}</span>
+                  </span>
+                  <IconArrowRight size={16} />
+                </span>
+                <span className="friend-stats">
+                  <span>
+                    <span className="display">{friend.weekMinutes}</span>
+                    <span className="tiny muted">min this week</span>
+                  </span>
+                  <span>
+                    <span className="display">{friend.streak}</span>
+                    <span className="tiny muted">day streak</span>
+                  </span>
+                  <span>
+                    <span className="display">{friend.sessions}</span>
+                    <span className="tiny muted">sessions</span>
+                  </span>
+                </span>
+                <Heat minutes={friend.last30} />
+                <span className="friend-updated">Updated {relativeDate(friend.updatedAt)}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <section className="card circle-empty">
+            <span className="empty-icon">
+              <IconGlove size={26} />
+            </span>
+            <p className="display">Your corner is quiet.</p>
+            <p className="small muted">
+              Share your code with a training partner. When they ask to join, you will get a request here — not a
+              one-way snapshot.
+            </p>
+          </section>
+        )}
+      </section>
+
+      {social.notifications.length > 0 && (
+        <section className="card">
+          <SectionHead title="Recent Circle activity" />
+          <div className="circle-activity">
+            {social.notifications.slice(0, 4).map((notification) => (
+              <div className="circle-activity-row" key={notification.id}>
+                <span className="circle-activity-dot" aria-hidden />
+                <span className="list-main">
+                  <span className="small">{notificationText(notification)}</span>
+                  <span className="tiny muted block">{relativeDate(notification.createdAt)}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {me && (
+        <section className="card">
+          <SectionHead title="How your Circle works" />
           <ul className="circle-points">
             <li>
-              <IconFlame size={15} /> Streaks, not likes.
+              <IconCheck size={15} /> Friends must accept before cards are visible.
             </li>
             <li>
-              <IconTarget size={15} /> Weekly minutes and rounds.
+              <IconUsers size={15} /> Only training totals, streak and the last 30 days are shared.
             </li>
             <li>
-              <IconCheck size={15} /> No account, no server.
+              <IconBell size={15} /> Requests show a badge and can alert you while the app is open.
+            </li>
+            <li>
+              <IconCheck size={15} /> No feed, no rankings, no public profile.
             </li>
           </ul>
+          <p className="tiny muted">
+            Still on a one-way card from the old Circle? Add your friend&apos;s code above for live updates.
+          </p>
+        </section>
+      )}
+
+      {legacyIncoming && (
+        <section className="card circle-incoming">
+          <span className="eyebrow accent-text">Old shared card</span>
+          <p className="small">
+            This link contains a one-way snapshot from {legacyIncoming.name}. It will not receive updates or notify
+            either of you.
+          </p>
+          <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={saveLegacy}>
+            Save the old snapshot
+          </button>
+        </section>
+      )}
+
+      {state.rivals.length > 0 && (
+        <section className="card circle-legacy">
+          <button type="button" className="circle-legacy-toggle" onClick={() => setShowLegacy((value) => !value)}>
+            <span>
+              <span className="mini-title">Older saved cards · {state.rivals.length}</span>
+              <span className="tiny muted block">One-way snapshots from the old Circle</span>
+            </span>
+            <IconArrowRight size={16} />
+          </button>
+          {showLegacy && (
+            <div className="rival-list">
+              {state.rivals.map((rival) => (
+                <div key={rival.id} className="rival-row">
+                  <Avatar name={rival.name} size={34} />
+                  <span className="list-main">
+                    <span className="mini-title">{rival.name}</span>
+                    <span className="tiny muted block">
+                      From {relativeDate(rival.snapshot.at)} · {rival.snapshot.weekMinutes} min that week
+                    </span>
+                  </span>
+                  <button type="button" className="text-link" onClick={() => removeLegacy(rival)}>
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
       )}
 
       <section className="card">
-        <SectionHead title="How the numbers work" />
+        <SectionHead title="Keep it simple" />
         <p className="small muted">
-          Only sessions you finished are counted. Camera sessions log the reps you actually completed and the ones you
-          skipped, so a skipped set never turns into invisible progress.
+          The Circle is for accountability, not competition. See that your friend trained, send a request, and get back
+          to your own work.
         </p>
         <button type="button" className="text-link" onClick={() => navigate('progress')}>
-          See my full progress →
+          See my full progress <IconArrowRight size={14} />
         </button>
       </section>
+
+      <Modal
+        open={Boolean(selected)}
+        onClose={() => setSelected(null)}
+        title={selected?.name ?? 'Circle card'}
+        footer={
+          selected ? (
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={async () => {
+                  if (!selected.friendshipId) return;
+                  const result = await social.removeFriend(selected.friendshipId);
+                  setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+                  if (result.ok) setSelected(null);
+                }}
+              >
+                <IconTrash size={14} /> Remove
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => setSelected(null)}>
+                Close
+              </button>
+            </div>
+          ) : null
+        }
+      >
+        {selected && <FriendDetail friend={selected} />}
+      </Modal>
     </div>
   );
 }
 
-function recentLine(mine: number[], theirs: number[]): string {
-  const mineDays = mine.filter((m) => m > 0).length;
-  const theirDays = theirs.filter((m) => m > 0).length;
-  if (mineDays === theirDays) return `Both of you trained ${mineDays} of the last 30 days. Dead level.`;
-  return mineDays > theirDays
-    ? `You trained ${mineDays} days to their ${theirDays}. Keep the gap.`
-    : `They trained ${theirDays} days to your ${mineDays}. Close it this week.`;
+function FriendDetail({ friend }: { friend: CircleProfile }) {
+  return (
+    <div className="friend-detail">
+      <div className="friend-detail-head">
+        <Avatar name={friend.name} avatar={friend.avatar} size={68} />
+        <div>
+          <p className="display circle-name">{friend.name}</p>
+          <p className="tiny muted">
+            {[friend.stance, friend.weightClass].filter(Boolean).join(' · ') ||
+              `Level ${friend.level} · ${friend.levelName}`}
+          </p>
+          {friend.gym && <p className="tiny muted">{friend.gym}</p>}
+        </div>
+      </div>
+      {friend.tagline && <p className="footwork-cue">{friend.tagline}</p>}
+      <div className="friend-detail-stats">
+        <div>
+          <span className="display">{friend.weekMinutes}</span>
+          <span className="tiny muted">min this week</span>
+        </div>
+        <div>
+          <span className="display">{friend.streak}</span>
+          <span className="tiny muted">day streak</span>
+        </div>
+        <div>
+          <span className="display">{friend.sessions}</span>
+          <span className="tiny muted">sessions</span>
+        </div>
+        <div>
+          <span className="display">{friend.totalRounds}</span>
+          <span className="tiny muted">rounds</span>
+        </div>
+      </div>
+      <div className="friend-detail-totals">
+        <span>
+          <span className="display">{friend.totalMinutes}</span>
+          <span className="tiny muted">total minutes</span>
+        </span>
+        <span>
+          <span className="display">{friend.xp}</span>
+          <span className="tiny muted">XP</span>
+        </span>
+        <span>
+          <span className="display">{friend.longestStreak}</span>
+          <span className="tiny muted">best streak</span>
+        </span>
+      </div>
+      <span className="eyebrow">Last 30 days</span>
+      <Heat minutes={friend.last30} />
+      <p className="tiny muted">Updated {relativeDate(friend.updatedAt)}. Only shared totals are visible.</p>
+    </div>
+  );
+}
+
+function LegacyCards({ rivals, onRemove }: { rivals: Rival[]; onRemove: (rival: Rival) => void }) {
+  return (
+    <section className="card">
+      <SectionHead title={`Older saved cards · ${rivals.length}`} />
+      <p className="small muted">
+        These are the old one-way snapshots. They stay on this device and cannot send a request or receive updates.
+      </p>
+      <div className="rival-list">
+        {rivals.map((rival) => (
+          <div key={rival.id} className="rival-row">
+            <Avatar name={rival.name} size={34} />
+            <span className="list-main">
+              <span className="mini-title">{rival.name}</span>
+              <span className="tiny muted block">
+                From {relativeDate(rival.snapshot.at)} · {rival.snapshot.weekMinutes} min that week
+              </span>
+            </span>
+            <button type="button" className="text-link" onClick={() => onRemove(rival)}>
+              Remove
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
 }

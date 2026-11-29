@@ -122,6 +122,57 @@ export interface Rival {
   addedAt: string;
 }
 
+/** A live Circle card, shared only after both people accept a request. */
+export interface CircleProfile {
+  id: string;
+  friendshipId?: string;
+  name: string;
+  gym?: string;
+  location?: string;
+  stance?: string;
+  weightClass?: string;
+  tagline?: string;
+  avatar?: string;
+  level: number;
+  levelName: string;
+  xp: number;
+  streak: number;
+  longestStreak: number;
+  sessions: number;
+  totalMinutes: number;
+  totalRounds: number;
+  weekMinutes: number;
+  weekDays: number;
+  last30: number[];
+  updatedAt: string;
+  friendCode?: string;
+}
+
+export interface CircleRequest {
+  friendshipId: string;
+  profile: CircleProfile;
+  createdAt: string;
+}
+
+export interface CircleNotification {
+  id: string;
+  type: 'friend_request' | 'friend_accepted';
+  actorId?: string;
+  actorName: string;
+  friendshipId?: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface CircleData {
+  me: CircleProfile | null;
+  friends: CircleProfile[];
+  incoming: CircleRequest[];
+  outgoing: CircleRequest[];
+  notifications: CircleNotification[];
+  unread: number;
+}
+
 export interface CustomBlock {
   id: string;
   label: string;
