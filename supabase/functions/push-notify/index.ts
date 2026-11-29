@@ -83,6 +83,15 @@ async function buildPayload(record: NotificationRecord) {
     };
   }
 
+  if (type === 'test') {
+    return {
+      title: 'CORNERWORK test notification',
+      body: 'If you can see this with the app closed, phone alerts are working.',
+      url: `${APP_ORIGIN}/#/circle`,
+      tag: `cw-test-${record.id ?? Date.now()}`,
+    };
+  }
+
   if (type === 'friend_request') {
     return {
       title: 'New friend request',

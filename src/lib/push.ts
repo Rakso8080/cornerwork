@@ -31,7 +31,7 @@ export async function getOrCreatePushSubscription(): Promise<SerializedPushSubsc
   if (!pushConfigured || !pushSupported()) return null;
   const registration = await Promise.race([
     navigator.serviceWorker.ready,
-    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 8000)),
+    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 20000)),
   ]);
   if (!registration) return null;
 
