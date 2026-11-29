@@ -93,6 +93,15 @@ async function buildPayload(record: NotificationRecord) {
     };
   }
 
+  if (type === 'nudge') {
+    return {
+      title: `${actorName} sent a nudge`,
+      body: 'Time to get a session in this week.',
+      url: `${APP_ORIGIN}/#/chat/${record.conversation_id ?? ''}`,
+      tag: `cw-nudge-${record.conversation_id ?? record.id ?? Date.now()}`,
+    };
+  }
+
   if (type === 'crew_reminder' && record.event_id) {
     const events = await rest<{ title?: string; starts_at?: string }>(
       `cw_crew_events?id=eq.${encodeURIComponent(record.event_id)}&select=title,starts_at`,

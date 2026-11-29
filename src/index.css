@@ -7009,3 +7009,82 @@ section.card,
     transform: translateY(0);
   }
 }
+
+/* Circle next: typing, outbox, pacts, plan check-ins, search, owner review */
+.chat-quick-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-bottom: 6px;
+}
+.chat-quick-links .text-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.chat-activity {
+  margin: 0 0 6px;
+}
+.chat-older {
+  display: block;
+  margin: 0 auto 10px;
+}
+.chat-bubble.is-pending {
+  opacity: 0.7;
+  border-style: dashed;
+}
+.pact-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin: 4px 0 2px;
+}
+.pact-progress {
+  font-size: 30px;
+  line-height: 1;
+}
+.crew-tally {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.chat-search {
+  margin: 10px 0 2px;
+}
+.chat-search-results {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+.owner-report {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.owner-report-list .owner-report:first-child {
+  border-top: 0;
+}
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.update-banner-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}

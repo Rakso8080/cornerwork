@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import type { ConversationData, CrewEvent, CrewPlan, CrewRecap } from '../types';
+import type { ConversationData, CrewEvent, CrewPlan, CrewRecap, PlanTally, WeeklyPact } from '../types';
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { launch } from '../lib/start';
@@ -75,6 +75,12 @@ export default function Crew({
   const [planOpen, setPlanOpen] = useState(false);
   const [planBusy, setPlanBusy] = useState(false);
   const [planError, setPlanError] = useState('');
+  const [tally, setTally] = useState<PlanTally | null>(null);
+  const [pact, setPact] = useState<WeeklyPact | null>(null);
+  const [pactDays, setPactDays] = useState(3);
+  const [pactNote, setPactNote] = useState('');
+  const [pactBusy, setPactBusy] = useState(false);
+  const [tallyBusy, setTallyBusy] = useState(false);
 
   const load = async (showLoading = false) => {
     if (showLoading) setLoading(true);
@@ -111,6 +117,57 @@ export default function Crew({
       setPlan(null);
       setRecap(null);
     }
+    try {
+      setTally(await social.loadPlanTally(id));
+    } catch {
+      setTally(null);
+    }
+    try {
+      const nextPact = await social.loadPact(id);
+      setPact(nextPact);
+      setPactNote(nextPact?.note ?? '');
+      if (nextPact) setPactDays(nextPact.targetDays);
+    } catch {
+      setPact(null);
+    }
+  };
+
+  const markPlanDone = async (done: boolean) => {
+    if (tallyBusy) return;
+    setTallyBusy(true);
+    const result = await social.setPlanDone(id, done);
+    setTallyBusy(false);
+    if (!result.ok) {
+      setMessage({ tone: 'error', text: result.message });
+      return;
+    }
+    try {
+      setTally(await social.loadPlanTally(id));
+    } catch {
+      /* keep the previous tally */
+    }
+  };
+
+  const savePact = async () => {
+    if (pactBusy) return;
+    setPactBusy(true);
+    const result = await social.setPact(id, pactDays, pactNote);
+    setPactBusy(false);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (!result.ok) return;
+    try {
+      setPact(await social.loadPact(id));
+    } catch {
+      /* keep the saved values */
+    }
+  };
+
+  const nudgeCrew = async () => {
+    if (pactBusy) return;
+    setPactBusy(true);
+    const result = await social.sendNudge(id);
+    setPactBusy(false);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
   };
 
   useEffect(() => {
@@ -404,12 +461,72 @@ export default function Crew({
                     )}
                   </div>
                 )}
+                {tally && (
+                  <div className="crew-tally">
+                    <span className="tiny muted">
+                      {tally.done} of {tally.members} did this week's plan
+                    </span>
+                    <button
+                      type="button"
+                      className="text-link"
+                      disabled={tallyBusy}
+                      onClick={() => void markPlanDone(!tally.mine)}
+                    >
+                      {tally.mine ? 'Undo my check-in' : 'I did it'}
+                    </button>
+                  </div>
+                )}
               </>
             ) : (
               <p className="small muted">
                 No plan set for this week. {isLeader ? 'Choose one of your custom workouts.' : 'Your coach can add one.'}
               </p>
             )}
+          </section>
+
+          <section className="card crew-pact">
+            <SectionHead title="Weekly pact" />
+            {pact ? (
+              <div className="pact-summary">
+                <p className="display pact-progress">
+                  {pact.onTrack} of {pact.members}
+                </p>
+                <p className="tiny muted">
+                  on track with {pact.targetDays} days · set by {pact.createdByName}
+                </p>
+                {pact.note && <p className="small">{pact.note}</p>}
+              </div>
+            ) : (
+              <p className="small muted">
+                A shared target for the week. Progress is a neutral count of who trained the target days, never a
+                ranking.
+              </p>
+            )}
+            <p className="eyebrow crew-subhead mt-12">Target days</p>
+            <div className="chip-wrap">
+              {[2, 3, 4, 5, 6].map((days) => (
+                <Chip key={days} active={pactDays === days} onClick={() => setPactDays(days)}>
+                  {days} days
+                </Chip>
+              ))}
+            </div>
+            <label className="field mt-12">
+              <span>Optional line</span>
+              <input
+                value={pactNote}
+                maxLength={80}
+                placeholder="Four sessions before Sunday."
+                onChange={(event) => setPactNote(event.target.value)}
+              />
+            </label>
+            <div className="circle-actions mt-12">
+              <button type="button" className="btn btn-primary btn-sm" disabled={pactBusy} onClick={() => void savePact()}>
+                {pact ? 'Update pact' : 'Set pact'}
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={pactBusy} onClick={() => void nudgeCrew()}>
+                Nudge the crew
+              </button>
+            </div>
           </section>
 
           <section className="card crew-recap">

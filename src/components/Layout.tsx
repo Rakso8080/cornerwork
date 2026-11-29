@@ -4,6 +4,7 @@ import type { CircleNotification, ConversationSummary } from '../types';
 import { useStore } from '../lib/store';
 import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
+import { buildStamp, remoteBuild } from '../lib/version';
 import { IconBell, IconCalendar, IconChart, IconFlame, IconGlove, IconHome, IconUser } from './Icons';
 
 const NAV = [
@@ -102,6 +103,8 @@ export default function Layout({
   const badge = Math.max(unread, requestUnread + messageUnread + crewInvites.length);
 
   const [notice, setNotice] = useState<InAppNotice | null>(null);
+  const [updateReady, setUpdateReady] = useState(false);
+  const [dismissedUpdate, setDismissedUpdate] = useState(false);
   const noticeTimer = useRef<number | null>(null);
   const knownNotifications = useRef<Set<string> | null>(null);
   const knownUnread = useRef<Map<string, number> | null>(null);
@@ -127,6 +130,26 @@ export default function Layout({
   );
 
   useEffect(() => () => hideNotice(), [hideNotice]);
+
+  useEffect(() => {
+    if (!import.meta.env.PROD) return;
+    let cancelled = false;
+    const check = async () => {
+      const remote = await remoteBuild();
+      if (!cancelled && remote && remote !== buildStamp) setUpdateReady(true);
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 10 * 60 * 1000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void check();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   useEffect(() => {
     if (!configured || !session) return;
@@ -209,6 +232,23 @@ export default function Layout({
       </aside>
 
       <div className="main">
+        {updateReady && !dismissedUpdate && (
+          <div className="update-banner" role="status">
+            <span>A newer CORNERWORK build is ready.</span>
+            <span className="update-banner-actions">
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => window.location.reload()}>
+                Reload
+              </button>
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => setDismissedUpdate(true)}
+              >
+                Later
+              </button>
+            </span>
+          </div>
+        )}
         <header className="topbar">
           <button type="button" className="topbar-brand" onClick={() => navigate('home')} aria-label="Cornerwork home">
             <Wordmark compact />

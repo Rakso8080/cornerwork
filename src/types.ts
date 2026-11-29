@@ -273,6 +273,56 @@ export interface VoiceNoteMeta {
   expired?: boolean;
 }
 
+export interface WeeklyPact {
+  weekStart: string;
+  targetDays: number;
+  note?: string;
+  createdByName: string;
+  members: number;
+  onTrack: number;
+}
+
+export interface PlanTally {
+  weekStart: string;
+  done: number;
+  members: number;
+  mine: boolean;
+  hasPlan: boolean;
+}
+
+export interface MessageSearchHit {
+  id: string;
+  conversationId: string;
+  senderName: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface OwnerReport {
+  id: string;
+  reporterName: string;
+  targetName: string;
+  reason: string;
+  details?: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface OwnerInbox {
+  status: 'ok' | 'unclaimed' | 'not_owner' | 'error';
+  reports: OwnerReport[];
+}
+
+/** A message saved on this device while the connection was down. */
+export interface PendingMessage {
+  id: string;
+  conversationId: string;
+  body: string;
+  kind: 'text' | 'workout' | 'plan';
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
 export interface ChatMessage {
   id: string;
   conversationId: string;

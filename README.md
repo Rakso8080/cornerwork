@@ -56,7 +56,7 @@ The app uses hash routing (`/#/week`, `/#/camera`, etc.), so GitHub Pages needs 
 The Circle needs a free Supabase project so two phones can share requests and progress. Until it is configured, the rest of the app works normally and the Circle shows a setup message.
 
 1. Create a free project at [database.new](https://database.new/).
-2. In **SQL Editor**, paste the contents of [`supabase/social.sql`](./supabase/social.sql) and run it once.
+2. In **SQL Editor**, paste the contents of [`supabase/social.sql`](./supabase/social.sql) and run it once. Then run, in order, [`supabase/chat.sql`](./supabase/chat.sql), [`supabase/crew-training-loop.sql`](./supabase/crew-training-loop.sql) and [`supabase/circle-next.sql`](./supabase/circle-next.sql). Each file is safe to run again.
 3. In **Authentication → Providers**, enable **Anonymous sign-ins**. CORNERWORK uses an anonymous device identity, so friends do not need to create an email/password account.
 4. In **Project Settings → API**, copy the **Project URL** and the **anon public** key.
 5. Create `.env.local` next to `package.json`:
@@ -78,4 +78,4 @@ Circle identities are stored in the browser. Clearing site data creates a new id
 
 ## Privacy
 
-No account is required and there is no analytics. Camera frames are processed on the device; nothing is uploaded. Calendar entries and training history stay in local storage on the device. If you join the Circle, your display card, aggregate training totals, private chats and crew content are stored in Supabase and shown only to accepted friends or crew members. Voice notes use a private bucket and short-lived signed links; their audio is deleted after 30 days. Online status is shared only inside each private chat with the people in it, and it clears as soon as the app closes. There is no public feed.
+No account is required and there is no analytics. Camera frames are processed on the device; nothing is uploaded. Calendar entries and training history stay in local storage on the device. If you join the Circle, your display card, aggregate training totals, private chats and crew content are stored in Supabase and shown only to accepted friends or crew members. Voice notes use a private bucket and short-lived signed links; their audio is deleted after 30 days. Online status and typing indicators are shared only inside each private chat with the people in it, and they clear as soon as the app closes. Weekly pacts show a neutral count of who trained the target days, never a ranking. Reports are readable only by the one account that claims owner review. "Delete my Circle data" removes your profile, chats, voice notes and crew membership from Supabase, hands any crew you own to its longest-standing member, and leaves training history on your device. There is no public feed.

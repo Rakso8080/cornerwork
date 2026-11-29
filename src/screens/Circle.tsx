@@ -7,6 +7,8 @@ import type {
   ConversationSummary,
   CrewInvite,
   GymPresence,
+  MessageSearchHit,
+  OwnerInbox,
   Rival,
 } from '../types';
 import { useStore } from '../lib/store';
@@ -136,6 +138,43 @@ export default function Circle({
   const [showLegacy, setShowLegacy] = useState(false);
   const [presence, setPresence] = useState<GymPresence[]>([]);
   const [presenceBusy, setPresenceBusy] = useState(false);
+  const [ownerInbox, setOwnerInbox] = useState<OwnerInbox>({ status: 'unclaimed', reports: [] });
+  const [ownerBusy, setOwnerBusy] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+
+  useEffect(() => {
+    if (tab !== 'friends' || !social.session) return;
+    let cancelled = false;
+    void social
+      .loadOwnerReports()
+      .then((inbox) => {
+        if (!cancelled) setOwnerInbox(inbox);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, social.session?.user.id]);
+
+  const claimOwner = async () => {
+    setOwnerBusy(true);
+    const result = await social.claimOwner();
+    setOwnerBusy(false);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) setOwnerInbox(await social.loadOwnerReports());
+  };
+
+  const wipeCircle = async () => {
+    setDeleteBusy(true);
+    const result = await social.deleteCircleData();
+    setDeleteBusy(false);
+    setDeleteOpen(false);
+    setDeleteConfirm('');
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+  };
 
   useEffect(() => {
     if (initialCode && !initialCode.startsWith('CW1.')) setCodeInput(initialCode);
@@ -442,6 +481,62 @@ export default function Circle({
         />
       )}
 
+      {tab === 'friends' && social.session && (ownerInbox.status === 'unclaimed' || ownerInbox.status === 'ok') && (
+        <section className="card owner-review">
+          <SectionHead title="Owner review" />
+          {ownerInbox.status === 'unclaimed' && (
+            <>
+              <p className="small muted">
+                Reports stay private. The first device to claim review access sees them; every other account never does.
+              </p>
+              <button type="button" className="btn btn-ghost btn-sm mt-12" disabled={ownerBusy} onClick={() => void claimOwner()}>
+                Make this device the reviewer
+              </button>
+            </>
+          )}
+          {ownerInbox.status === 'ok' &&
+            (ownerInbox.reports.length ? (
+              <div className="owner-report-list">
+                {ownerInbox.reports.map((report) => (
+                  <div className="owner-report" key={report.id}>
+                    <span className="list-main">
+                      <span className="mini-title">
+                        {report.reporterName} reported {report.targetName}
+                      </span>
+                      <span className="tiny muted block">
+                        {report.reason} · {relativeDate(report.createdAt)}
+                      </span>
+                      {report.details && <span className="small block">{report.details}</span>}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="small muted">No open reports.</p>
+            ))}
+        </section>
+      )}
+
+      {tab === 'friends' && social.session && (
+        <section className="card">
+          <SectionHead title="Your Circle data" />
+          <p className="small muted">
+            Delete your Circle card, chats, voice notes and crew membership from Supabase. Training history on this
+            device stays where it is, and crews with other members are handed to the longest-standing member.
+          </p>
+          <button
+            type="button"
+            className="text-link danger-text mt-12"
+            onClick={() => {
+              setDeleteConfirm('');
+              setDeleteOpen(true);
+            }}
+          >
+            Delete my Circle data
+          </button>
+        </section>
+      )}
+
       {tab === 'chats' && (
         <ChatsTab
           conversations={social.conversations}
@@ -511,6 +606,30 @@ export default function Circle({
             }}
           />
         )}
+      </Modal>
+
+      <Modal open={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete Circle data?">
+        <p className="small">
+          Your Circle card, chats, voice notes and crew membership are removed from Supabase. This cannot be undone.
+          Training history on this device stays.
+        </p>
+        <label className="field mt-12">
+          <span>Type DELETE to confirm</span>
+          <input value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} placeholder="DELETE" />
+        </label>
+        <div className="modal-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => setDeleteOpen(false)}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            disabled={deleteBusy || deleteConfirm.trim().toUpperCase() !== 'DELETE'}
+            onClick={() => void wipeCircle()}
+          >
+            {deleteBusy ? 'Deleting…' : 'Delete everything'}
+          </button>
+        </div>
       </Modal>
 
       <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Your Circle QR">
@@ -1106,6 +1225,48 @@ function ChatsTab({
   onOpenCrews: () => void;
 }) {
   const social = useSocial();
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<MessageSearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2) {
+      setResults([]);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setSearching(true);
+      void social
+        .searchMessages(trimmed)
+        .then((hits) => {
+          if (cancelled) return;
+          setResults(hits);
+          setSearchError('');
+        })
+        .catch((error) => {
+          if (cancelled) return;
+          setResults([]);
+          setSearchError(
+            error instanceof Error
+              ? `${error.message} Run supabase/circle-next.sql if message search is not installed yet.`
+              : 'Search is unavailable.',
+          );
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 350);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
+
   return (
     <>
       <section className="card">
@@ -1113,6 +1274,38 @@ function ChatsTab({
         <p className="small muted">
           One conversation per accepted friend. No one else can open it, and nothing is posted publicly.
         </p>
+        <label className="field chat-search">
+          <span>Search messages</span>
+          <input
+            value={query}
+            maxLength={60}
+            placeholder="Search your private chats"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </label>
+        {searchError && <p className="form-error">{searchError}</p>}
+        {query.trim().length >= 2 && (
+          <div className="chat-search-results">
+            {searching && <p className="tiny muted">Searching…</p>}
+            {!searching && results.length === 0 && !searchError && (
+              <p className="tiny muted">No messages match that.</p>
+            )}
+            {results.map((hit) => (
+              <button
+                type="button"
+                className="conversation-row"
+                key={hit.id}
+                onClick={() => onOpen(hit.conversationId)}
+              >
+                <span className="list-main">
+                  <span className="mini-title">{hit.senderName}</span>
+                  <span className="tiny muted block conversation-preview">{hit.body}</span>
+                </span>
+                <span className="tiny muted conversation-time">{relativeDate(hit.createdAt)}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {chatError && <p className="form-error mt-12">{chatError}</p>}
         {loading ? (
           <div className="circle-loading"><span className="camera-spinner" aria-hidden /></div>

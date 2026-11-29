@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatMessage, ConversationData, ConversationMember, CustomWorkout, VoiceNoteMeta } from '../types';
+import type {
+  ChatMessage,
+  ConversationData,
+  ConversationMember,
+  CustomWorkout,
+  VoiceNoteMeta,
+  WeeklyPact,
+} from '../types';
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { programById } from '../data/programs';
 import { customPlan, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
 import { launch } from '../lib/start';
 import { IconArrowRight, IconBell, IconMic, IconSend, IconTimer, IconUsers } from '../components/Icons';
-import { BackButton, Modal } from '../components/ui';
+import { BackButton, Chip, Modal } from '../components/ui';
 
 function initials(name: string) {
   return name
@@ -226,6 +233,16 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [voiceBusy, setVoiceBusy] = useState(false);
+  const [olderLoading, setOlderLoading] = useState(false);
+  const [hasOlder, setHasOlder] = useState(true);
+  const [pactOpen, setPactOpen] = useState(false);
+  const [pact, setPact] = useState<WeeklyPact | null>(null);
+  const [pactDays, setPactDays] = useState(3);
+  const [pactNote, setPactNote] = useState('');
+  const [pactBusy, setPactBusy] = useState(false);
+  const [pactError, setPactError] = useState('');
+  const [activityMessage, setActivityMessage] = useState('');
+  const [activityBusy, setActivityBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastMessageRef = useRef('');
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -245,6 +262,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         setData(null);
       } else {
         setData(next);
+        setHasOlder(next.messages.length >= 50);
         setError('');
         if (next.conversation.myStatus === 'active') {
           void social.markConversationRead(id);
@@ -298,7 +316,110 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       return;
     }
     setBody('');
+    if (result.queued) {
+      setActivityMessage(result.message);
+      return;
+    }
     await load();
+  };
+
+  const loadOlder = async () => {
+    const first = messages[0];
+    if (!first || olderLoading) return;
+    setOlderLoading(true);
+    try {
+      const older = await social.loadConversation(id, first.createdAt);
+      const olderMessages = older?.messages ?? [];
+      if (!olderMessages.length) {
+        setHasOlder(false);
+      } else {
+        setData((current) => {
+          if (!current) return current;
+          const seen = new Set(current.messages.map((message) => message.id));
+          return {
+            ...current,
+            messages: [...olderMessages.filter((message) => !seen.has(message.id)), ...current.messages],
+          };
+        });
+        if (olderMessages.length < 50) setHasOlder(false);
+      }
+    } catch {
+      setHasOlder(false);
+    } finally {
+      setOlderLoading(false);
+    }
+  };
+
+  const openPact = async () => {
+    setPactError('');
+    setActivityMessage('');
+    setPactOpen(true);
+    try {
+      const next = await social.loadPact(id);
+      setPact(next);
+      if (next) {
+        setPactDays(next.targetDays);
+        setPactNote(next.note ?? '');
+      }
+    } catch {
+      setPactError('The weekly pact could not be loaded. Run supabase/circle-next.sql if you have not yet.');
+    }
+  };
+
+  const savePact = async () => {
+    if (pactBusy) return;
+    setPactBusy(true);
+    setPactError('');
+    const result = await social.setPact(id, pactDays, pactNote);
+    setPactBusy(false);
+    if (!result.ok) {
+      setPactError(result.message);
+      return;
+    }
+    setActivityMessage(result.message);
+    try {
+      setPact(await social.loadPact(id));
+    } catch {
+      /* keep the saved form values */
+    }
+  };
+
+  const dropPact = async () => {
+    if (pactBusy) return;
+    setPactBusy(true);
+    const result = await social.clearPact(id);
+    setPactBusy(false);
+    if (!result.ok) {
+      setPactError(result.message);
+      return;
+    }
+    setPact(null);
+    setActivityMessage(result.message);
+  };
+
+  const nudge = async (message = '') => {
+    if (activityBusy) return;
+    setActivityBusy(true);
+    setPactError('');
+    const result = await social.sendNudge(id);
+    setActivityBusy(false);
+    setActivityMessage(result.ok ? (message || result.message) : result.message);
+  };
+
+  const trainNow = async () => {
+    if (activityBusy) return;
+    setActivityBusy(true);
+    setActivityMessage('');
+    const result = await social.sendMessage(id, 'Train now? I am heading in.', 'text');
+    if (!result.ok) {
+      setActivityBusy(false);
+      setActivityMessage(result.message);
+      return;
+    }
+    await social.sendNudge(id);
+    setActivityBusy(false);
+    setActivityMessage('Invite sent. It reaches them as a chat message and a nudge.');
+    if (!result.queued) await load();
   };
 
   const recentSessions = useMemo(
@@ -451,6 +572,15 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     : 0;
   const showOnline = !isCrew || crewOnline > 0;
   const statusLine = isCrew ? `${crewOnline} online · ` : peerOnline ? 'Online · ' : 'Offline · ';
+  const typingNames = social.typingIn(id);
+  const typingLabel =
+    typingNames.length === 0
+      ? ''
+      : typingNames.length === 1
+        ? `${typingNames[0]} is typing…`
+        : `${typingNames.length} people are typing…`;
+  const canTrainNow = isCrew ? crewOnline > 0 : peerOnline;
+  const pendingHere = social.pending.filter((item) => item.conversationId === id);
 
   return (
     <div className="screen chat-screen">
@@ -470,7 +600,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
               <span className={`online-dot${isCrew || peerOnline ? ' is-on' : ''}`} aria-hidden />
             )}
             <span>
-              {statusLine}
+              {typingLabel || statusLine}
               {data?.conversation.crew?.gym || (isCrew ? 'Private crew chat' : 'Private chat')}
               {isCrew ? ' · only this crew can see it' : ' · only you two can see it'}
             </span>
@@ -531,6 +661,16 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       {!loading && data && data.conversation.myStatus === 'active' && (
         <>
           <div className="chat-scroll" ref={scrollRef} aria-live="polite">
+            {messages.length > 0 && hasOlder && (
+              <button
+                type="button"
+                className="text-link chat-older"
+                disabled={olderLoading}
+                onClick={() => void loadOlder()}
+              >
+                {olderLoading ? 'Loading older messages…' : 'Load older messages'}
+              </button>
+            )}
             {messages.length === 0 ? (
               <section className="chat-empty">
                 <span className="empty-icon">
@@ -572,19 +712,49 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                 );
               })
             )}
+            {pendingHere.map((item) => (
+              <div className="chat-line is-mine" key={item.id}>
+                <div className="chat-bubble is-mine is-pending">
+                  <span className="chat-text">{item.body}</span>
+                  <span className="chat-time">Waiting to send</span>
+                </div>
+              </div>
+            ))}
           </div>
 
           <div className="chat-composer-wrap">
-            <button
-              type="button"
-              className="text-link chat-share-trigger"
-              onClick={() => {
-                setSendError('');
-                setShareOpen(true);
-              }}
-            >
-              <IconTimer size={13} /> Share a workout or plan
-            </button>
+            <div className="chat-quick-links">
+              <button
+                type="button"
+                className="text-link chat-share-trigger"
+                onClick={() => {
+                  setSendError('');
+                  setShareOpen(true);
+                }}
+              >
+                <IconTimer size={13} /> Share a workout or plan
+              </button>
+              <button type="button" className="text-link" onClick={() => void openPact()}>
+                {pact ? `Pact · ${pact.targetDays} days` : 'Weekly pact'}
+              </button>
+              <button type="button" className="text-link" disabled={activityBusy} onClick={() => void nudge()}>
+                Nudge
+              </button>
+              {canTrainNow && (
+                <button type="button" className="text-link accent-text" disabled={activityBusy} onClick={() => void trainNow()}>
+                  Train now
+                </button>
+              )}
+            </div>
+            {activityMessage && <p className="tiny muted chat-activity">{activityMessage}</p>}
+            {pendingHere.length > 0 && (
+              <p className="tiny muted chat-activity">
+                {pendingHere.length === 1 ? 'One message is' : `${pendingHere.length} messages are`} waiting for a connection.{' '}
+                <button type="button" className="text-link" onClick={() => void social.flushOutbox()}>
+                  Retry now
+                </button>
+              </p>
+            )}
             {sendError && (
               <p className="form-error" role="alert">
                 {sendError}
@@ -628,6 +798,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                   onChange={(event) => {
                     setBody(event.target.value);
                     setSendError('');
+                    if (event.target.value.trim()) social.notifyTyping(id);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.shiftKey) {
@@ -663,6 +834,55 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           </button>
         </section>
             )}
+
+      <Modal open={pactOpen} onClose={() => setPactOpen(false)} title="Weekly pact">
+        <p className="small muted">
+          A shared target for this week. Progress is a neutral count of how many people already trained the target
+          number of days. No rankings.
+        </p>
+        {pact ? (
+          <div className="pact-summary">
+            <p className="display pact-progress">
+              {pact.onTrack} of {pact.members}
+            </p>
+            <p className="tiny muted">on track with {pact.targetDays} days · set by {pact.createdByName}</p>
+            {pact.note && <p className="small">{pact.note}</p>}
+          </div>
+        ) : (
+          <p className="tiny muted">No pact set for this week yet.</p>
+        )}
+        <p className="eyebrow crew-subhead mt-12">Target days</p>
+        <div className="chip-wrap">
+          {[2, 3, 4, 5, 6].map((days) => (
+            <Chip key={days} active={pactDays === days} onClick={() => setPactDays(days)}>
+              {days} days
+            </Chip>
+          ))}
+        </div>
+        <label className="field mt-12">
+          <span>Optional line</span>
+          <input
+            value={pactNote}
+            maxLength={80}
+            placeholder="Four sessions, no excuses."
+            onChange={(event) => setPactNote(event.target.value)}
+          />
+        </label>
+        {pactError && <p className="form-error">{pactError}</p>}
+        <div className="circle-actions mt-12">
+          <button type="button" className="btn btn-primary btn-sm" disabled={pactBusy} onClick={() => void savePact()}>
+            {pact ? 'Update pact' : 'Set pact'}
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" disabled={activityBusy} onClick={() => void nudge('Nudge sent.')}>
+            Nudge
+          </button>
+          {pact && (
+            <button type="button" className="text-link danger-text" disabled={pactBusy} onClick={() => void dropPact()}>
+              Clear
+            </button>
+          )}
+        </div>
+      </Modal>
 
       <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share training">
                         <p className="small muted">Your friend sees the card, not your private notes or full training history.</p>
