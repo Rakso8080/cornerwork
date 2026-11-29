@@ -150,6 +150,10 @@ function mapMember(raw: Record<string, unknown>): ConversationMember {
     avatar: safeAvatar(raw.avatar),
     role,
     status,
+    lastReadAt:
+      raw.lastReadAt != null || raw.last_read_at != null
+        ? String(raw.lastReadAt ?? raw.last_read_at)
+        : undefined,
   };
 }
 
@@ -687,12 +691,28 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const loadConversation = useCallback(
     async (id: string) => {
       if (!client || !session) return null;
-      const { data: result, error: rpcError } = await client.rpc('cw_get_conversation', {
-        p_conversation: id,
-        p_before: null,
-      });
+      const [{ data: result, error: rpcError }, { data: readRows }] = await Promise.all([
+        client.rpc('cw_get_conversation', { p_conversation: id, p_before: null }),
+        client
+          .from('cw_conversation_members')
+          .select('user_id,last_read_at')
+          .eq('conversation_id', id),
+      ]);
       if (rpcError) throw new Error(friendlyError(rpcError));
-      return mapConversationData(result);
+      const mapped = mapConversationData(result);
+      if (!mapped) return null;
+      const reads = new Map<string, string>();
+      for (const row of (readRows ?? []) as Record<string, unknown>[]) {
+        const userId = String(row.user_id ?? '');
+        const readAt = row.last_read_at;
+        if (userId && typeof readAt === 'string') reads.set(userId, readAt);
+      }
+      return {
+        ...mapped,
+        members: mapped.members.map((member) =>
+          reads.has(member.id) ? { ...member, lastReadAt: reads.get(member.id) } : member,
+        ),
+      };
     },
     [session],
   );

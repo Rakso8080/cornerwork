@@ -184,6 +184,8 @@ export interface ConversationMember {
   avatar?: string;
   role: ConversationRole;
   status: ConversationStatus;
+  /** Last time this member opened the conversation. */
+  lastReadAt?: string;
 }
 
 export interface ConversationLastMessage {

@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Location } from '../lib/router';
+import type { CircleNotification, ConversationSummary } from '../types';
 import { useStore } from '../lib/store';
 import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
@@ -12,6 +13,48 @@ const NAV = [
   { key: 'progress', label: 'Progress', icon: IconChart },
   { key: 'profile', label: 'Profile', icon: IconUser },
 ];
+
+interface InAppNotice {
+  key: string;
+  title: string;
+  body: string;
+  path: string;
+}
+
+function notificationNotice(notification: CircleNotification): InAppNotice | null {
+  switch (notification.type) {
+    case 'friend_request':
+      return {
+        key: notification.id,
+        title: 'New friend request',
+        body: `${notification.actorName || 'Someone'} wants to join your Circle.`,
+        path: 'circle',
+      };
+    case 'friend_accepted':
+      return {
+        key: notification.id,
+        title: 'Friend added',
+        body: `${notification.actorName || 'Someone'} accepted your Circle request.`,
+        path: 'circle',
+      };
+    case 'crew_invite':
+      return {
+        key: notification.id,
+        title: 'Crew invite',
+        body: `${notification.actorName || 'Someone'} invited you to a crew.`,
+        path: 'circle',
+      };
+    case 'coach_invite':
+      return {
+        key: notification.id,
+        title: 'Coach invite',
+        body: `${notification.actorName || 'Someone'} invited you to coach a crew.`,
+        path: 'circle',
+      };
+    default:
+      return null;
+  }
+}
 
 function isActive(location: Location, key: string) {
   if (key === 'train') {
@@ -50,13 +93,77 @@ export default function Layout({
   navigate: (path: string) => void;
 }) {
   const { state } = useStore();
-  const { configured, session, unread, conversations, notifications, crewInvites } = useSocial();
+  const { configured, session, unread, conversations, notifications, crewInvites, conversationsLoading } = useSocial();
   const stats = computeStats(state);
   const requestUnread = notifications.filter(
     (notification) => !notification.read && (notification.type === 'friend_request' || notification.type === 'crew_invite' || notification.type === 'coach_invite'),
   ).length;
   const messageUnread = conversations.reduce((sum, conversation) => sum + conversation.unread, 0);
   const badge = Math.max(unread, requestUnread + messageUnread + crewInvites.length);
+
+  const [notice, setNotice] = useState<InAppNotice | null>(null);
+  const noticeTimer = useRef<number | null>(null);
+  const knownNotifications = useRef<Set<string> | null>(null);
+  const knownUnread = useRef<Map<string, number> | null>(null);
+
+  const hideNotice = useCallback(() => {
+    if (noticeTimer.current !== null) {
+      window.clearTimeout(noticeTimer.current);
+      noticeTimer.current = null;
+    }
+    setNotice(null);
+  }, []);
+
+  const showNotice = useCallback(
+    (next: InAppNotice) => {
+      hideNotice();
+      setNotice(next);
+      noticeTimer.current = window.setTimeout(() => {
+        setNotice(null);
+        noticeTimer.current = null;
+      }, 7000);
+    },
+    [hideNotice],
+  );
+
+  useEffect(() => () => hideNotice(), [hideNotice]);
+
+  useEffect(() => {
+    if (!configured || !session) return;
+    if (!knownNotifications.current) {
+      knownNotifications.current = new Set(notifications.map((notification) => notification.id));
+      return;
+    }
+    const known = knownNotifications.current;
+    const fresh = notifications.find((notification) => !notification.read && !known.has(notification.id));
+    for (const notification of notifications) known.add(notification.id);
+    if (!fresh || location.name === 'circle') return;
+    const next = notificationNotice(fresh);
+    if (next) showNotice(next);
+  }, [configured, location.name, notifications, session, showNotice]);
+
+  useEffect(() => {
+    if (!configured || !session || conversationsLoading) return;
+    if (!knownUnread.current) {
+      knownUnread.current = new Map(conversations.map((conversation) => [conversation.id, conversation.unread]));
+      return;
+    }
+    const known = knownUnread.current;
+    let fresh: ConversationSummary | null = null;
+    for (const conversation of conversations) {
+      const previous = known.get(conversation.id) ?? 0;
+      if (conversation.unread > previous && conversation.lastMessage) fresh = conversation;
+      known.set(conversation.id, conversation.unread);
+    }
+    if (!fresh?.lastMessage) return;
+    if (location.name === 'chat' && location.param === fresh.id) return;
+    showNotice({
+      key: `message-${fresh.lastMessage.id}`,
+      title: fresh.kind === 'crew' ? fresh.title : `New message from ${fresh.title}`,
+      body: fresh.lastMessage.body || 'Sent you a message.',
+      path: `chat/${fresh.id}`,
+    });
+  }, [configured, conversations, conversationsLoading, location.name, location.param, session, showNotice]);
 
   return (
     <div className="app-shell">
@@ -129,6 +236,33 @@ export default function Layout({
         </header>
 
         <main className="page">{children}</main>
+
+        {notice && (
+          <div className="inapp-notice" role="status" aria-live="polite">
+            <span className="inapp-notice-icon" aria-hidden>
+              <IconBell size={17} />
+            </span>
+            <button
+              type="button"
+              className="inapp-notice-main"
+              onClick={() => {
+                navigate(notice.path);
+                hideNotice();
+              }}
+            >
+              <span className="inapp-notice-title">{notice.title}</span>
+              <span className="inapp-notice-body">{notice.body}</span>
+            </button>
+            <button
+              type="button"
+              className="inapp-notice-close"
+              aria-label="Dismiss notification"
+              onClick={hideNotice}
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         <nav className="bottomnav" aria-label="Primary">
           {NAV.map((item) => {

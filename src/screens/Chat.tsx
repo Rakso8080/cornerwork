@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatMessage, ConversationData } from '../types';
+import type { ChatMessage, ConversationData, ConversationMember } from '../types';
 import { useSocial } from '../lib/social';
 import { IconArrowRight, IconSend, IconUsers } from '../components/Icons';
 import { BackButton } from '../components/ui';
@@ -30,7 +30,29 @@ function dayLabel(value: string) {
   return date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
-function MessageBubble({ message, mine, showSender }: { message: ChatMessage; mine: boolean; showSender: boolean }) {
+function receiptLabel(message: ChatMessage, members: ConversationMember[], myId?: string) {
+  if (!myId || message.senderId !== myId || message.deletedAt) return '';
+  const others = members.filter((member) => member.id !== myId && member.status === 'active');
+  if (!others.length) return '';
+  const readBy = others.filter(
+    (member) => member.lastReadAt && new Date(member.lastReadAt).getTime() >= new Date(message.createdAt).getTime(),
+  ).length;
+  if (readBy === 0) return 'Sent';
+  if (readBy === others.length) return others.length === 1 ? 'Seen' : 'Seen by everyone';
+  return `Seen by ${readBy}`;
+}
+
+function MessageBubble({
+  message,
+  mine,
+  showSender,
+  receipt,
+}: {
+  message: ChatMessage;
+  mine: boolean;
+  showSender: boolean;
+  receipt?: string;
+}) {
   if (message.kind === 'system') {
     return (
       <div className="chat-system">
@@ -56,6 +78,7 @@ function MessageBubble({ message, mine, showSender }: { message: ChatMessage; mi
           {timeLabel(message.createdAt)}
           {message.deletedAt ? ' · removed' : ''}
         </span>
+        {receipt && <span className="chat-receipt">{receipt}</span>}
       </div>
     </div>
   );
@@ -239,6 +262,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                       message={message}
                       mine={message.senderId === myId}
                       showSender={showSender}
+                      receipt={receiptLabel(message, activeMembers, myId)}
                     />
                   </div>
                 );
