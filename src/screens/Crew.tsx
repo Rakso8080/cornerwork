@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import type { ConversationData, CrewEvent } from '../types';
+import type { ConversationData, CrewEvent, CrewPlan, CrewRecap } from '../types';
 import { useSocial } from '../lib/social';
+import { useStore } from '../lib/store';
+import { launch } from '../lib/start';
+import { customPlan, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
 import { Chip, Modal, PageHead, SectionHead } from '../components/ui';
-import { IconArrowRight, IconCheck, IconPlus, IconQr, IconShield, IconTrash, IconUsers } from '../components/Icons';
+import { IconArrowRight, IconCheck, IconPlay, IconPlus, IconQr, IconShield, IconTrash, IconUsers } from '../components/Icons';
 
 function initials(name: string) {
   return name
@@ -46,6 +49,7 @@ export default function Crew({
   back: () => void;
 }) {
   const social = useSocial();
+  const { state, saveCustomWorkout } = useStore();
   const [data, setData] = useState<ConversationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -66,6 +70,11 @@ export default function Crew({
   const [qrExpiresAt, setQrExpiresAt] = useState('');
   const [qrError, setQrError] = useState('');
   const [qrBusy, setQrBusy] = useState(false);
+  const [plan, setPlan] = useState<CrewPlan | null>(null);
+  const [recap, setRecap] = useState<CrewRecap | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planBusy, setPlanBusy] = useState(false);
+  const [planError, setPlanError] = useState('');
 
   const load = async (showLoading = false) => {
     if (showLoading) setLoading(true);
@@ -93,9 +102,21 @@ export default function Crew({
     }
   };
 
+  const loadPlanRecap = async () => {
+    try {
+      const [nextPlan, nextRecap] = await Promise.all([social.loadCrewPlan(id), social.loadCrewRecap(id)]);
+      setPlan(nextPlan);
+      setRecap(nextRecap);
+    } catch {
+      setPlan(null);
+      setRecap(null);
+    }
+  };
+
   useEffect(() => {
     void load(true);
     void loadEvents();
+    void loadPlanRecap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
@@ -104,7 +125,9 @@ export default function Crew({
     [data?.members],
   );
   const isOwner = data?.conversation.myRole === 'owner';
+  const isLeader = isOwner || data?.conversation.myRole === 'coach';
   const isActive = data?.conversation.myStatus === 'active';
+  const planWorkout = plan ? workoutFromPayload(plan.payload.workout) : null;
   const memberIds = new Set([...(data?.members ?? []), ...(data?.invites ?? [])].map((member) => member.id));
   const candidates = social.friends.filter((friend) => !memberIds.has(friend.id));
 
@@ -174,6 +197,41 @@ export default function Crew({
     setQrExpiresAt('');
     setQrError('This QR was revoked. Generate a new one when you are ready to invite someone.');
     setMessage({ tone: 'ok', text: result.message });
+  };
+
+  const assignPlan = async (workoutId: string) => {
+    const workout = state.customWorkouts.find((entry) => entry.id === workoutId);
+    if (!workout) return;
+    setPlanBusy(true);
+    setPlanError('');
+    const result = await social.setCrewPlan(id, workout.name, {
+      workout: workoutSharePayload(workout),
+      summary: `${workout.blocks.length} exercises · ${Math.max(1, Math.round(workoutSeconds(workout) / 60))} min`,
+    });
+    setPlanBusy(false);
+    if (!result.ok) {
+      setPlanError(result.message);
+      return;
+    }
+    setPlanOpen(false);
+    setMessage({ tone: 'ok', text: result.message });
+    await loadPlanRecap();
+  };
+
+  const clearPlan = async () => {
+    if (!window.confirm('Clear this week\'s plan for the crew?')) return;
+    setPlanBusy(true);
+    const result = await social.clearCrewPlan(id);
+    setPlanBusy(false);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) await loadPlanRecap();
+  };
+
+  const usePlan = (start: boolean) => {
+    if (!planWorkout) return;
+    saveCustomWorkout(planWorkout);
+    setMessage({ tone: 'ok', text: 'Plan saved to My Workouts.' });
+    if (start) launch(customPlan(planWorkout), navigate);
   };
 
   const addEvent = async () => {
@@ -310,6 +368,70 @@ export default function Crew({
             </p>
           )}
 
+          <section className="card crew-weekly">
+            <SectionHead
+              title="This week's plan"
+              action={isLeader ? (plan ? 'Replace' : 'Set plan') : undefined}
+              onAction={() => {
+                setPlanError('');
+                setPlanOpen(true);
+              }}
+            />
+            {plan ? (
+              <>
+                <div className="crew-plan-head">
+                  <span className="eyebrow">Coach plan · {plan.createdByName}</span>
+                  <p className="display crew-plan-title">{plan.title}</p>
+                  {planWorkout && (
+                    <p className="tiny muted">
+                      {planWorkout.blocks.length} exercises · {Math.max(1, Math.round(workoutSeconds(planWorkout) / 60))}{' '}
+                      min · {planWorkout.blocks.map((block) => block.label).slice(0, 3).join(' · ')}
+                    </p>
+                  )}
+                </div>
+                {planWorkout && (
+                  <div className="circle-actions">
+                    <button type="button" className="btn btn-primary" onClick={() => usePlan(true)}>
+                      <IconPlay size={15} /> Save & start
+                    </button>
+                    <button type="button" className="btn btn-ghost" onClick={() => usePlan(false)}>
+                      Save to My Workouts
+                    </button>
+                    {isLeader && (
+                      <button type="button" className="text-link danger-text" disabled={planBusy} onClick={() => void clearPlan()}>
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="small muted">
+                No plan set for this week. {isLeader ? 'Choose one of your custom workouts.' : 'Your coach can add one.'}
+              </p>
+            )}
+          </section>
+
+          <section className="card crew-recap">
+            <SectionHead title="Private weekly recap" />
+            {recap ? (
+              <>
+                <div className="crew-recap-grid">
+                  <span><strong className="display">{recap.sessions}</strong><small>sessions</small></span>
+                  <span><strong className="display">{recap.going}</strong><small>RSVPs in</small></span>
+                  <span><strong className="display">{recap.messages}</strong><small>messages</small></span>
+                  <span><strong className="display">{recap.members}</strong><small>members</small></span>
+                </div>
+                {recap.nextSession && (
+                  <p className="tiny muted">Next up: {recap.nextSession.title} · {eventWhen(recap.nextSession.startsAt)}</p>
+                )}
+                <p className="tiny muted">Aggregates only. No rankings, no public feed.</p>
+              </>
+            ) : (
+              <p className="small muted">The recap appears once the crew starts training together.</p>
+            )}
+          </section>
+
           <section className="card">
             <SectionHead
               title="Training board"
@@ -439,6 +561,40 @@ export default function Crew({
           </section>
         </>
       )}
+
+      <Modal
+        open={planOpen}
+        onClose={() => setPlanOpen(false)}
+        title="Set this week's plan"
+      >
+        <p className="small muted">
+          Choose one of your custom workouts. The whole crew sees it until the week ends. This is private to the crew.
+        </p>
+        {state.customWorkouts.length === 0 ? (
+          <p className="small muted mt-12">Create a workout in My Workouts first, then come back.</p>
+        ) : (
+          <div className="share-options mt-12">
+            {state.customWorkouts.map((workout) => (
+              <button
+                type="button"
+                className="list-card"
+                key={workout.id}
+                disabled={planBusy}
+                onClick={() => void assignPlan(workout.id)}
+              >
+                <span className="list-main">
+                  <span className="mini-title">{workout.name}</span>
+                  <span className="tiny muted block">
+                    {workout.blocks.length} exercises · {Math.max(1, Math.round(workoutSeconds(workout) / 60))} min
+                  </span>
+                </span>
+                <IconArrowRight size={15} />
+              </button>
+            ))}
+          </div>
+        )}
+        {planError && <p className="form-error">{planError}</p>}
+      </Modal>
 
       <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Crew QR">
         {qrCode ? (

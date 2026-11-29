@@ -90,6 +90,8 @@ function notificationText(notification: CircleNotification) {
       return `${notification.actorName || 'Someone'} sent a nudge.`;
     case 'pact':
       return 'Your weekly pact is ready.';
+    case 'crew_reminder':
+      return 'Your crew has a session coming up.';
     default:
       return `${notification.actorName || 'Someone'} sent you a Circle request.`;
   }

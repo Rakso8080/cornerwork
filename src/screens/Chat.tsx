@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatMessage, ConversationData, ConversationMember } from '../types';
+import type { ChatMessage, ConversationData, ConversationMember, CustomWorkout } from '../types';
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { programById } from '../data/programs';
-import { workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
+import { customPlan, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
+import { launch } from '../lib/start';
 import { IconArrowRight, IconBell, IconSend, IconTimer, IconUsers } from '../components/Icons';
 import { BackButton, Modal } from '../components/ui';
 
@@ -51,12 +52,14 @@ function MessageBubble({
   showSender,
   receipt,
   onOpenWorkouts,
+  onStartWorkout,
 }: {
   message: ChatMessage;
   mine: boolean;
   showSender: boolean;
   receipt?: string;
   onOpenWorkouts: () => void;
+  onStartWorkout: (workout: CustomWorkout) => void;
 }) {
   const { saveCustomWorkout } = useStore();
   const [savedWorkout, setSavedWorkout] = useState(false);
@@ -93,16 +96,29 @@ function MessageBubble({
               <span className="tiny muted">{message.payload.summary}</span>
             )}
             {sharedWorkout && !mine && (
-              <button
-                type="button"
-                className="btn btn-primary btn-sm chat-save-workout"
-                onClick={() => {
-                  saveCustomWorkout(sharedWorkout);
-                  setSavedWorkout(true);
-                }}
-              >
-                {savedWorkout ? 'Saved to my workouts' : 'Save to my workouts'}
-              </button>
+              <div className="chat-workout-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm chat-save-workout"
+                  onClick={() => {
+                    saveCustomWorkout(sharedWorkout);
+                    setSavedWorkout(true);
+                  }}
+                >
+                  {savedWorkout ? 'Saved to my workouts' : 'Save to my workouts'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => {
+                    saveCustomWorkout(sharedWorkout);
+                    setSavedWorkout(true);
+                    onStartWorkout(sharedWorkout);
+                  }}
+                >
+                  Save & start
+                </button>
+              </div>
             )}
             {savedWorkout && (
               <button type="button" className="text-link" onClick={onOpenWorkouts}>
@@ -209,6 +225,10 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     [state.sessions],
   );
   const activeProgram = state.program ? programById(state.program.id) : undefined;
+
+  const startSharedWorkout = (workout: CustomWorkout) => {
+    launch(customPlan(workout), navigate);
+  };
 
   const share = async (kind: 'workout' | 'plan', body: string, payload: Record<string, unknown>) => {
     if (shareBusy) return;
@@ -355,6 +375,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                       showSender={showSender}
                       receipt={receiptLabel(message, activeMembers, myId)}
                       onOpenWorkouts={() => navigate('custom')}
+                      onStartWorkout={startSharedWorkout}
                     />
                   </div>
                 );

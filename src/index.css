@@ -6524,6 +6524,43 @@ section.card,
   align-self: flex-start;
   margin-top: 5px;
 }
+.chat-workout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 5px;
+}
+.crew-plan-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.crew-plan-title {
+  font-size: 25px;
+}
+.crew-recap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0;
+}
+.crew-recap-grid span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.crew-recap-grid strong {
+  font-size: 24px;
+}
+.crew-recap-grid small {
+  color: var(--muted);
+  font-size: 10px;
+}
 .share-options {
   display: flex;
   flex-direction: column;

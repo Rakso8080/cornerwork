@@ -156,7 +156,7 @@ export interface CircleRequest {
 
 export interface CircleNotification {
   id: string;
-  type: 'friend_request' | 'friend_accepted' | 'crew_invite' | 'coach_invite' | 'message' | 'plan' | 'nudge' | 'pact';
+  type: 'friend_request' | 'friend_accepted' | 'crew_invite' | 'coach_invite' | 'message' | 'plan' | 'nudge' | 'pact' | 'crew_reminder';
   actorId?: string;
   actorName: string;
   friendshipId?: string;
@@ -220,6 +220,25 @@ export interface GymPresence {
   userId: string;
   gym: string;
   until: string;
+}
+
+export interface CrewPlan {
+  status?: string;
+  weekStart: string;
+  title: string;
+  payload: Record<string, unknown>;
+  createdBy: string;
+  createdByName: string;
+  updatedAt: string;
+}
+
+export interface CrewRecap {
+  weekStart: string;
+  sessions: number;
+  going: number;
+  messages: number;
+  members: number;
+  nextSession?: { title: string; startsAt: string };
 }
 
 export interface CrewEvent {

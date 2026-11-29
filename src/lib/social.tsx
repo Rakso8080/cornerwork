@@ -14,6 +14,8 @@ import type {
   ConversationSummary,
   CrewEvent,
   CrewInvite,
+  CrewPlan,
+  CrewRecap,
   GymPresence,
 } from '../types';
 import { useStore } from './store';
@@ -117,6 +119,7 @@ function mapNotification(raw: Record<string, unknown>): CircleNotification {
     'plan',
     'nudge',
     'pact',
+    'crew_reminder',
   ];
   const type = types.includes(raw.type as CircleNotification['type'])
     ? (raw.type as CircleNotification['type'])
@@ -378,6 +381,14 @@ interface SocialValue {
     location?: string,
   ) => Promise<{ ok: boolean; message: string }>;
   setCrewRsvp: (eventId: string, status: 'in' | 'maybe' | 'out') => Promise<{ ok: boolean; message: string }>;
+  loadCrewPlan: (conversationId: string) => Promise<CrewPlan | null>;
+  setCrewPlan: (
+    conversationId: string,
+    title: string,
+    payload: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; message: string }>;
+  clearCrewPlan: (conversationId: string) => Promise<{ ok: boolean; message: string }>;
+  loadCrewRecap: (conversationId: string) => Promise<CrewRecap | null>;
   loadPresence: () => Promise<GymPresence[]>;
   setPresence: (gym: string, minutes: number) => Promise<{ ok: boolean; message: string }>;
   clearPresence: () => Promise<{ ok: boolean; message: string }>;
@@ -859,6 +870,66 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     [session],
   );
 
+  const loadCrewPlan = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return null;
+      const { data: result, error: rpcError } = await client.rpc('cw_get_crew_plan', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) throw new Error(friendlyError(rpcError));
+      const value = (result ?? {}) as Record<string, unknown>;
+      if (value.status !== 'ok') return null;
+      return value as unknown as CrewPlan;
+    },
+    [session],
+  );
+
+  const setCrewPlan = useCallback(
+    async (conversationId: string, title: string, payload: Record<string, unknown>) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_set_crew_plan', {
+        p_conversation: conversationId,
+        p_title: title,
+        p_payload: payload,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'saved') return { ok: true, message: 'Weekly plan shared with the crew.' };
+      if (value.status === 'not_leader') return { ok: false, message: 'Only the owner or a coach can set the weekly plan.' };
+      if (value.status === 'invalid_title') return { ok: false, message: 'Give the plan a title.' };
+      return { ok: false, message: 'That plan could not be saved.' };
+    },
+    [session],
+  );
+
+  const clearCrewPlan = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_clear_crew_plan', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'cleared') return { ok: true, message: 'Weekly plan cleared.' };
+      return { ok: false, message: 'Only the owner or a coach can clear the weekly plan.' };
+    },
+    [session],
+  );
+
+  const loadCrewRecap = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return null;
+      const { data: result, error: rpcError } = await client.rpc('cw_get_crew_recap', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) throw new Error(friendlyError(rpcError));
+      const value = (result ?? {}) as Record<string, unknown>;
+      if (value.status !== 'ok') return null;
+      return value as unknown as CrewRecap;
+    },
+    [session],
+  );
+
   const loadPresence = useCallback(async () => {
     if (!client || !session) return [];
     const { data: result, error: rpcError } = await client.rpc('cw_get_presence');
@@ -1263,6 +1334,10 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       loadCrewEvents,
       createCrewEvent,
       setCrewRsvp,
+      loadCrewPlan,
+      setCrewPlan,
+      clearCrewPlan,
+      loadCrewRecap,
       loadPresence,
       setPresence,
       clearPresence,
@@ -1294,6 +1369,10 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       loadCrewEvents,
       createCrewEvent,
       setCrewRsvp,
+      loadCrewPlan,
+      setCrewPlan,
+      clearCrewPlan,
+      loadCrewRecap,
       loadPresence,
       setPresence,
       clearPresence,

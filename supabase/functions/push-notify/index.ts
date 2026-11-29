@@ -14,6 +14,7 @@ type NotificationRecord = {
   actor_id?: string | null;
   type?: string;
   conversation_id?: string | null;
+  event_id?: string | null;
 };
 
 type PushRow = {
@@ -89,6 +90,23 @@ async function buildPayload(record: NotificationRecord) {
       body: 'If you can see this with the app closed, phone alerts are working.',
       url: `${APP_ORIGIN}/#/circle`,
       tag: `cw-test-${record.id ?? Date.now()}`,
+    };
+  }
+
+  if (type === 'crew_reminder' && record.event_id) {
+    const events = await rest<{ title?: string; starts_at?: string }>(
+      `cw_crew_events?id=eq.${encodeURIComponent(record.event_id)}&select=title,starts_at`,
+    );
+    const event = events[0];
+    const starts = event?.starts_at ? new Date(event.starts_at) : null;
+    const hours = starts ? (starts.getTime() - Date.now()) / 3600000 : 24;
+    return {
+      title: hours <= 1.5 ? 'Crew session in about an hour' : 'Crew session tomorrow',
+      body: event?.title
+        ? `${event.title}${starts ? ` · ${starts.toLocaleString([], { hour: 'numeric', minute: '2-digit' })}` : ''}`
+        : 'Your crew has a session coming up.',
+      url: `${APP_ORIGIN}/#/crew/${record.conversation_id ?? ''}`,
+      tag: `cw-crew-reminder-${record.event_id}`,
     };
   }
 
