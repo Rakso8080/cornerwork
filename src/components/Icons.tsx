@@ -223,6 +223,21 @@ export const IconUsers = (p: IconProps) => (
   </svg>
 );
 
+export const IconSend = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M4 4.5 20 12 4 19.5l2.2-6.1L14 12l-7.8-1.4L4 4.5Z" />
+  </svg>
+);
+
+export const IconQr = (p: IconProps) => (
+  <svg {...base(p)}>
+    <rect x="3.5" y="3.5" width="6" height="6" rx="1" />
+    <rect x="14.5" y="3.5" width="6" height="6" rx="1" />
+    <rect x="3.5" y="14.5" width="6" height="6" rx="1" />
+    <path d="M14.5 14.5h2.5v2.5h-2.5zM19 14.5h1.5M14.5 19H19M20.5 17v3.5" />
+  </svg>
+);
+
 export const IconBell = (p: IconProps) => (
   <svg {...base(p)}>
     <path d="M6.5 9.5a5.5 5.5 0 0 1 11 0c0 4.1 1.4 5.5 1.4 5.5H5.1s1.4-1.4 1.4-5.5Z" />

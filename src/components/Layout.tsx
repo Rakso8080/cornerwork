@@ -18,6 +18,7 @@ function isActive(location: Location, key: string) {
     return ['train', 'boxing', 'combos', 'strength', 'conditioning', 'techniques', 'technique', 'footwork', 'week'].includes(location.name);
   }
   if (key === 'programs') return ['programs', 'program'].includes(location.name);
+  if (key === 'circle') return ['circle', 'chat', 'crew'].includes(location.name);
   return location.name === key;
 }
 
@@ -49,8 +50,13 @@ export default function Layout({
   navigate: (path: string) => void;
 }) {
   const { state } = useStore();
-  const { configured, session, unread } = useSocial();
+  const { configured, session, unread, conversations, notifications, crewInvites } = useSocial();
   const stats = computeStats(state);
+  const requestUnread = notifications.filter(
+    (notification) => !notification.read && (notification.type === 'friend_request' || notification.type === 'crew_invite' || notification.type === 'coach_invite'),
+  ).length;
+  const messageUnread = conversations.reduce((sum, conversation) => sum + conversation.unread, 0);
+  const badge = Math.max(unread, requestUnread + messageUnread + crewInvites.length);
 
   return (
     <div className="app-shell">
@@ -109,11 +115,11 @@ export default function Layout({
               <button
                 type="button"
                 className="icon-btn topbar-notify"
-                aria-label={unread ? `Circle, ${unread} new request${unread === 1 ? '' : 's'}` : 'Circle'}
+                aria-label={badge ? `Circle, ${badge} unread` : 'Circle'}
                 onClick={() => navigate('circle')}
               >
                 <IconBell size={19} />
-                {unread > 0 && <span className="notify-dot">{unread > 9 ? '9+' : unread}</span>}
+                {badge > 0 && <span className="notify-dot">{badge > 9 ? '9+' : badge}</span>}
               </button>
             )}
             <button type="button" className="icon-btn" aria-label="Profile" onClick={() => navigate('profile')}>

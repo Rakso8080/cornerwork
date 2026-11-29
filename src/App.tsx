@@ -19,6 +19,8 @@ import Progress from './screens/Progress';
 import Profile from './screens/Profile';
 import Session from './screens/Session';
 import Circle from './screens/Circle';
+import Chat from './screens/Chat';
+import Crew from './screens/Crew';
 import CustomWorkouts from './screens/CustomWorkouts';
 import Basics from './screens/Basics';
 import Footwork from './screens/Footwork';
@@ -91,6 +93,10 @@ export default function App() {
         return <Profile navigate={navigate} />;
       case 'circle':
         return <Circle navigate={navigate} back={back} initialCode={location.param} />;
+      case 'chat':
+        return <Chat key={location.param} id={location.param ?? ''} navigate={navigate} back={back} />;
+      case 'crew':
+        return <Crew key={location.param} id={location.param ?? ''} navigate={navigate} back={back} />;
       case 'custom':
         return <CustomWorkouts navigate={navigate} back={back} initialId={location.param} />;
       case 'home':

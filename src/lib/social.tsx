@@ -2,10 +2,17 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AppState,
+  ChatMessage,
   CircleData,
   CircleNotification,
   CircleProfile,
   CircleRequest,
+  ConversationData,
+  ConversationMember,
+  ConversationRole,
+  ConversationStatus,
+  ConversationSummary,
+  CrewInvite,
 } from '../types';
 import { useStore } from './store';
 import { snapshotForState } from './share';
@@ -33,7 +40,7 @@ function friendlyError(error: unknown): string {
     return 'Anonymous sign-ins are disabled in Supabase. Enable Authentication → Providers → Anonymous, then retry.';
   }
   if (/could not find the function|does not exist|schema/i.test(message) && /function|relation/i.test(message)) {
-    return 'The Circle database is not installed yet. Run supabase/social.sql in the Supabase SQL Editor.';
+    return 'The Circle database is not installed yet. Run supabase/social.sql, then supabase/chat.sql, in the Supabase SQL Editor.';
   }
   if (/row-level security|permission denied/i.test(message)) {
     return 'The Circle database permissions are not set up. Re-run supabase/social.sql.';
@@ -98,9 +105,22 @@ function mapRequest(raw: Record<string, unknown>): CircleRequest {
 }
 
 function mapNotification(raw: Record<string, unknown>): CircleNotification {
+  const types: CircleNotification['type'][] = [
+    'friend_request',
+    'friend_accepted',
+    'crew_invite',
+    'coach_invite',
+    'message',
+    'plan',
+    'nudge',
+    'pact',
+  ];
+  const type = types.includes(raw.type as CircleNotification['type'])
+    ? (raw.type as CircleNotification['type'])
+    : 'friend_request';
   return {
     id: String(raw.id ?? ''),
-    type: raw.type === 'friend_accepted' ? 'friend_accepted' : 'friend_request',
+    type,
     actorId:
       raw.actorId != null || raw.actor_id != null ? String(raw.actorId ?? raw.actor_id) : undefined,
     actorName: String(raw.actorName ?? raw.actor_name ?? 'Athlete').slice(0, 40),
@@ -108,8 +128,149 @@ function mapNotification(raw: Record<string, unknown>): CircleNotification {
       raw.friendshipId != null || raw.friendship_id != null
         ? String(raw.friendshipId ?? raw.friendship_id)
         : undefined,
+    conversationId:
+      raw.conversationId != null || raw.conversation_id != null
+        ? String(raw.conversationId ?? raw.conversation_id)
+        : undefined,
     read: Boolean(raw.read),
     createdAt: String(raw.createdAt ?? raw.created_at ?? new Date().toISOString()),
+  };
+}
+
+function mapMember(raw: Record<string, unknown>): ConversationMember {
+  const role = ['owner', 'coach', 'member'].includes(String(raw.role))
+    ? (raw.role as ConversationRole)
+    : 'member';
+  const status = ['active', 'invited', 'left', 'declined'].includes(String(raw.status))
+    ? (raw.status as ConversationStatus)
+    : 'active';
+  return {
+    id: String(raw.id ?? ''),
+    name: String(raw.name ?? 'Athlete').slice(0, 40),
+    avatar: safeAvatar(raw.avatar),
+    role,
+    status,
+  };
+}
+
+function mapConversation(raw: Record<string, unknown>): ConversationSummary | null {
+  const id = String(raw.id ?? '');
+  if (!id) return null;
+  const kind = raw.kind === 'crew' ? 'crew' : 'direct';
+  const crewRaw = raw.crew && typeof raw.crew === 'object' ? (raw.crew as Record<string, unknown>) : null;
+  const lastRaw =
+    raw.lastMessage && typeof raw.lastMessage === 'object'
+      ? (raw.lastMessage as Record<string, unknown>)
+      : null;
+  return {
+    id,
+    kind,
+    title: String(raw.title ?? (kind === 'crew' ? 'Crew' : 'Friend')).slice(0, 60),
+    peerId: raw.peerId ? String(raw.peerId) : undefined,
+    updatedAt: String(raw.updatedAt ?? raw.updated_at ?? new Date().toISOString()),
+    unread: safeNumber(raw.unread, 0, 9999),
+    muted: Boolean(raw.muted),
+    role: ['owner', 'coach', 'member'].includes(String(raw.role))
+      ? (raw.role as ConversationRole)
+      : 'member',
+    crew: crewRaw
+      ? {
+          name: String(crewRaw.name ?? 'Crew').slice(0, 40),
+          description: safeString(crewRaw.description, 200),
+          gym: safeString(crewRaw.gym, 60),
+        }
+      : undefined,
+    members: Array.isArray(raw.members)
+      ? raw.members.map((row) => mapMember(row as Record<string, unknown>)).filter((member) => member.id)
+      : [],
+    lastMessage: lastRaw
+      ? {
+          id: String(lastRaw.id ?? ''),
+          kind: ['text', 'workout', 'plan', 'clip', 'system'].includes(String(lastRaw.kind))
+            ? (lastRaw.kind as ChatMessage['kind'])
+            : 'text',
+          body: String(lastRaw.body ?? '').slice(0, 2000),
+          senderName: safeString(lastRaw.senderName, 40),
+          createdAt: String(lastRaw.createdAt ?? new Date().toISOString()),
+        }
+      : undefined,
+  };
+}
+
+function mapInvite(raw: Record<string, unknown>): CrewInvite | null {
+  const conversationId = String(raw.conversationId ?? '');
+  if (!conversationId) return null;
+  return {
+    conversationId,
+    crewName: String(raw.crewName ?? 'Crew').slice(0, 40),
+    description: safeString(raw.description, 200),
+    gym: safeString(raw.gym, 60),
+    role: raw.role === 'coach' ? 'coach' : 'member',
+    invitedBy: String(raw.invitedBy ?? 'Someone').slice(0, 40),
+    createdAt: String(raw.createdAt ?? new Date().toISOString()),
+  };
+}
+
+function mapMessage(raw: Record<string, unknown>): ChatMessage | null {
+  const id = String(raw.id ?? '');
+  if (!id) return null;
+  return {
+    id,
+    conversationId: String(raw.conversationId ?? raw.conversation_id ?? ''),
+    senderId: String(raw.senderId ?? raw.sender_id ?? ''),
+    senderName: String(raw.senderName ?? raw.sender_name ?? 'Athlete').slice(0, 40),
+    senderAvatar: safeAvatar(raw.senderAvatar ?? raw.sender_avatar),
+    kind: ['text', 'workout', 'plan', 'clip', 'system'].includes(String(raw.kind))
+      ? (raw.kind as ChatMessage['kind'])
+      : 'text',
+    body: String(raw.body ?? '').slice(0, 2000),
+    payload: raw.payload && typeof raw.payload === 'object' ? (raw.payload as Record<string, unknown>) : {},
+    createdAt: String(raw.createdAt ?? raw.created_at ?? new Date().toISOString()),
+    deletedAt:
+      raw.deletedAt != null || raw.deleted_at != null ? String(raw.deletedAt ?? raw.deleted_at) : undefined,
+  };
+}
+
+function mapConversationData(raw: unknown): ConversationData | null {
+  const value = (raw ?? {}) as Record<string, unknown>;
+  if (value.status !== 'ok' || !value.conversation || typeof value.conversation !== 'object') return null;
+  const conversation = value.conversation as Record<string, unknown>;
+  const crewRaw =
+    conversation.crew && typeof conversation.crew === 'object'
+      ? (conversation.crew as Record<string, unknown>)
+      : null;
+  const id = String(conversation.id ?? '');
+  if (!id) return null;
+  return {
+    conversation: {
+      id,
+      kind: conversation.kind === 'crew' ? 'crew' : 'direct',
+      title: String(conversation.title ?? 'Conversation').slice(0, 60),
+      peerId: conversation.peerId ? String(conversation.peerId) : undefined,
+      myRole: ['owner', 'coach', 'member'].includes(String(conversation.myRole))
+        ? (conversation.myRole as ConversationRole)
+        : 'member',
+      myStatus: ['active', 'invited', 'left', 'declined'].includes(String(conversation.myStatus))
+        ? (conversation.myStatus as ConversationStatus)
+        : 'active',
+      muted: Boolean(conversation.muted),
+      crew: crewRaw
+        ? {
+            name: String(crewRaw.name ?? 'Crew').slice(0, 40),
+            description: safeString(crewRaw.description, 200),
+            gym: safeString(crewRaw.gym, 60),
+          }
+        : undefined,
+    },
+    members: Array.isArray(value.members)
+      ? value.members.map((row) => mapMember(row as Record<string, unknown>)).filter((member) => member.id)
+      : [],
+    invites: Array.isArray(value.invites)
+      ? value.invites.map((row) => mapMember(row as Record<string, unknown>)).filter((member) => member.id)
+      : [],
+    messages: Array.isArray(value.messages)
+      ? value.messages.map((row) => mapMessage(row as Record<string, unknown>)).filter((message): message is ChatMessage => Boolean(message))
+      : [],
   };
 }
 
@@ -182,8 +343,31 @@ interface SocialValue {
   outgoing: CircleRequest[];
   notifications: CircleNotification[];
   unread: number;
+  conversations: ConversationSummary[];
+  crewInvites: CrewInvite[];
+  conversationsLoading: boolean;
+  chatError: string;
   error: string;
   refresh: () => Promise<void>;
+  loadConversation: (id: string) => Promise<ConversationData | null>;
+  openDirect: (peerId: string) => Promise<{ ok: boolean; message: string; conversationId?: string }>;
+  sendMessage: (conversationId: string, body: string) => Promise<{ ok: boolean; message: string }>;
+  markConversationRead: (conversationId: string) => Promise<void>;
+  createCrew: (input: {
+    name: string;
+    description?: string;
+    gym?: string;
+    memberIds: string[];
+  }) => Promise<{ ok: boolean; message: string; conversationId?: string }>;
+  acceptCrewInvite: (conversationId: string) => Promise<{ ok: boolean; message: string }>;
+  declineCrewInvite: (conversationId: string) => Promise<{ ok: boolean; message: string }>;
+  inviteCrewMember: (conversationId: string, userId: string, role?: 'member' | 'coach') => Promise<{ ok: boolean; message: string }>;
+  removeCrewMember: (conversationId: string, userId: string) => Promise<{ ok: boolean; message: string }>;
+  leaveCrew: (conversationId: string) => Promise<{ ok: boolean; message: string }>;
+  setCrewRole: (conversationId: string, userId: string, role: 'member' | 'coach') => Promise<{ ok: boolean; message: string }>;
+  blockUser: (userId: string) => Promise<{ ok: boolean; message: string }>;
+  reportUser: (userId: string, reason: string, details?: string) => Promise<{ ok: boolean; message: string }>;
+  rotateCode: () => Promise<{ ok: boolean; message: string; code?: string }>;
   addFriend: (input: string) => Promise<{ ok: boolean; message: string }>;
   respond: (friendshipId: string, accept: boolean) => Promise<{ ok: boolean; message: string }>;
   removeFriend: (friendshipId: string) => Promise<{ ok: boolean; message: string }>;
@@ -197,7 +381,11 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const { state } = useStore();
   const [session, setSession] = useState<Session | null>(null);
   const [data, setData] = useState<CircleData | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [crewInvites, setCrewInvites] = useState<CrewInvite[]>([]);
   const [loading, setLoading] = useState(socialConfigured);
+  const [conversationsLoading, setConversationsLoading] = useState(socialConfigured);
+  const [chatError, setChatError] = useState('');
   const [error, setError] = useState('');
   const loadedOnce = useRef(false);
   const lastUnread = useRef(0);
@@ -241,13 +429,68 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const refreshConversations = useCallback(async () => {
+    if (!client || !session) return;
+    const { data: result, error: rpcError } = await client.rpc('cw_get_conversations');
+    if (rpcError) {
+      setChatError(friendlyError(rpcError));
+      setConversations([]);
+      setCrewInvites([]);
+      setConversationsLoading(false);
+      return;
+    }
+    const value = (result ?? {}) as Record<string, unknown>;
+    setConversations(
+      Array.isArray(value.conversations)
+        ? value.conversations
+            .map((row) => mapConversation(row as Record<string, unknown>))
+            .filter((row): row is ConversationSummary => Boolean(row))
+        : [],
+    );
+    setCrewInvites(
+      Array.isArray(value.invites)
+        ? value.invites.map((row) => mapInvite(row as Record<string, unknown>)).filter((row): row is CrewInvite => Boolean(row))
+        : [],
+    );
+    setChatError('');
+    setConversationsLoading(false);
+  }, [session]);
+
   const refresh = useCallback(async () => {
     if (!client || !session) return;
-    const { data: result, error: rpcError } = await client.rpc('cw_get_circle');
-    if (rpcError) throw new Error(friendlyError(rpcError));
+    const [circleResult, conversationResult] = await Promise.all([
+      client.rpc('cw_get_circle'),
+      client.rpc('cw_get_conversations'),
+    ]);
+    if (circleResult.error) throw new Error(friendlyError(circleResult.error));
+    const result = circleResult.data;
     const next = mapCircle(result);
     setData(next);
     setError('');
+
+    if (conversationResult.error) {
+      setChatError(friendlyError(conversationResult.error));
+      setConversations([]);
+      setCrewInvites([]);
+    } else {
+      const conversationValue = (conversationResult.data ?? {}) as Record<string, unknown>;
+      setConversations(
+        Array.isArray(conversationValue.conversations)
+          ? conversationValue.conversations
+              .map((row) => mapConversation(row as Record<string, unknown>))
+              .filter((row): row is ConversationSummary => Boolean(row))
+          : [],
+      );
+      setCrewInvites(
+        Array.isArray(conversationValue.invites)
+          ? conversationValue.invites
+              .map((row) => mapInvite(row as Record<string, unknown>))
+              .filter((row): row is CrewInvite => Boolean(row))
+          : [],
+      );
+      setChatError('');
+    }
+    setConversationsLoading(false);
 
     if (
       loadedOnce.current &&
@@ -339,6 +582,29 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     };
   }, [session, refresh]);
 
+  useEffect(() => {
+    if (!client || !session) return;
+    const channel = client
+      .channel(`cw-messages-${session.user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'cw_messages',
+        },
+        () => {
+          void refreshConversations().catch(() => {
+            /* polling is the fallback */
+          });
+        },
+      )
+      .subscribe();
+    return () => {
+      void client.removeChannel(channel);
+    };
+  }, [session, refreshConversations]);
+
   const addFriend = useCallback(
     async (input: string) => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
@@ -401,6 +667,240 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     [refresh, session],
   );
 
+  const openDirect = useCallback(
+    async (peerId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_open_direct', { p_peer: peerId });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string; conversationId?: string };
+      if (value.status === 'ok' && value.conversationId) {
+        await refreshConversations().catch(() => undefined);
+        return { ok: true, message: '', conversationId: value.conversationId };
+      }
+      if (value.status === 'blocked') return { ok: false, message: 'This chat is blocked.' };
+      if (value.status === 'not_friends') return { ok: false, message: 'You can only chat with accepted friends.' };
+      return { ok: false, message: 'That chat could not be opened.' };
+    },
+    [refreshConversations, session],
+  );
+
+  const loadConversation = useCallback(
+    async (id: string) => {
+      if (!client || !session) return null;
+      const { data: result, error: rpcError } = await client.rpc('cw_get_conversation', {
+        p_conversation: id,
+        p_before: null,
+      });
+      if (rpcError) throw new Error(friendlyError(rpcError));
+      return mapConversationData(result);
+    },
+    [session],
+  );
+
+  const sendMessage = useCallback(
+    async (conversationId: string, body: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_send_message', {
+        p_conversation: conversationId,
+        p_body: body,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'sent') {
+        await refreshConversations().catch(() => undefined);
+        return { ok: true, message: '' };
+      }
+      if (value.status === 'empty') return { ok: false, message: 'Write a message first.' };
+      if (value.status === 'blocked') return { ok: false, message: 'This chat is blocked.' };
+      if (value.status === 'not_found') return { ok: false, message: 'You are not in this conversation.' };
+      return { ok: false, message: 'That message could not be sent.' };
+    },
+    [refreshConversations, session],
+  );
+
+  const markConversationRead = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return;
+      await client.rpc('cw_mark_conversation_read', { p_conversation: conversationId });
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === conversationId ? { ...conversation, unread: 0 } : conversation,
+        ),
+      );
+    },
+    [session],
+  );
+
+  const createCrew = useCallback(
+    async (input: { name: string; description?: string; gym?: string; memberIds: string[] }) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_create_crew', {
+        p_name: input.name,
+        p_description: input.description ?? null,
+        p_gym: input.gym ?? null,
+        p_member_ids: input.memberIds,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string; conversationId?: string };
+      if (value.status === 'created' && value.conversationId) {
+        await refreshConversations().catch(() => undefined);
+        return { ok: true, message: 'Crew created. Invites are waiting for your friends.', conversationId: value.conversationId };
+      }
+      if (value.status === 'too_many') return { ok: false, message: 'A crew can have at most 8 people.' };
+      if (value.status === 'not_friends') return { ok: false, message: 'You can only add accepted friends.' };
+      if (value.status === 'blocked') return { ok: false, message: 'One of those people is blocked.' };
+      if (value.status === 'invalid_name') return { ok: false, message: 'Give the crew a name.' };
+      return { ok: false, message: 'That crew could not be created.' };
+    },
+    [refreshConversations, session],
+  );
+
+  const answerCrewInvite = useCallback(
+    async (conversationId: string, accept: boolean) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { error: rpcError } = await client.rpc(
+        accept ? 'cw_accept_crew_invite' : 'cw_decline_crew_invite',
+        { p_conversation: conversationId },
+      );
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      await refreshConversations().catch(() => undefined);
+      return { ok: true, message: accept ? 'Crew joined.' : 'Invite declined.' };
+    },
+    [refreshConversations, session],
+  );
+
+  const acceptCrewInvite = useCallback(
+    (conversationId: string) => answerCrewInvite(conversationId, true),
+    [answerCrewInvite],
+  );
+  const declineCrewInvite = useCallback(
+    (conversationId: string) => answerCrewInvite(conversationId, false),
+    [answerCrewInvite],
+  );
+
+  const inviteCrewMember = useCallback(
+    async (conversationId: string, userId: string, role: 'member' | 'coach' = 'member') => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_invite_crew_member', {
+        p_conversation: conversationId,
+        p_user: userId,
+        p_role: role,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'invited') {
+        await refreshConversations().catch(() => undefined);
+        return { ok: true, message: role === 'coach' ? 'Coach invite sent.' : 'Invite sent.' };
+      }
+      if (value.status === 'too_many') return { ok: false, message: 'This crew is full.' };
+      if (value.status === 'already_member') return { ok: false, message: 'They are already in this crew.' };
+      if (value.status === 'already_invited') return { ok: false, message: 'They already have an invite.' };
+      if (value.status === 'not_owner') return { ok: false, message: 'Only the crew owner can invite.' };
+      if (value.status === 'not_friends') return { ok: false, message: 'You can only invite accepted friends.' };
+      if (value.status === 'blocked') return { ok: false, message: 'That person is blocked.' };
+      return { ok: false, message: 'That invite could not be sent.' };
+    },
+    [refreshConversations, session],
+  );
+
+  const removeCrewMember = useCallback(
+    async (conversationId: string, userId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_remove_crew_member', {
+        p_conversation: conversationId,
+        p_user: userId,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'removed') {
+        await refreshConversations().catch(() => undefined);
+        return { ok: true, message: 'Member removed.' };
+      }
+      if (value.status === 'not_owner') return { ok: false, message: 'Only the crew owner can remove people.' };
+      return { ok: false, message: 'That member could not be removed.' };
+    },
+    [refreshConversations, session],
+  );
+
+  const leaveCrew = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_leave_crew', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'left' || value.status === 'deleted') {
+        await refreshConversations().catch(() => undefined);
+        return { ok: true, message: value.status === 'deleted' ? 'Crew deleted.' : 'You left the crew.' };
+      }
+      return { ok: false, message: 'That crew could not be left.' };
+    },
+    [refreshConversations, session],
+  );
+
+  const setCrewRole = useCallback(
+    async (conversationId: string, userId: string, role: 'member' | 'coach') => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_set_member_role', {
+        p_conversation: conversationId,
+        p_user: userId,
+        p_role: role,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'updated') {
+        await refreshConversations().catch(() => undefined);
+        return { ok: true, message: role === 'coach' ? 'Coach role added.' : 'Coach role removed.' };
+      }
+      if (value.status === 'not_friends') return { ok: false, message: 'A coach must be your accepted friend.' };
+      if (value.status === 'not_owner') return { ok: false, message: 'Only the owner can change roles.' };
+      return { ok: false, message: 'That role could not be changed.' };
+    },
+    [refreshConversations, session],
+  );
+
+  const blockUser = useCallback(
+    async (userId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { error: rpcError } = await client.rpc('cw_block_user', { p_target: userId });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      await refresh().catch(() => undefined);
+      return { ok: true, message: 'Blocked. Your direct chat was removed, and you left any crew you shared.' };
+    },
+    [refresh, session],
+  );
+
+  const reportUser = useCallback(
+    async (userId: string, reason: string, details = '') => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_report_user', {
+        p_target: userId,
+        p_reason: reason,
+        p_details: details || null,
+        p_context: { source: 'circle' },
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      return value.status === 'reported'
+        ? { ok: true, message: 'Report sent. Blocking is still the fastest way to stop contact.' }
+        : { ok: false, message: 'That report could not be sent.' };
+    },
+    [session],
+  );
+
+  const rotateCode = useCallback(async () => {
+    if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+    const { data: result, error: rpcError } = await client.rpc('cw_rotate_friend_code');
+    if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+    const value = (result ?? {}) as { status?: string; code?: string };
+    if (value.status === 'rotated' && value.code) {
+      await refresh().catch(() => undefined);
+      return { ok: true, message: 'New code ready. The old code no longer works.', code: value.code };
+    }
+    return { ok: false, message: 'That code could not be rotated.' };
+  }, [refresh, session]);
+
   const markRead = useCallback(async () => {
     if (!client || !session) return;
     await client.rpc('cw_mark_notifications_read');
@@ -437,15 +937,62 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       outgoing: data?.outgoing ?? [],
       notifications: data?.notifications ?? [],
       unread: data?.unread ?? 0,
+      conversations,
+      crewInvites,
+      conversationsLoading,
+      chatError,
       error,
       refresh,
+      loadConversation,
+      openDirect,
+      sendMessage,
+      markConversationRead,
+      createCrew,
+      acceptCrewInvite,
+      declineCrewInvite,
+      inviteCrewMember,
+      removeCrewMember,
+      leaveCrew,
+      setCrewRole,
+      blockUser,
+      reportUser,
+      rotateCode,
       addFriend,
       respond,
       removeFriend,
       markRead,
       enableAlerts,
     }),
-    [addFriend, enableAlerts, error, loading, markRead, refresh, removeFriend, respond, session, data],
+    [
+      acceptCrewInvite,
+      addFriend,
+      blockUser,
+      chatError,
+      conversations,
+      conversationsLoading,
+      createCrew,
+      crewInvites,
+      data,
+      declineCrewInvite,
+      enableAlerts,
+      error,
+      inviteCrewMember,
+      leaveCrew,
+      loadConversation,
+      loading,
+      markConversationRead,
+      markRead,
+      openDirect,
+      refresh,
+      removeCrewMember,
+      removeFriend,
+      reportUser,
+      respond,
+      rotateCode,
+      sendMessage,
+      session,
+      setCrewRole,
+    ],
   );
 
   return <SocialContext.Provider value={value}>{children}</SocialContext.Provider>;

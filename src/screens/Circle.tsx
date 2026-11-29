@@ -1,7 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
-import type { CircleNotification, CircleProfile, CircleRequest, Rival } from '../types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
+import type {
+  CircleNotification,
+  CircleProfile,
+  CircleRequest,
+  ConversationSummary,
+  CrewInvite,
+  Rival,
+} from '../types';
 import { useStore } from '../lib/store';
-import { circleInviteLink, socialConfigured, useSocial } from '../lib/social';
+import { circleInviteLink, extractFriendCode, socialConfigured, useSocial } from '../lib/social';
 import { decodeSnapshot } from '../lib/share';
 import { relativeDate, uid } from '../lib/format';
 import { Modal, PageHead, SectionHead } from '../components/ui';
@@ -11,9 +19,14 @@ import {
   IconCheck,
   IconGlove,
   IconPlus,
+  IconQr,
+  IconSend,
+  IconShield,
   IconTrash,
   IconUsers,
 } from '../components/Icons';
+
+type Tab = 'friends' | 'chats' | 'crews';
 
 function initials(name: string) {
   return name
@@ -25,9 +38,7 @@ function initials(name: string) {
 }
 
 function Avatar({ name, avatar, size = 48 }: { name: string; avatar?: string; size?: number }) {
-  if (avatar) {
-    return <img className="avatar avatar-img" src={avatar} alt="" width={size} height={size} />;
-  }
+  if (avatar) return <img className="avatar avatar-img" src={avatar} alt="" width={size} height={size} />;
   return (
     <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.36 }} aria-hidden>
       {initials(name) || '?'}
@@ -58,8 +69,30 @@ function subtitle(profile: CircleProfile) {
 }
 
 function notificationText(notification: CircleNotification) {
-  if (notification.type === 'friend_accepted') return `${notification.actorName} accepted your request.`;
-  return `${notification.actorName || 'Someone'} sent you a Circle request.`;
+  switch (notification.type) {
+    case 'friend_accepted':
+      return `${notification.actorName} accepted your request.`;
+    case 'crew_invite':
+      return `${notification.actorName || 'Someone'} invited you to a crew.`;
+    case 'coach_invite':
+      return `${notification.actorName || 'Someone'} invited you to coach a crew.`;
+    case 'message':
+      return `${notification.actorName || 'Someone'} sent a message.`;
+    case 'plan':
+      return `${notification.actorName || 'Someone'} shared a training plan.`;
+    case 'nudge':
+      return `${notification.actorName || 'Someone'} sent a nudge.`;
+    case 'pact':
+      return 'Your weekly pact is ready.';
+    default:
+      return `${notification.actorName || 'Someone'} sent you a Circle request.`;
+  }
+}
+
+function conversationPreview(conversation: ConversationSummary) {
+  if (!conversation.lastMessage) return conversation.kind === 'crew' ? 'No messages yet' : 'Say hello';
+  const prefix = conversation.lastMessage.senderName ? `${conversation.lastMessage.senderName}: ` : '';
+  return `${prefix}${conversation.lastMessage.body}`;
 }
 
 export default function Circle({
@@ -73,10 +106,18 @@ export default function Circle({
 }) {
   const { state, addRival, removeRival } = useStore();
   const social = useSocial();
+  const [tab, setTab] = useState<Tab>('friends');
   const [codeInput, setCodeInput] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [selected, setSelected] = useState<CircleProfile | null>(null);
   const [busyRequest, setBusyRequest] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<CircleProfile | null>(null);
+  const [reportReason, setReportReason] = useState('harassment');
+  const [reportDetails, setReportDetails] = useState('');
   const [alerts, setAlerts] = useState<NotificationPermission | 'unsupported'>(
     typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
   );
@@ -103,16 +144,15 @@ export default function Circle({
     ],
     [me],
   );
+  const crewConversations = social.conversations.filter((conversation) => conversation.kind === 'crew');
+  const messageUnread = social.conversations.reduce((sum, conversation) => sum + conversation.unread, 0);
 
   const copy = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
       setMessage({ tone: 'ok', text: `${label} copied.` });
     } catch {
-      setMessage({
-        tone: 'error',
-        text: 'Copying was blocked. Select the code and copy it manually.',
-      });
+      setMessage({ tone: 'error', text: 'Copying was blocked. Select the code and copy it manually.' });
     }
   };
 
@@ -133,7 +173,9 @@ export default function Circle({
 
   const sendRequest = async () => {
     if (!codeInput.trim()) return;
+    setBusy(true);
     const result = await social.addFriend(codeInput);
+    setBusy(false);
     setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
     if (result.ok) setCodeInput('');
   };
@@ -142,6 +184,45 @@ export default function Circle({
     setBusyRequest(request.friendshipId);
     const result = await social.respond(request.friendshipId, accept);
     setBusyRequest(null);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+  };
+
+  const openChat = async (peerId: string) => {
+    const result = await social.openDirect(peerId);
+    if (!result.ok || !result.conversationId) {
+      setMessage({ tone: 'error', text: result.message || 'That chat could not be opened.' });
+      return;
+    }
+    navigate(`chat/${result.conversationId}`);
+  };
+
+  const blockSelected = async () => {
+    if (!selected) return;
+    if (!window.confirm(`Block ${selected.name}? Your direct chat and friendship will be removed, and you will leave any crew you share.`)) return;
+    setBusy(true);
+    const result = await social.blockUser(selected.id);
+    setBusy(false);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) setSelected(null);
+  };
+
+  const report = async () => {
+    if (!reportTarget) return;
+    setBusy(true);
+    const result = await social.reportUser(reportTarget.id, reportReason, reportDetails);
+    setBusy(false);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) {
+      setReportTarget(null);
+      setReportDetails('');
+    }
+  };
+
+  const rotate = async () => {
+    if (!window.confirm('Rotate your code? Every old invite link stops working.')) return;
+    setBusy(true);
+    const result = await social.rotateCode();
+    setBusy(false);
     setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
   };
 
@@ -157,9 +238,7 @@ export default function Circle({
     }
   };
 
-  const removeLegacy = (rival: Rival) => {
-    removeRival(rival.id);
-  };
+  const removeLegacy = (rival: Rival) => removeRival(rival.id);
 
   const saveLegacy = () => {
     if (!legacyIncoming) return;
@@ -190,10 +269,8 @@ export default function Circle({
           <p className="display">Cloud Circle is not connected.</p>
           <p className="small muted">
             This build needs a Supabase project. Add <code>VITE_SUPABASE_URL</code> and{' '}
-            <code>VITE_SUPABASE_ANON_KEY</code>, run <code>supabase/social.sql</code>, then rebuild.
-          </p>
-          <p className="tiny muted">
-            The old one-way cards still work below, but they cannot notify you when someone adds you.
+            <code>VITE_SUPABASE_ANON_KEY</code>, run <code>supabase/social.sql</code> and{' '}
+            <code>supabase/chat.sql</code>, then rebuild.
           </p>
         </section>
         {state.rivals.length > 0 && <LegacyCards rivals={state.rivals} onRemove={removeLegacy} />}
@@ -206,9 +283,45 @@ export default function Circle({
       <PageHead
         eyebrow="Circle"
         title="Your people."
-        sub="See each other's training, not each other's rankings. Requests only become visible when you both accept."
+        sub="Private chats, small crews and shared training. No feed, no discovery, no rankings."
         onBack={back}
       />
+
+      <div className="seg circle-tabs" role="tablist" aria-label="Circle sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'friends'}
+          className={`seg-item${tab === 'friends' ? ' is-on' : ''}`}
+          onClick={() => setTab('friends')}
+        >
+          Friends
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'chats'}
+          className={`seg-item${tab === 'chats' ? ' is-on' : ''}`}
+          onClick={() => setTab('chats')}
+        >
+          Chats {messageUnread > 0 ? `· ${messageUnread}` : ''}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'crews'}
+          className={`seg-item${tab === 'crews' ? ' is-on' : ''}`}
+          onClick={() => setTab('crews')}
+        >
+          Crews {social.crewInvites.length > 0 ? `· ${social.crewInvites.length}` : ''}
+        </button>
+      </div>
+
+      {message && tab !== 'friends' && (
+        <p className={message.tone === 'ok' ? 'notice' : 'form-error'} role="status">
+          {message.text}
+        </p>
+      )}
 
       {social.loading && (
         <section className="card circle-loading" aria-live="polite">
@@ -237,95 +350,411 @@ export default function Circle({
         </section>
       )}
 
-      {me && (
-        <section className="card my-card">
-          <div className="my-card-top">
-            <div className="circle-person">
-              <Avatar name={me.name} avatar={me.avatar} size={62} />
-              <div>
-                <span className="eyebrow">Your Circle card</span>
-                <p className="display circle-name">{me.name}</p>
-                <p className="tiny muted">
-                  {[me.stance, me.weightClass, me.gym].filter(Boolean).join(' · ') || 'Add your gym and stance in Profile'}
-                </p>
-              </div>
+      {tab === 'friends' && me && (
+        <FriendsTab
+          me={me}
+          social={social}
+          ownStats={ownStats}
+          codeInput={codeInput}
+          setCodeInput={setCodeInput}
+          message={message}
+          setMessage={setMessage}
+          sendRequest={sendRequest}
+          busystate={busy}
+          answer={answer}
+          busyRequest={busyRequest}
+          onShareInvite={() => void shareInvite()}
+          onCopyCode={() => void copy(me.friendCode ?? '', 'Code')}
+          onOpenQr={() => setQrOpen(true)}
+          onOpenScanner={() => setScannerOpen(true)}
+          onRotate={() => void rotate()}
+          onSelectFriend={setSelected}
+          onOpenChat={(peerId) => void openChat(peerId)}
+          alerts={alerts}
+          onEnableAlerts={() => void enableAlerts()}
+          legacyIncoming={legacyIncoming}
+          saveLegacy={saveLegacy}
+          rivals={state.rivals}
+          showLegacy={showLegacy}
+          setShowLegacy={setShowLegacy}
+          removeLegacy={removeLegacy}
+          onOpenChats={() => setTab('chats')}
+        />
+      )}
+
+      {tab === 'chats' && (
+        <ChatsTab
+          conversations={social.conversations}
+          myId={social.session?.user.id}
+          loading={social.conversationsLoading}
+          chatError={social.chatError}
+          onOpen={(id) => navigate(`chat/${id}`)}
+          friends={social.friends}
+          onMessageFriend={(peerId) => void openChat(peerId)}
+          onOpenCrews={() => setTab('crews')}
+        />
+      )}
+
+      {tab === 'crews' && (
+        <CrewsTab
+          crews={crewConversations}
+          invites={social.crewInvites}
+          loading={social.conversationsLoading}
+          chatError={social.chatError}
+          friends={social.friends}
+          onCreate={() => setCreateOpen(true)}
+          onOpen={(id) => navigate(`crew/${id}`)}
+          onAccept={async (id) => {
+            const result = await social.acceptCrewInvite(id);
+            setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+          }}
+          onDecline={async (id) => {
+            const result = await social.declineCrewInvite(id);
+            setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+          }}
+        />
+      )}
+
+      <Modal
+        open={Boolean(selected)}
+        onClose={() => setSelected(null)}
+        title={selected?.name ?? 'Circle card'}
+        footer={
+          selected ? (
+            <div className="modal-actions friend-modal-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setSelected(null)}>
+                Close
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setReportTarget(selected);
+                  setSelected(null);
+                }}
+              >
+                <IconShield size={14} /> Report
+              </button>
+              <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void blockSelected()}>
+                <IconTrash size={14} /> Block
+              </button>
             </div>
-            <span className="level-badge">LVL {me.level}</span>
-          </div>
+          ) : null
+        }
+      >
+        {selected && (
+          <FriendDetail
+            friend={selected}
+            onMessage={() => {
+              setSelected(null);
+              void openChat(selected.id);
+            }}
+          />
+        )}
+      </Modal>
 
-          <div className="my-card-stats circle-stats-4">
-            {ownStats.map((stat) => (
-              <div key={stat.label}>
-                <span className="display">{stat.value}</span>
-                <span className="tiny muted">{stat.label}</span>
-              </div>
-            ))}
+      <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Your Circle QR">
+        {me?.friendCode ? (
+          <div className="qr-card">
+            <div className="qr-code-wrap">
+              <QRCodeSVG value={circleInviteLink(me.friendCode)} size={214} bgColor="#ffffff" fgColor="#111111" />
+            </div>
+            <p className="display qr-code-label">{me.friendCode}</p>
+            <p className="small muted">They scan this with CORNERWORK, then send a request. You still choose to accept.</p>
+            <div className="circle-actions">
+              <button type="button" className="btn btn-primary" onClick={() => void copy(circleInviteLink(me.friendCode!), 'Invite link')}>
+                Copy invite link
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setQrOpen(false);
+                  setScannerOpen(true);
+                }}
+              >
+                <IconQr size={15} /> Scan a code
+              </button>
+            </div>
           </div>
+        ) : (
+          <p className="small muted">Your code is still loading.</p>
+        )}
+      </Modal>
 
-          <div className="circle-actions">
-            <button type="button" className="btn btn-primary" onClick={() => void shareInvite()}>
-              <IconArrowRight size={15} /> Share invite
+      <QrScannerModal
+        open={scannerOpen}
+        onClose={() => setScannerOpen(false)}
+        onCode={(value) => {
+          const code = extractFriendCode(value);
+          setScannerOpen(false);
+          if (!code) {
+            setMessage({ tone: 'error', text: 'That QR does not contain a CORNERWORK invite.' });
+            return;
+          }
+          setCodeInput(code);
+          setMessage({ tone: 'ok', text: `Code ${code} scanned. Tap Send request when ready.` });
+        }}
+      />
+
+      <CreateCrewModal
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        friends={social.friends}
+        onCreated={(conversationId) => {
+          setCreateOpen(false);
+          navigate(`crew/${conversationId}`);
+        }}
+      />
+
+      <Modal
+        open={Boolean(reportTarget)}
+        onClose={() => setReportTarget(null)}
+        title={`Report ${reportTarget?.name ?? 'person'}`}
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setReportTarget(null)}>
+              Cancel
             </button>
-            <button type="button" className="btn btn-ghost" onClick={() => void copy(me.friendCode ?? '', 'Code')}>
-              Copy code
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void report()}>
+              Send report
             </button>
           </div>
-          <div className="circle-code-line">
-            <span className="eyebrow">Your code</span>
-            <strong className="circle-code display">{me.friendCode}</strong>
-            <span className="tiny muted">Anyone with this code can ask to join. You still choose whether to accept.</span>
-          </div>
-        </section>
-      )}
+        }
+      >
+        <p className="small muted">
+          Reports are private. Blocking is immediate and removes your direct chat with this person.
+        </p>
+        <label className="field">
+          <span className="eyebrow">Reason</span>
+          <select className="input" value={reportReason} onChange={(event) => setReportReason(event.target.value)}>
+            <option value="harassment">Harassment or threats</option>
+            <option value="spam">Spam</option>
+            <option value="impersonation">Impersonation</option>
+            <option value="inappropriate">Inappropriate content</option>
+            <option value="other">Something else</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="eyebrow">What happened?</span>
+          <textarea
+            className="input"
+            rows={3}
+            maxLength={1000}
+            value={reportDetails}
+            placeholder="Optional, but helpful."
+            onChange={(event) => setReportDetails(event.target.value)}
+          />
+        </label>
+      </Modal>
 
-      {me && (
-        <section className="card">
-          <SectionHead title="Add a friend" />
-          <p className="small muted">
-            Ask your friend for their six-character code, or open the invite link they send. One request, then you both
-            see the same cards.
+      {legacyIncoming && (
+        <section className="card circle-incoming">
+          <span className="eyebrow accent-text">Old shared card</span>
+          <p className="small">
+            This link contains a one-way snapshot from {legacyIncoming.name}. It will not receive updates or notify
+            either of you.
           </p>
-          <label className="field">
-            <span className="eyebrow">Friend code or invite link</span>
-            <input
-              className="input circle-code-input"
-              value={codeInput}
-              maxLength={160}
-              autoCapitalize="characters"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder="e.g. 7KQ4M2"
-              onChange={(event) => {
-                setCodeInput(event.target.value);
-                setMessage(null);
-              }}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') void sendRequest();
-              }}
-            />
-          </label>
-          {message && (
-            <p className={message.tone === 'ok' ? 'notice' : 'form-error'} role="status">
-              {message.text}
-            </p>
-          )}
-          <div className="circle-add-actions">
-            <button type="button" className="btn btn-primary" onClick={() => void sendRequest()} disabled={!codeInput.trim()}>
-              <IconPlus size={15} /> Send request
-            </button>
-            {social.outgoing.length > 0 && (
-              <span className="tiny muted">
-                Waiting on {social.outgoing.map((request) => request.profile.name).join(', ')}
-              </span>
-            )}
-          </div>
-          {alerts !== 'granted' && (
-            <button type="button" className="text-link circle-alert-link" onClick={() => void enableAlerts()}>
-              <IconBell size={14} /> {alerts === 'unsupported' ? 'In-app alerts only' : 'Turn on request alerts'}
-            </button>
+          <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={saveLegacy}>
+            Save the old snapshot
+          </button>
+        </section>
+      )}
+
+      {state.rivals.length > 0 && tab === 'friends' && (
+        <section className="card circle-legacy">
+          <button type="button" className="circle-legacy-toggle" onClick={() => setShowLegacy((value) => !value)}>
+            <span>
+              <span className="mini-title">Older saved cards · {state.rivals.length}</span>
+              <span className="tiny muted block">One-way snapshots from the old Circle</span>
+            </span>
+            <IconArrowRight size={16} />
+          </button>
+          {showLegacy && (
+            <div className="rival-list">
+              {state.rivals.map((rival) => (
+                <div key={rival.id} className="rival-row">
+                  <Avatar name={rival.name} size={34} />
+                  <span className="list-main">
+                    <span className="mini-title">{rival.name}</span>
+                    <span className="tiny muted block">
+                      From {relativeDate(rival.snapshot.at)} · {rival.snapshot.weekMinutes} min that week
+                    </span>
+                  </span>
+                  <button type="button" className="text-link" onClick={() => removeLegacy(rival)}>
+                    Remove
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
         </section>
       )}
+    </div>
+  );
+}
+
+function FriendsTab({
+  me,
+  social,
+  ownStats,
+  codeInput,
+  setCodeInput,
+  message,
+  setMessage,
+  sendRequest,
+  busystate,
+  answer,
+  busyRequest,
+  onShareInvite,
+  onCopyCode,
+  onOpenQr,
+  onOpenScanner,
+  onRotate,
+  onSelectFriend,
+  onOpenChat,
+  alerts,
+  onEnableAlerts,
+  legacyIncoming,
+  saveLegacy,
+  rivals,
+  showLegacy,
+  setShowLegacy,
+  removeLegacy,
+  onOpenChats,
+}: {
+  me: CircleProfile;
+  social: ReturnType<typeof useSocial>;
+  ownStats: { label: string; value: number }[];
+  codeInput: string;
+  setCodeInput: (value: string) => void;
+  message: { tone: 'ok' | 'error'; text: string } | null;
+  setMessage: (value: { tone: 'ok' | 'error'; text: string } | null) => void;
+  sendRequest: () => Promise<void>;
+  busystate: boolean;
+  answer: (request: CircleRequest, accept: boolean) => Promise<void>;
+  busyRequest: string | null;
+  onShareInvite: () => void;
+  onCopyCode: () => void;
+  onOpenQr: () => void;
+  onOpenScanner: () => void;
+  onRotate: () => void;
+  onSelectFriend: (friend: CircleProfile) => void;
+  onOpenChat: (peerId: string) => void;
+  alerts: NotificationPermission | 'unsupported';
+  onEnableAlerts: () => void;
+  legacyIncoming: ReturnType<typeof decodeSnapshot>;
+  saveLegacy: () => void;
+  rivals: Rival[];
+  showLegacy: boolean;
+  setShowLegacy: (value: (current: boolean) => boolean) => void;
+  removeLegacy: (rival: Rival) => void;
+  onOpenChats: () => void;
+}) {
+  return (
+    <>
+      <section className="card my-card">
+        <div className="my-card-top">
+          <div className="circle-person">
+            <Avatar name={me.name} avatar={me.avatar} size={62} />
+            <div>
+              <span className="eyebrow">Your Circle card</span>
+              <p className="display circle-name">{me.name}</p>
+              <p className="tiny muted">
+                {[me.stance, me.weightClass, me.gym].filter(Boolean).join(' · ') ||
+                  'Add your gym and stance in Profile'}
+              </p>
+            </div>
+          </div>
+          <span className="level-badge">LVL {me.level}</span>
+        </div>
+
+        <div className="my-card-stats circle-stats-4">
+          {ownStats.map((stat) => (
+            <div key={stat.label}>
+              <span className="display">{stat.value}</span>
+              <span className="tiny muted">{stat.label}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="circle-actions">
+          <button type="button" className="btn btn-primary" onClick={onShareInvite}>
+            <IconArrowRight size={15} /> Share invite
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={onOpenQr}>
+            <IconQr size={15} /> QR
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={onCopyCode}>
+            Copy code
+          </button>
+        </div>
+        <div className="circle-code-line">
+          <span className="eyebrow">Your code</span>
+          <strong className="circle-code display">{me.friendCode}</strong>
+          <span className="tiny muted">
+            Anyone with this code can ask to join. You still choose whether to accept.
+          </span>
+          <button type="button" className="text-link circle-code-rotate" onClick={onRotate}>
+            Rotate code
+          </button>
+        </div>
+      </section>
+
+      <section className="card">
+        <SectionHead title="Add a friend" />
+        <p className="small muted">
+          Ask for their six-character code, scan their QR, or open the invite link they send. One request, then you both
+          see the same cards.
+        </p>
+        <label className="field">
+          <span className="eyebrow">Friend code or invite link</span>
+          <input
+            className="input circle-code-input"
+            value={codeInput}
+            maxLength={160}
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            placeholder="e.g. 7KQ4M2"
+            onChange={(event) => {
+              setCodeInput(event.target.value);
+              setMessage(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void sendRequest();
+            }}
+          />
+        </label>
+        {message && (
+          <p className={message.tone === 'ok' ? 'notice' : 'form-error'} role="status">
+            {message.text}
+          </p>
+        )}
+        <div className="circle-add-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void sendRequest()}
+            disabled={!codeInput.trim() || busystate}
+          >
+            <IconPlus size={15} /> Send request
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={onOpenScanner}>
+            <IconQr size={15} /> Scan QR
+          </button>
+          {social.outgoing.length > 0 && (
+            <span className="tiny muted">
+              Waiting on {social.outgoing.map((request) => request.profile.name).join(', ')}
+            </span>
+          )}
+        </div>
+        {alerts !== 'granted' && (
+          <button type="button" className="text-link circle-alert-link" onClick={onEnableAlerts}>
+            <IconBell size={14} /> {alerts === 'unsupported' ? 'In-app alerts only' : 'Turn on request alerts'}
+          </button>
+        )}
+      </section>
 
       {social.incoming.length > 0 && (
         <section className="card">
@@ -366,36 +795,49 @@ export default function Circle({
       )}
 
       <section>
-        <SectionHead title={`Your circle${social.friends.length ? ` · ${social.friends.length}` : ''}`} />
+        <SectionHead
+          title={`Your circle${social.friends.length ? ` · ${social.friends.length}` : ''}`}
+          action={social.friends.length ? 'Chats' : undefined}
+          onAction={onOpenChats}
+        />
         {social.friends.length ? (
           <div className="circle-friend-grid">
             {social.friends.map((friend) => (
-              <button key={friend.id} type="button" className="card friend-card" onClick={() => setSelected(friend)}>
-                <span className="friend-card-top">
-                  <Avatar name={friend.name} avatar={friend.avatar} size={44} />
-                  <span className="list-main">
-                    <span className="mini-title">{friend.name}</span>
-                    <span className="tiny muted block">{subtitle(friend)}</span>
+              <div key={friend.id} className="card friend-card friend-card-wrap">
+                <button type="button" className="friend-card-main" onClick={() => onSelectFriend(friend)}>
+                  <span className="friend-card-top">
+                    <Avatar name={friend.name} avatar={friend.avatar} size={44} />
+                    <span className="list-main">
+                      <span className="mini-title">{friend.name}</span>
+                      <span className="tiny muted block">{subtitle(friend)}</span>
+                    </span>
+                    <IconArrowRight size={16} />
                   </span>
-                  <IconArrowRight size={16} />
-                </span>
-                <span className="friend-stats">
-                  <span>
-                    <span className="display">{friend.weekMinutes}</span>
-                    <span className="tiny muted">min this week</span>
+                  <span className="friend-stats">
+                    <span>
+                      <span className="display">{friend.weekMinutes}</span>
+                      <span className="tiny muted">min this week</span>
+                    </span>
+                    <span>
+                      <span className="display">{friend.streak}</span>
+                      <span className="tiny muted">day streak</span>
+                    </span>
+                    <span>
+                      <span className="display">{friend.sessions}</span>
+                      <span className="tiny muted">sessions</span>
+                    </span>
                   </span>
-                  <span>
-                    <span className="display">{friend.streak}</span>
-                    <span className="tiny muted">day streak</span>
-                  </span>
-                  <span>
-                    <span className="display">{friend.sessions}</span>
-                    <span className="tiny muted">sessions</span>
-                  </span>
-                </span>
-                <Heat minutes={friend.last30} />
-                <span className="friend-updated">Updated {relativeDate(friend.updatedAt)}</span>
-              </button>
+                  <Heat minutes={friend.last30} />
+                  <span className="friend-updated">Updated {relativeDate(friend.updatedAt)}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm friend-chat-btn"
+                  onClick={() => onOpenChat(friend.id)}
+                >
+                  <IconSend size={14} /> Message
+                </button>
+              </div>
             ))}
           </div>
         ) : (
@@ -405,52 +847,51 @@ export default function Circle({
             </span>
             <p className="display">Your corner is quiet.</p>
             <p className="small muted">
-              Share your code with a training partner. When they ask to join, you will get a request here — not a
-              one-way snapshot.
+              Share your code with a training partner. When they ask to join, you will get a request here — not a one-way
+              snapshot.
             </p>
           </section>
         )}
       </section>
 
-      {social.notifications.length > 0 && (
+      {social.notifications.some((notification) => notification.type === 'friend_request' || notification.type === 'friend_accepted') && (
         <section className="card">
           <SectionHead title="Recent Circle activity" />
           <div className="circle-activity">
-            {social.notifications.slice(0, 4).map((notification) => (
-              <div className="circle-activity-row" key={notification.id}>
-                <span className="circle-activity-dot" aria-hidden />
-                <span className="list-main">
-                  <span className="small">{notificationText(notification)}</span>
-                  <span className="tiny muted block">{relativeDate(notification.createdAt)}</span>
-                </span>
-              </div>
-            ))}
+            {social.notifications
+              .filter((notification) => notification.type === 'friend_request' || notification.type === 'friend_accepted')
+              .slice(0, 4)
+              .map((notification) => (
+                <div className="circle-activity-row" key={notification.id}>
+                  <span className="circle-activity-dot" aria-hidden />
+                  <span className="list-main">
+                    <span className="small">{notificationText(notification)}</span>
+                    <span className="tiny muted block">{relativeDate(notification.createdAt)}</span>
+                  </span>
+                </div>
+              ))}
           </div>
         </section>
       )}
 
-      {me && (
-        <section className="card">
-          <SectionHead title="How your Circle works" />
-          <ul className="circle-points">
-            <li>
-              <IconCheck size={15} /> Friends must accept before cards are visible.
-            </li>
-            <li>
-              <IconUsers size={15} /> Only training totals, streak and the last 30 days are shared.
-            </li>
-            <li>
-              <IconBell size={15} /> Requests show a badge and can alert you while the app is open.
-            </li>
-            <li>
-              <IconCheck size={15} /> No feed, no rankings, no public profile.
-            </li>
-          </ul>
-          <p className="tiny muted">
-            Still on a one-way card from the old Circle? Add your friend&apos;s code above for live updates.
-          </p>
-        </section>
-      )}
+      <section className="card">
+        <SectionHead title="How your Circle works" />
+        <ul className="circle-points">
+          <li>
+            <IconCheck size={15} /> Friends must accept before cards are visible.
+          </li>
+          <li>
+            <IconUsers size={15} /> Chats are only between accepted friends; crews are invite-only.
+          </li>
+          <li>
+            <IconBell size={15} /> Requests and messages show a badge and can alert you while the app is open.
+          </li>
+          <li>
+            <IconCheck size={15} /> No feed, no rankings, no public profile.
+          </li>
+        </ul>
+        <p className="tiny muted">Still on a one-way card from the old Circle? Add your friend&apos;s code above for live updates.</p>
+      </section>
 
       {legacyIncoming && (
         <section className="card circle-incoming">
@@ -465,18 +906,18 @@ export default function Circle({
         </section>
       )}
 
-      {state.rivals.length > 0 && (
+      {rivals.length > 0 && (
         <section className="card circle-legacy">
           <button type="button" className="circle-legacy-toggle" onClick={() => setShowLegacy((value) => !value)}>
             <span>
-              <span className="mini-title">Older saved cards · {state.rivals.length}</span>
+              <span className="mini-title">Older saved cards · {rivals.length}</span>
               <span className="tiny muted block">One-way snapshots from the old Circle</span>
             </span>
             <IconArrowRight size={16} />
           </button>
           {showLegacy && (
             <div className="rival-list">
-              {state.rivals.map((rival) => (
+              {rivals.map((rival) => (
                 <div key={rival.id} className="rival-row">
                   <Avatar name={rival.name} size={34} />
                   <span className="list-main">
@@ -494,51 +935,185 @@ export default function Circle({
           )}
         </section>
       )}
-
-      <section className="card">
-        <SectionHead title="Keep it simple" />
-        <p className="small muted">
-          The Circle is for accountability, not competition. See that your friend trained, send a request, and get back
-          to your own work.
-        </p>
-        <button type="button" className="text-link" onClick={() => navigate('progress')}>
-          See my full progress <IconArrowRight size={14} />
-        </button>
-      </section>
-
-      <Modal
-        open={Boolean(selected)}
-        onClose={() => setSelected(null)}
-        title={selected?.name ?? 'Circle card'}
-        footer={
-          selected ? (
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-danger"
-                onClick={async () => {
-                  if (!selected.friendshipId) return;
-                  const result = await social.removeFriend(selected.friendshipId);
-                  setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
-                  if (result.ok) setSelected(null);
-                }}
-              >
-                <IconTrash size={14} /> Remove
-              </button>
-              <button type="button" className="btn btn-ghost" onClick={() => setSelected(null)}>
-                Close
-              </button>
-            </div>
-          ) : null
-        }
-      >
-        {selected && <FriendDetail friend={selected} />}
-      </Modal>
-    </div>
+    </>
   );
 }
 
-function FriendDetail({ friend }: { friend: CircleProfile }) {
+function ChatsTab({
+  conversations,
+  myId,
+  loading,
+  chatError,
+  onOpen,
+  friends,
+  onMessageFriend,
+  onOpenCrews,
+}: {
+  conversations: ConversationSummary[];
+  myId?: string;
+  loading: boolean;
+  chatError: string;
+  onOpen: (id: string) => void;
+  friends: CircleProfile[];
+  onMessageFriend: (peerId: string) => void;
+  onOpenCrews: () => void;
+}) {
+  return (
+    <>
+      <section className="card">
+        <SectionHead title="Private chats" />
+        <p className="small muted">
+          One conversation per accepted friend. No one else can open it, and nothing is posted publicly.
+        </p>
+        {chatError && <p className="form-error mt-12">{chatError}</p>}
+        {loading ? (
+          <div className="circle-loading"><span className="camera-spinner" aria-hidden /></div>
+        ) : conversations.length === 0 ? (
+          <div className="circle-empty compact">
+            <span className="empty-icon"><IconSend size={22} /></span>
+            <p className="display">No chats yet.</p>
+            <p className="small muted">Accept a friend, then open their card and tap Message.</p>
+          </div>
+        ) : (
+          <div className="conversation-list">
+            {conversations.map((conversation) => (
+              <button type="button" className="conversation-row" key={conversation.id} onClick={() => onOpen(conversation.id)}>
+                {(() => {
+                  const peer = conversation.members.find((member) => member.id !== myId) ?? conversation.members[0];
+                  return (
+                    <span className="conversation-avatar">
+                      {peer?.avatar ? <img src={peer.avatar} alt="" /> : initials(conversation.title) || '?'}
+                    </span>
+                  );
+                })()}
+                <span className="list-main">
+                  <span className="conversation-title-row">
+                    <span className="mini-title">{conversation.title}</span>
+                    {conversation.unread > 0 && <span className="notify-dot conversation-dot">{conversation.unread > 9 ? '9+' : conversation.unread}</span>}
+                  </span>
+                  <span className="tiny muted block conversation-preview">{conversationPreview(conversation)}</span>
+                </span>
+                <span className="tiny muted conversation-time">
+                  {relativeDate(conversation.updatedAt)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {friends.length > 0 && (
+        <section className="card">
+          <SectionHead title="Start a chat" action="Crews" onAction={onOpenCrews} />
+          <div className="chat-friend-chips">
+            {friends.map((friend) => (
+              <button type="button" className="chat-friend-chip" key={friend.id} onClick={() => onMessageFriend(friend.id)}>
+                <Avatar name={friend.name} avatar={friend.avatar} size={30} />
+                <span>{friend.name}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function CrewsTab({
+  crews,
+  invites,
+  loading,
+  chatError,
+  friends,
+  onCreate,
+  onOpen,
+  onAccept,
+  onDecline,
+}: {
+  crews: ConversationSummary[];
+  invites: CrewInvite[];
+  loading: boolean;
+  chatError: string;
+  friends: CircleProfile[];
+  onCreate: () => void;
+  onOpen: (id: string) => void;
+  onAccept: (id: string) => Promise<void>;
+  onDecline: (id: string) => Promise<void>;
+}) {
+  return (
+    <>
+      {invites.length > 0 && (
+        <section className="card">
+          <SectionHead title={`Crew invites · ${invites.length}`} />
+          <div className="crew-invite-list">
+            {invites.map((invite) => (
+              <div className="crew-invite-row" key={invite.conversationId}>
+                <span className="empty-icon"><IconUsers size={20} /></span>
+                <span className="list-main">
+                  <span className="mini-title">{invite.crewName}</span>
+                  <span className="tiny muted block">
+                    {invite.invitedBy} · {invite.role === 'coach' ? 'coach invite' : 'member invite'}
+                  </span>
+                </span>
+                <span className="crew-invite-actions">
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void onAccept(invite.conversationId)}>
+                    Join
+                  </button>
+                  <button type="button" className="text-link" onClick={() => void onDecline(invite.conversationId)}>
+                    Decline
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      <section className="card">
+        <SectionHead title="Small crews" action="New crew" onAction={onCreate} />
+        <p className="small muted">
+          A crew is 2–8 accepted friends with one group chat. Invite your gym people, plan together, keep it private.
+        </p>
+        {chatError && <p className="form-error mt-12">{chatError}</p>}
+        {loading ? (
+          <div className="circle-loading"><span className="camera-spinner" aria-hidden /></div>
+        ) : crews.length === 0 ? (
+          <div className="circle-empty compact">
+            <span className="empty-icon"><IconUsers size={22} /></span>
+            <p className="display">No crews yet.</p>
+            <p className="small muted">Start one with the people you actually train with.</p>
+            <button type="button" className="btn btn-primary btn-sm mt-12" onClick={onCreate} disabled={friends.length === 0}>
+              <IconPlus size={14} /> Create crew
+            </button>
+          </div>
+        ) : (
+          <div className="crew-card-list">
+            {crews.map((crew) => (
+              <button type="button" className="crew-card" key={crew.id} onClick={() => onOpen(crew.id)}>
+                <span className="crew-card-icon"><IconUsers size={21} /></span>
+                <span className="list-main">
+                  <span className="mini-title">{crew.title}</span>
+                  <span className="tiny muted block">
+                    {crew.members.filter((member) => member.status === 'active').length} members
+                    {crew.crew?.gym ? ` · ${crew.crew.gym}` : ''}
+                  </span>
+                  <span className="tiny muted block conversation-preview">{conversationPreview(crew)}</span>
+                </span>
+                {crew.unread > 0 ? (
+                  <span className="notify-dot">{crew.unread > 9 ? '9+' : crew.unread}</span>
+                ) : (
+                  <IconArrowRight size={16} />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function FriendDetail({ friend, onMessage }: { friend: CircleProfile; onMessage: () => void }) {
   return (
     <div className="friend-detail">
       <div className="friend-detail-head">
@@ -546,13 +1121,15 @@ function FriendDetail({ friend }: { friend: CircleProfile }) {
         <div>
           <p className="display circle-name">{friend.name}</p>
           <p className="tiny muted">
-            {[friend.stance, friend.weightClass].filter(Boolean).join(' · ') ||
-              `Level ${friend.level} · ${friend.levelName}`}
+            {[friend.stance, friend.weightClass].filter(Boolean).join(' · ') || `Level ${friend.level} · ${friend.levelName}`}
           </p>
           {friend.gym && <p className="tiny muted">{friend.gym}</p>}
         </div>
       </div>
       {friend.tagline && <p className="footwork-cue">{friend.tagline}</p>}
+      <button type="button" className="btn btn-primary friend-message-btn" onClick={onMessage}>
+        <IconSend size={15} /> Message
+      </button>
       <div className="friend-detail-stats">
         <div>
           <span className="display">{friend.weekMinutes}</span>
@@ -589,6 +1166,207 @@ function FriendDetail({ friend }: { friend: CircleProfile }) {
       <Heat minutes={friend.last30} />
       <p className="tiny muted">Updated {relativeDate(friend.updatedAt)}. Only shared totals are visible.</p>
     </div>
+  );
+}
+
+function QrScannerModal({
+  open,
+  onClose,
+  onCode,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCode: (value: string) => void;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const activeRef = useRef(false);
+  const onCodeRef = useRef(onCode);
+  const [error, setError] = useState('');
+  const supported =
+    typeof window !== 'undefined' &&
+    'BarcodeDetector' in window &&
+    Boolean(navigator.mediaDevices?.getUserMedia);
+
+  useEffect(() => {
+    onCodeRef.current = onCode;
+  }, [onCode]);
+
+  const stop = () => {
+    activeRef.current = false;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+  };
+
+  useEffect(() => {
+    if (!open) {
+      stop();
+      setError('');
+      return;
+    }
+    if (!supported) return;
+    let cancelled = false;
+    const start = async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        if (cancelled) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play();
+        }
+        activeRef.current = true;
+        const BarcodeDetector = (window as unknown as { BarcodeDetector: new (options: { formats: string[] }) => { detect: (source: HTMLVideoElement) => Promise<{ rawValue?: string }[]> } }).BarcodeDetector;
+        const detector = new BarcodeDetector({ formats: ['qr_code'] });
+        const tick = async () => {
+          if (!activeRef.current || !videoRef.current) return;
+          try {
+            const codes = await detector.detect(videoRef.current);
+            const value = codes.find((code) => code.rawValue)?.rawValue;
+            if (value) {
+              stop();
+              onCodeRef.current(value);
+              return;
+            }
+          } catch {
+            /* keep trying while the camera warms up */
+          }
+          window.requestAnimationFrame(() => void tick());
+        };
+        void tick();
+      } catch (scanError) {
+        setError(scanError instanceof Error ? scanError.message : 'Camera access was not available.');
+      }
+    };
+    void start();
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [open, supported]);
+
+  return (
+    <Modal open={open} onClose={onClose} title="Scan a Circle QR">
+      {!supported ? (
+        <p className="small muted">
+          This browser cannot scan QR codes. Paste your friend&apos;s code or invite link in the Add a friend field.
+        </p>
+      ) : (
+        <>
+          <div className="qr-scanner">
+            <video ref={videoRef} muted playsInline aria-label="Camera preview" />
+            <span className="qr-scanner-frame" aria-hidden />
+          </div>
+          <p className="small muted">Point the camera at a CORNERWORK invite. You still choose to send a request.</p>
+          {error && <p className="form-error">{error}</p>}
+        </>
+      )}
+    </Modal>
+  );
+}
+
+function CreateCrewModal({
+  open,
+  onClose,
+  friends,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  friends: CircleProfile[];
+  onCreated: (conversationId: string) => void;
+}) {
+  const social = useSocial();
+  const [name, setName] = useState('');
+  const [gym, setGym] = useState('');
+  const [description, setDescription] = useState('');
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setName('');
+      setGym('');
+      setDescription('');
+      setSelectedIds([]);
+      setError('');
+    }
+  }, [open]);
+
+  const create = async () => {
+    setBusy(true);
+    setError('');
+    const result = await social.createCrew({ name, gym, description, memberIds: selectedIds });
+    setBusy(false);
+    if (!result.ok || !result.conversationId) {
+      setError(result.message);
+      return;
+    }
+    onCreated(result.conversationId);
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="New crew"
+      footer={
+        <div className="modal-actions">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn btn-primary" disabled={busy || !name.trim() || selectedIds.length === 0} onClick={() => void create()}>
+            Create crew
+          </button>
+        </div>
+      }
+    >
+      <label className="field">
+        <span className="eyebrow">Crew name</span>
+        <input className="input" maxLength={40} value={name} placeholder="e.g. Tuesday sparring" onChange={(event) => setName(event.target.value)} />
+      </label>
+      <label className="field">
+        <span className="eyebrow">Gym (optional)</span>
+        <input className="input" maxLength={60} value={gym} placeholder="e.g. Northside Boxing" onChange={(event) => setGym(event.target.value)} />
+      </label>
+      <label className="field">
+        <span className="eyebrow">What is this crew for? (optional)</span>
+        <input className="input" maxLength={200} value={description} placeholder="e.g. Tuesday and Thursday rounds" onChange={(event) => setDescription(event.target.value)} />
+      </label>
+      <p className="eyebrow">Invite friends</p>
+      <p className="tiny muted">They must accept before they see the crew chat. Up to 8 people including you.</p>
+      <div className="crew-candidates">
+        {friends.map((friend) => {
+          const checked = selectedIds.includes(friend.id);
+          return (
+            <label className={`crew-candidate${checked ? ' is-on' : ''}`} key={friend.id}>
+              <Avatar name={friend.name} avatar={friend.avatar} size={36} />
+              <span className="list-main">
+                <span className="mini-title">{friend.name}</span>
+                <span className="tiny muted block">{friend.gym || friend.levelName}</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={checked}
+                disabled={!checked && selectedIds.length >= 7}
+                onChange={() =>
+                  setSelectedIds((current) =>
+                    current.includes(friend.id) ? current.filter((value) => value !== friend.id) : [...current, friend.id],
+                  )
+                }
+              />
+            </label>
+          );
+        })}
+      </div>
+      {friends.length === 0 && <p className="small muted">Add an accepted friend first.</p>}
+      {error && <p className="form-error">{error}</p>}
+    </Modal>
   );
 }
 

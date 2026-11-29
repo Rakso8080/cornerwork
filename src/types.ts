@@ -156,10 +156,11 @@ export interface CircleRequest {
 
 export interface CircleNotification {
   id: string;
-  type: 'friend_request' | 'friend_accepted';
+  type: 'friend_request' | 'friend_accepted' | 'crew_invite' | 'coach_invite' | 'message' | 'plan' | 'nudge' | 'pact';
   actorId?: string;
   actorName: string;
   friendshipId?: string;
+  conversationId?: string;
   read: boolean;
   createdAt: string;
 }
@@ -171,6 +172,85 @@ export interface CircleData {
   outgoing: CircleRequest[];
   notifications: CircleNotification[];
   unread: number;
+}
+
+export type ConversationKind = 'direct' | 'crew';
+export type ConversationRole = 'owner' | 'coach' | 'member';
+export type ConversationStatus = 'active' | 'invited' | 'left' | 'declined';
+
+export interface ConversationMember {
+  id: string;
+  name: string;
+  avatar?: string;
+  role: ConversationRole;
+  status: ConversationStatus;
+}
+
+export interface ConversationLastMessage {
+  id: string;
+  kind: 'text' | 'workout' | 'plan' | 'clip' | 'system';
+  body: string;
+  senderName?: string;
+  createdAt: string;
+}
+
+export interface CrewInfo {
+  name: string;
+  description?: string;
+  gym?: string;
+}
+
+export interface ConversationSummary {
+  id: string;
+  kind: ConversationKind;
+  title: string;
+  peerId?: string;
+  updatedAt: string;
+  unread: number;
+  muted: boolean;
+  role: ConversationRole;
+  crew?: CrewInfo;
+  members: ConversationMember[];
+  lastMessage?: ConversationLastMessage;
+}
+
+export interface CrewInvite {
+  conversationId: string;
+  crewName: string;
+  description?: string;
+  gym?: string;
+  role: ConversationRole;
+  invitedBy: string;
+  createdAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  senderId: string;
+  senderName: string;
+  senderAvatar?: string;
+  kind: 'text' | 'workout' | 'plan' | 'clip' | 'system';
+  body: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+  deletedAt?: string;
+}
+
+export interface ConversationData {
+  conversation: {
+    id: string;
+    kind: ConversationKind;
+    title: string;
+    peerId?: string;
+    myRole: ConversationRole;
+    myStatus: ConversationStatus;
+    muted: boolean;
+    crew?: CrewInfo;
+  };
+  members: ConversationMember[];
+  invites: ConversationMember[];
+  messages: ChatMessage[];
 }
 
 export interface CustomBlock {
@@ -306,6 +386,8 @@ export type RouteName =
   | 'session'
   | 'summary'
   | 'circle'
+  | 'chat'
+  | 'crew'
   | 'custom'
   | 'week'
   | 'camera';
