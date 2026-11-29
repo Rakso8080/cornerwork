@@ -1,6 +1,15 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import type { ConversationData, CrewEvent, CrewPlan, CrewRecap, PlanTally, WeeklyPact } from '../types';
+import type {
+  ConversationData,
+  CrewEvent,
+  CrewPlan,
+  CrewPoll,
+  CrewRecap,
+  CustomWorkout,
+  PlanTally,
+  WeeklyPact,
+} from '../types';
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { launch } from '../lib/start';
@@ -83,6 +92,21 @@ export default function Crew({
   const [pactNote, setPactNote] = useState('');
   const [pactBusy, setPactBusy] = useState(false);
   const [tallyBusy, setTallyBusy] = useState(false);
+  const [poll, setPoll] = useState<CrewPoll | null>(null);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('When can you train?');
+  const [pollTimes, setPollTimes] = useState<string[]>(['', '', '']);
+  const [pollBusy, setPollBusy] = useState(false);
+  const [pollError, setPollError] = useState('');
+  const [editEvent, setEditEvent] = useState<CrewEvent | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editStart, setEditStart] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [planDay, setPlanDay] = useState('Mon');
+  const [photoEventId, setPhotoEventId] = useState('');
+  const photoRef = useRef<HTMLInputElement>(null);
 
   const load = async (showLoading = false) => {
     if (showLoading) setLoading(true);
@@ -108,6 +132,119 @@ export default function Crew({
     } catch {
       setEvents([]);
     }
+    try {
+      setPoll(await social.loadPoll(id));
+    } catch {
+      setPoll(null);
+    }
+  };
+
+  const vote = async (optionId: string) => {
+    const result = await social.votePoll(optionId);
+    if (!result.ok) {
+      setMessage({ tone: 'error', text: result.message });
+      return;
+    }
+    await loadEvents();
+  };
+
+  const submitPoll = async () => {
+    if (pollBusy) return;
+    const options = pollTimes
+      .filter(Boolean)
+      .slice(0, 3)
+      .map((value) => ({
+        label: new Date(value).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }),
+        startsAt: new Date(value).toISOString(),
+      }));
+    if (options.length < 2) {
+      setPollError('Add at least two times.');
+      return;
+    }
+    setPollBusy(true);
+    setPollError('');
+    const result = await social.createPoll(id, pollQuestion, options);
+    setPollBusy(false);
+    if (!result.ok) {
+      setPollError(result.message);
+      return;
+    }
+    setPollOpen(false);
+    setPollTimes(['', '', '']);
+    setMessage({ tone: 'ok', text: result.message });
+    await loadEvents();
+  };
+
+  const closeCurrentPoll = async () => {
+    if (!poll) return;
+    const result = await social.closePoll(poll.id);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) await loadEvents();
+  };
+
+  const openEditEvent = (event: CrewEvent) => {
+    const starts = new Date(event.startsAt);
+    const local = new Date(starts.getTime() - starts.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    setEditEvent(event);
+    setEditTitle(event.title);
+    setEditStart(local);
+    setEditLocation(event.location ?? '');
+    setEditError('');
+  };
+
+  const saveEventEdit = async () => {
+    if (!editEvent || editBusy) return;
+    const startsAt = new Date(editStart);
+    if (!editTitle.trim() || Number.isNaN(startsAt.getTime())) {
+      setEditError('Add a title and choose a time.');
+      return;
+    }
+    setEditBusy(true);
+    const result = await social.updateCrewEvent(editEvent.id, editTitle.trim(), startsAt.toISOString(), editLocation.trim());
+    setEditBusy(false);
+    if (!result.ok) {
+      setEditError(result.message);
+      return;
+    }
+    setEditEvent(null);
+    setMessage({ tone: 'ok', text: result.message });
+    await loadEvents();
+  };
+
+  const cancelEvent = async (event: CrewEvent) => {
+    if (!window.confirm(`Cancel ${event.title}? Reminders stop and the session leaves the board.`)) return;
+    const result = await social.cancelCrewEvent(event.id);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) await loadEvents();
+  };
+
+  const attachPhoto = async (file: File | undefined) => {
+    if (!file || !photoEventId) return;
+    const upload = await social.uploadSessionPhoto(id, file);
+    if (!upload.ok || !upload.path) {
+      setMessage({ tone: 'error', text: upload.message });
+      setPhotoEventId('');
+      return;
+    }
+    const target = events.find((event) => event.id === photoEventId);
+    const result = await social.setEventCheckin(photoEventId, target?.myCheck !== false, '', upload.path);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.ok ? 'Photo added to your check-in.' : result.message });
+    setPhotoEventId('');
+    if (result.ok) await loadEvents();
+  };
+
+  const viewPhoto = async (path: string) => {
+    const result = await social.sessionPhotoUrl(path);
+    if (result.url) window.open(result.url, '_blank', 'noopener');
+    else setMessage({ tone: 'error', text: result.error ?? 'That photo could not be opened.' });
+  };
+
+  const replyToCheckin = async (eventId: string, userId: string) => {
+    const note = window.prompt('Reply to this check-in');
+    if (!note?.trim()) return;
+    const result = await social.replyCheckin(eventId, userId, note);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) await loadEvents();
   };
 
   const loadPlanRecap = async () => {
@@ -215,6 +352,17 @@ export default function Crew({
   const isLeader = isOwner || data?.conversation.myRole === 'coach';
   const isActive = data?.conversation.myStatus === 'active';
   const planWorkout = plan ? workoutFromPayload(plan.payload.workout) : null;
+  const planDays = useMemo(() => {
+    const raw = plan?.payload.days;
+    if (!Array.isArray(raw)) return [] as { day: string; workout: CustomWorkout }[];
+    return raw
+      .map((entry) => {
+        const record = entry as { day?: unknown; workout?: unknown };
+        const workout = workoutFromPayload(record.workout);
+        return workout ? { day: String(record.day ?? '').slice(0, 3), workout } : null;
+      })
+      .filter((entry): entry is { day: string; workout: CustomWorkout } => Boolean(entry));
+  }, [plan]);
   const memberIds = new Set([...(data?.members ?? []), ...(data?.invites ?? [])].map((member) => member.id));
   const candidates = social.friends.filter((friend) => !memberIds.has(friend.id));
 
@@ -291,9 +439,12 @@ export default function Crew({
     if (!workout) return;
     setPlanBusy(true);
     setPlanError('');
-    const result = await social.setCrewPlan(id, workout.name, {
+    const others = planDays.filter((entry) => entry.day !== planDay);
+    const days = [...others, { day: planDay, workout: workoutSharePayload(workout) }];
+    const result = await social.setCrewPlan(id, plan?.title ?? 'Crew week', {
       workout: workoutSharePayload(workout),
-      summary: `${workout.blocks.length} exercises · ${Math.max(1, Math.round(workoutSeconds(workout) / 60))} min`,
+      days,
+      summary: `${days.length} day${days.length === 1 ? '' : 's'} planned`,
     });
     setPlanBusy(false);
     if (!result.ok) {
@@ -319,6 +470,12 @@ export default function Crew({
     saveCustomWorkout(planWorkout);
     setMessage({ tone: 'ok', text: 'Plan saved to My Workouts.' });
     if (start) launch(customPlan(planWorkout), navigate);
+  };
+
+  const useDayPlan = (workout: CustomWorkout, start: boolean) => {
+    saveCustomWorkout(workout);
+    setMessage({ tone: 'ok', text: 'Plan saved to My Workouts.' });
+    if (start) launch(customPlan(workout), navigate);
   };
 
   const addEvent = async () => {
@@ -484,6 +641,19 @@ export default function Crew({
                     </p>
                   )}
                 </div>
+                {planDays.length > 0 && (
+                  <div className="crew-plan-days">
+                    {planDays.map((entry) => (
+                      <div className="crew-plan-day" key={entry.day}>
+                        <span className="eyebrow">{entry.day}</span>
+                        <span className="mini-title">{entry.workout.name}</span>
+                        <button type="button" className="text-link" onClick={() => useDayPlan(entry.workout, true)}>
+                          Start
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {planWorkout && (
                   <div className="circle-actions">
                     <button type="button" className="btn btn-primary" onClick={() => usePlan(true)}>
@@ -587,6 +757,43 @@ export default function Crew({
             )}
           </section>
 
+          <section className="card crew-poll">
+            <SectionHead
+              title="When can you train?"
+              action={isActive ? 'New poll' : undefined}
+              onAction={() => {
+                setPollError('');
+                setPollOpen(true);
+              }}
+            />
+            {poll ? (
+              <>
+                <p className="small">{poll.question}</p>
+                <div className="crew-poll-options">
+                  {poll.options.map((option) => (
+                    <button
+                      type="button"
+                      key={option.id}
+                      className={`crew-poll-option${option.mine ? ' is-on' : ''}`}
+                      onClick={() => void vote(option.id)}
+                    >
+                      <span>{option.label}</span>
+                      <span className="tiny muted">{option.votes} in</span>
+                    </button>
+                  ))}
+                </div>
+                <p className="tiny muted">Tap a time to vote, tap again to take it back.</p>
+                {(poll.createdBy === social.session?.user.id || isLeader) && (
+                  <button type="button" className="text-link mt-12" onClick={() => void closeCurrentPoll()}>
+                    Close poll
+                  </button>
+                )}
+              </>
+            ) : (
+              <p className="small muted">No open poll. Ask the crew when they can train before adding a session.</p>
+            )}
+          </section>
+
           <section className="card">
             <SectionHead
               title="Training board"
@@ -612,6 +819,9 @@ export default function Crew({
                           .filter(Boolean)
                           .join(' · ')}
                       </span>
+                      {event.inNames && event.inNames.length > 0 && (
+                        <span className="tiny muted block">In: {event.inNames.join(', ')}</span>
+                      )}
                     </div>
                     <div className="chip-wrap crew-event-rsvp">
                       <Chip active={event.mine === 'in'} onClick={() => void setRsvp(event.id, 'in')}>
@@ -650,13 +860,59 @@ export default function Crew({
                         >
                           Add to calendar
                         </button>
+                        <button
+                          type="button"
+                          className="text-link"
+                          onClick={() => {
+                            setPhotoEventId(event.id);
+                            photoRef.current?.click();
+                          }}
+                        >
+                          Photo
+                        </button>
                       </span>
                       {event.notes && event.notes.length > 0 && (
-                        <p className="tiny muted">
-                          {event.notes.map((note) => `${note.name}: ${note.note}`).join(' · ')}
-                        </p>
+                        <div className="crew-notes">
+                          {event.notes.map((note, index) => (
+                            <p className="tiny muted" key={`${event.id}-note-${index}`}>
+                              {note.name}
+                              {note.note ? `: ${note.note}` : ''}
+                              {note.reply ? ` · Coach: ${note.reply}` : ''}
+                              {note.photoPath && (
+                                <>
+                                  {' · '}
+                                  <button type="button" className="text-link" onClick={() => void viewPhoto(note.photoPath ?? '')}>
+                                    See photo
+                                  </button>
+                                </>
+                              )}
+                              {isLeader && note.userId && (
+                                <>
+                                  {' · '}
+                                  <button
+                                    type="button"
+                                    className="text-link"
+                                    onClick={() => void replyToCheckin(event.id, note.userId ?? '')}
+                                  >
+                                    Reply
+                                  </button>
+                                </>
+                              )}
+                            </p>
+                          ))}
+                        </div>
                       )}
                     </div>
+                    {isLeader && (
+                      <div className="crew-event-admin">
+                        <button type="button" className="text-link" onClick={() => openEditEvent(event)}>
+                          Edit session
+                        </button>
+                        <button type="button" className="text-link danger-text" onClick={() => void cancelEvent(event)}>
+                          Cancel session
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -769,6 +1025,14 @@ export default function Crew({
         <button type="button" className="btn btn-ghost btn-sm mt-12" disabled={planBusy} onClick={() => void copyLastPlan()}>
           Start from last week's plan
         </button>
+        <p className="eyebrow crew-subhead mt-12">Day</p>
+        <div className="chip-wrap">
+          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
+            <Chip key={day} active={planDay === day} onClick={() => setPlanDay(day)}>
+              {day}
+            </Chip>
+          ))}
+        </div>
         {state.customWorkouts.length === 0 ? (
           <p className="small muted mt-12">Create a workout in My Workouts first, then come back.</p>
         ) : (
@@ -794,6 +1058,94 @@ export default function Crew({
         )}
         {planError && <p className="form-error">{planError}</p>}
       </Modal>
+
+      <Modal
+        open={pollOpen}
+        onClose={() => setPollOpen(false)}
+        title="Find a time"
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setPollOpen(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" disabled={pollBusy} onClick={() => void submitPoll()}>
+              {pollBusy ? 'Opening…' : 'Open poll'}
+            </button>
+          </div>
+        }
+      >
+        <label className="field">
+          <span className="eyebrow">Question</span>
+          <input className="input" maxLength={80} value={pollQuestion} onChange={(event) => setPollQuestion(event.target.value)} />
+        </label>
+        {pollTimes.map((value, index) => (
+          <label className="field" key={index}>
+            <span className="eyebrow">{['First option', 'Second option', 'Third option'][index]}</span>
+            <input
+              className="input"
+              type="datetime-local"
+              value={value}
+              onChange={(event) =>
+                setPollTimes((current) => current.map((entry, position) => (position === index ? event.target.value : entry)))
+              }
+            />
+          </label>
+        ))}
+        {pollError && <p className="form-error">{pollError}</p>}
+        <p className="tiny muted">Only this crew sees the poll. Opening a new one closes the old one.</p>
+      </Modal>
+
+      <Modal
+        open={Boolean(editEvent)}
+        onClose={() => setEditEvent(null)}
+        title="Edit session"
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setEditEvent(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" disabled={editBusy} onClick={() => void saveEventEdit()}>
+              {editBusy ? 'Saving…' : 'Save session'}
+            </button>
+          </div>
+        }
+      >
+        <label className="field">
+          <span className="eyebrow">Session</span>
+          <input className="input" maxLength={80} value={editTitle} onChange={(event) => setEditTitle(event.target.value)} />
+        </label>
+        <label className="field">
+          <span className="eyebrow">When</span>
+          <input
+            className="input"
+            type="datetime-local"
+            value={editStart}
+            onChange={(event) => setEditStart(event.target.value)}
+          />
+        </label>
+        <label className="field">
+          <span className="eyebrow">Where</span>
+          <input
+            className="input"
+            maxLength={80}
+            value={editLocation}
+            onChange={(event) => setEditLocation(event.target.value)}
+          />
+        </label>
+        {editError && <p className="form-error">{editError}</p>}
+        <p className="tiny muted">Everyone gets a line in the crew chat when a session changes.</p>
+      </Modal>
+
+      <input
+        ref={photoRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(event) => {
+          void attachPhoto(event.target.files?.[0]);
+          event.target.value = '';
+        }}
+      />
 
       <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Crew QR">
         {qrCode ? (

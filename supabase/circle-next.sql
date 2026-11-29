@@ -959,3 +959,630 @@ grant execute on function public.cw_set_notification_prefs(jsonb) to authenticat
 grant execute on function public.cw_edit_message(uuid, text) to authenticated;
 grant execute on function public.cw_get_edited_messages(uuid) to authenticated;
 grant execute on function public.cw_get_previous_crew_plan(uuid) to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 10. Session editing, cancellation, attendee names and coach replies
+-- ---------------------------------------------------------------------------
+
+alter table public.cw_crew_event_checkins add column if not exists photo_path text
+  check (photo_path is null or char_length(photo_path) <= 200);
+alter table public.cw_crew_event_checkins add column if not exists coach_note text
+  check (coach_note is null or char_length(coach_note) <= 120);
+alter table public.cw_crew_event_checkins add column if not exists coach_id uuid
+  references public.cw_profiles(id) on delete set null;
+alter table public.cw_crew_event_checkins add column if not exists coach_at timestamptz;
+
+drop function if exists public.cw_set_event_checkin(uuid, boolean, text);
+
+create or replace function public.cw_set_event_checkin(
+  p_event uuid,
+  p_went boolean,
+  p_note text default null,
+  p_photo_path text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_conversation uuid;
+  v_starts timestamptz;
+  v_note text := nullif(left(trim(coalesce(p_note, '')), 120), '');
+  v_photo text := nullif(trim(coalesce(p_photo_path, '')), '');
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  select conversation_id, starts_at into v_conversation, v_starts
+  from public.cw_crew_events where id = p_event;
+  if v_conversation is null or not public.cw_is_conversation_member(v_conversation, v_uid) then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  if v_starts > now() + interval '1 hour' then
+    return jsonb_build_object('status', 'too_early');
+  end if;
+
+  insert into public.cw_crew_event_checkins (event_id, user_id, went, note, photo_path, updated_at)
+  values (p_event, v_uid, coalesce(p_went, true), v_note, v_photo, now())
+  on conflict (event_id, user_id) do update set
+    went = excluded.went,
+    note = coalesce(excluded.note, public.cw_crew_event_checkins.note),
+    photo_path = coalesce(excluded.photo_path, public.cw_crew_event_checkins.photo_path),
+    updated_at = now();
+
+  return jsonb_build_object('status', 'saved');
+end;
+$$;
+
+create or replace function public.cw_update_crew_event(
+  p_event uuid,
+  p_title text,
+  p_starts_at timestamptz,
+  p_location text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_conversation uuid;
+  v_title text := left(trim(coalesce(p_title, '')), 80);
+  v_location text := nullif(left(trim(coalesce(p_location, '')), 80), '');
+  v_name text;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if char_length(v_title) < 1 then
+    return jsonb_build_object('status', 'invalid_title');
+  end if;
+  if p_starts_at is null or p_starts_at < now() - interval '1 hour' then
+    return jsonb_build_object('status', 'invalid_time');
+  end if;
+
+  select conversation_id into v_conversation from public.cw_crew_events where id = p_event;
+  if v_conversation is null or not exists (
+    select 1 from public.cw_conversation_members
+    where conversation_id = v_conversation
+      and user_id = v_uid
+      and role in ('owner', 'coach')
+      and status = 'active'
+      and left_at is null
+  ) then
+    return jsonb_build_object('status', 'not_leader');
+  end if;
+
+  update public.cw_crew_events
+    set title = v_title, starts_at = p_starts_at, location = v_location
+    where id = p_event;
+
+  select display_name into v_name from public.cw_profiles where id = v_uid;
+  perform public.cw_system_message(
+    v_conversation,
+    v_uid,
+    coalesce(v_name, 'A coach') || ' updated a session: ' || v_title
+  );
+
+  return jsonb_build_object('status', 'updated');
+end;
+$$;
+
+create or replace function public.cw_cancel_crew_event(p_event uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_conversation uuid;
+  v_title text;
+  v_name text;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  select conversation_id, title into v_conversation, v_title
+  from public.cw_crew_events where id = p_event;
+  if v_conversation is null or not exists (
+    select 1 from public.cw_conversation_members
+    where conversation_id = v_conversation
+      and user_id = v_uid
+      and role in ('owner', 'coach')
+      and status = 'active'
+      and left_at is null
+  ) then
+    return jsonb_build_object('status', 'not_leader');
+  end if;
+
+  delete from public.cw_crew_events where id = p_event;
+
+  select display_name into v_name from public.cw_profiles where id = v_uid;
+  perform public.cw_system_message(
+    v_conversation,
+    v_uid,
+    coalesce(v_name, 'A coach') || ' cancelled a session: ' || v_title
+  );
+
+  return jsonb_build_object('status', 'cancelled');
+end;
+$$;
+
+create or replace function public.cw_reply_checkin(
+  p_event uuid,
+  p_user uuid,
+  p_note text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_conversation uuid;
+  v_note text := nullif(left(trim(coalesce(p_note, '')), 120), '');
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if v_note is null then
+    return jsonb_build_object('status', 'empty');
+  end if;
+
+  select conversation_id into v_conversation from public.cw_crew_events where id = p_event;
+  if v_conversation is null or not exists (
+    select 1 from public.cw_conversation_members
+    where conversation_id = v_conversation
+      and user_id = v_uid
+      and role in ('owner', 'coach')
+      and status = 'active'
+      and left_at is null
+  ) then
+    return jsonb_build_object('status', 'not_leader');
+  end if;
+
+  update public.cw_crew_event_checkins
+    set coach_note = v_note, coach_id = v_uid, coach_at = now()
+    where event_id = p_event and user_id = p_user;
+  if not found then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+
+  return jsonb_build_object('status', 'saved');
+end;
+$$;
+
+create or replace function public.cw_get_crew_events(p_conversation uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_result jsonb;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if not public.cw_is_conversation_member(p_conversation, v_uid) then
+    return '[]'::jsonb;
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', e.id,
+    'title', e.title,
+    'startsAt', e.starts_at,
+    'location', e.location,
+    'createdBy', e.created_by,
+    'createdByName', coalesce(p.display_name, 'Athlete'),
+    'seriesId', e.series_id,
+    'repeatWeekly', e.repeat_weekly,
+    'going', (select count(*) from public.cw_crew_event_rsvps r where r.event_id = e.id and r.status = 'in'),
+    'maybe', (select count(*) from public.cw_crew_event_rsvps r where r.event_id = e.id and r.status = 'maybe'),
+    'out', (select count(*) from public.cw_crew_event_rsvps r where r.event_id = e.id and r.status = 'out'),
+    'mine', (select r.status from public.cw_crew_event_rsvps r where r.event_id = e.id and r.user_id = v_uid),
+    'inNames', coalesce((
+      select jsonb_agg(coalesce(mp.display_name, 'Athlete') order by mp.display_name)
+      from public.cw_crew_event_rsvps r
+      join public.cw_conversation_members m
+        on m.conversation_id = e.conversation_id and m.user_id = r.user_id
+       and m.status = 'active' and m.left_at is null
+      join public.cw_profiles mp on mp.id = r.user_id
+      where r.event_id = e.id and r.status = 'in'
+    ), '[]'::jsonb),
+    'went', (select count(*) from public.cw_crew_event_checkins c where c.event_id = e.id and c.went),
+    'skipped', (select count(*) from public.cw_crew_event_checkins c where c.event_id = e.id and not c.went),
+    'myCheck', (select c.went from public.cw_crew_event_checkins c where c.event_id = e.id and c.user_id = v_uid),
+    'notes', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'userId', c.user_id,
+        'name', coalesce(cp.display_name, 'Athlete'),
+        'note', c.note,
+        'reply', c.coach_note,
+        'photoPath', c.photo_path
+      ) order by c.updated_at desc)
+      from (
+        select * from public.cw_crew_event_checkins
+        where event_id = e.id and (note is not null or coach_note is not null or photo_path is not null)
+        order by updated_at desc
+        limit 6
+      ) c
+      join public.cw_profiles cp on cp.id = c.user_id
+    ), '[]'::jsonb)
+  ) order by e.starts_at), '[]'::jsonb)
+  into v_result
+  from public.cw_crew_events e
+  join public.cw_profiles p on p.id = e.created_by
+  where e.conversation_id = p_conversation
+    and e.starts_at > now() - interval '14 days';
+
+  return v_result;
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 11. Availability poll
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.cw_crew_polls (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.cw_conversations(id) on delete cascade,
+  created_by uuid not null references public.cw_profiles(id) on delete cascade,
+  question text not null check (char_length(question) between 1 and 80),
+  closed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.cw_crew_poll_options (
+  id uuid primary key default gen_random_uuid(),
+  poll_id uuid not null references public.cw_crew_polls(id) on delete cascade,
+  label text not null check (char_length(label) between 1 and 40),
+  starts_at timestamptz,
+  position integer not null default 0
+);
+
+create table if not exists public.cw_crew_poll_votes (
+  option_id uuid not null references public.cw_crew_poll_options(id) on delete cascade,
+  user_id uuid not null references public.cw_profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (option_id, user_id)
+);
+
+alter table public.cw_crew_polls enable row level security;
+alter table public.cw_crew_poll_options enable row level security;
+alter table public.cw_crew_poll_votes enable row level security;
+
+create or replace function public.cw_create_poll(
+  p_conversation uuid,
+  p_question text,
+  p_options jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_question text := left(trim(coalesce(p_question, '')), 80);
+  v_poll uuid;
+  v_option jsonb;
+  v_position integer := 0;
+  v_count integer := 0;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if char_length(v_question) < 1 then
+    return jsonb_build_object('status', 'invalid_question');
+  end if;
+  if not public.cw_is_conversation_member(p_conversation, v_uid) then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  if jsonb_typeof(p_options) <> 'array' or jsonb_array_length(p_options) < 2 then
+    return jsonb_build_object('status', 'invalid_options');
+  end if;
+
+  update public.cw_crew_polls
+    set closed_at = now()
+    where conversation_id = p_conversation and closed_at is null;
+
+  insert into public.cw_crew_polls (conversation_id, created_by, question)
+  values (p_conversation, v_uid, v_question)
+  returning id into v_poll;
+
+  for v_option in select * from jsonb_array_elements(p_options) loop
+    continue when v_position >= 5;
+    insert into public.cw_crew_poll_options (poll_id, label, starts_at, position)
+    values (
+      v_poll,
+      left(coalesce(nullif(trim(v_option->>'label'), ''), 'Option ' || (v_position + 1)), 40),
+      nullif(v_option->>'startsAt', '')::timestamptz,
+      v_position
+    );
+    v_position := v_position + 1;
+    v_count := v_count + 1;
+  end loop;
+
+  if v_count < 2 then
+    delete from public.cw_crew_polls where id = v_poll;
+    return jsonb_build_object('status', 'invalid_options');
+  end if;
+
+  return jsonb_build_object('status', 'created', 'id', v_poll);
+end;
+$$;
+
+create or replace function public.cw_get_poll(p_conversation uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_result jsonb;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if not public.cw_is_conversation_member(p_conversation, v_uid) then
+    return jsonb_build_object('status', 'none');
+  end if;
+
+  select jsonb_build_object(
+    'status', 'ok',
+    'id', p.id,
+    'question', p.question,
+    'createdByName', coalesce(cp.display_name, 'Athlete'),
+    'createdBy', p.created_by,
+    'options', coalesce((
+      select jsonb_agg(jsonb_build_object(
+        'id', o.id,
+        'label', o.label,
+        'startsAt', o.starts_at,
+        'votes', (select count(*) from public.cw_crew_poll_votes v where v.option_id = o.id),
+        'mine', exists (select 1 from public.cw_crew_poll_votes v where v.option_id = o.id and v.user_id = v_uid)
+      ) order by o.position)
+      from public.cw_crew_poll_options o
+      where o.poll_id = p.id
+    ), '[]'::jsonb)
+  )
+  into v_result
+  from public.cw_crew_polls p
+  join public.cw_profiles cp on cp.id = p.created_by
+  where p.conversation_id = p_conversation and p.closed_at is null
+  order by p.created_at desc
+  limit 1;
+
+  return coalesce(v_result, jsonb_build_object('status', 'none'));
+end;
+$$;
+
+create or replace function public.cw_vote_poll(p_option uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_poll uuid;
+  v_conversation uuid;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  select o.poll_id, p.conversation_id into v_poll, v_conversation
+  from public.cw_crew_poll_options o
+  join public.cw_crew_polls p on p.id = o.poll_id
+  where o.id = p_option;
+  if v_poll is null or not public.cw_is_conversation_member(v_conversation, v_uid) then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  if exists (select 1 from public.cw_crew_polls where id = v_poll and closed_at is not null) then
+    return jsonb_build_object('status', 'closed');
+  end if;
+
+  if exists (select 1 from public.cw_crew_poll_votes where option_id = p_option and user_id = v_uid) then
+    delete from public.cw_crew_poll_votes where option_id = p_option and user_id = v_uid;
+    return jsonb_build_object('status', 'removed');
+  end if;
+
+  insert into public.cw_crew_poll_votes (option_id, user_id)
+  values (p_option, v_uid)
+  on conflict do nothing;
+  return jsonb_build_object('status', 'voted');
+end;
+$$;
+
+create or replace function public.cw_close_poll(p_poll uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_poll public.cw_crew_polls;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  select * into v_poll from public.cw_crew_polls where id = p_poll;
+  if not found or not public.cw_is_conversation_member(v_poll.conversation_id, v_uid) then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  if v_poll.created_by <> v_uid and not exists (
+    select 1 from public.cw_conversation_members
+    where conversation_id = v_poll.conversation_id
+      and user_id = v_uid
+      and role in ('owner', 'coach')
+      and status = 'active'
+  ) then
+    return jsonb_build_object('status', 'not_leader');
+  end if;
+
+  update public.cw_crew_polls set closed_at = now() where id = p_poll;
+  return jsonb_build_object('status', 'closed');
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 12. Morning digest and Sunday pact close-out
+-- ---------------------------------------------------------------------------
+
+alter table public.cw_notifications drop constraint if exists cw_notifications_type_check;
+alter table public.cw_notifications
+  add constraint cw_notifications_type_check
+  check (type in (
+    'friend_request', 'friend_accepted', 'crew_invite', 'coach_invite',
+    'message', 'plan', 'nudge', 'pact', 'crew_reminder', 'digest'
+  ));
+
+create or replace function public.cw_send_digests()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_pref record;
+  v_count integer := 0;
+begin
+  for v_pref in
+    select user_id
+    from public.cw_notification_prefs
+    where quiet_from is not null
+      and quiet_to is not null
+      and quiet_from <> quiet_to
+      and extract(hour from (now() + make_interval(mins => coalesce(utc_offset, 0)))) = 7
+  loop
+    if not exists (
+      select 1 from public.cw_notifications
+      where user_id = v_pref.user_id
+        and type = 'digest'
+        and created_at > now() - interval '20 hours'
+    ) then
+      insert into public.cw_notifications (user_id, type)
+      values (v_pref.user_id, 'digest');
+      v_count := v_count + 1;
+    end if;
+  end loop;
+  return v_count;
+end;
+$$;
+
+create or replace function public.cw_send_pact_closeouts()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_pact record;
+  v_member uuid;
+  v_count integer := 0;
+begin
+  for v_pact in
+    select p.conversation_id from public.cw_pacts p
+    where not exists (
+      select 1 from public.cw_notifications n
+      where n.conversation_id = p.conversation_id
+        and n.type = 'pact'
+        and n.created_at > now() - interval '6 days'
+    )
+  loop
+    for v_member in
+      select user_id from public.cw_conversation_members
+      where conversation_id = v_pact.conversation_id
+        and status = 'active'
+        and left_at is null
+    loop
+      insert into public.cw_notifications (user_id, type, conversation_id)
+      values (v_member, 'pact', v_pact.conversation_id);
+      v_count := v_count + 1;
+    end loop;
+  end loop;
+  return v_count;
+end;
+$$;
+
+do $$
+begin
+  perform cron.unschedule('cw-morning-digest');
+exception when others then null;
+end $$;
+do $$
+begin
+  perform cron.unschedule('cw-pact-closeout');
+exception when others then null;
+end $$;
+
+select cron.schedule('cw-morning-digest', '5 * * * *', $$select public.cw_send_digests();$$);
+select cron.schedule('cw-pact-closeout', '0 18 * * 0', $$select public.cw_send_pact_closeouts();$$);
+
+-- ---------------------------------------------------------------------------
+-- 13. Private session photos
+-- ---------------------------------------------------------------------------
+
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('cw-session', 'cw-session', false, 5242880)
+on conflict (id) do update set public = false, file_size_limit = 5242880;
+
+drop policy if exists "cw session read" on storage.objects;
+create policy "cw session read"
+  on storage.objects for select to authenticated
+  using (
+    bucket_id = 'cw-session'
+    and public.cw_is_conversation_member(((storage.foldername(name))[1])::uuid, auth.uid())
+  );
+
+drop policy if exists "cw session upload" on storage.objects;
+create policy "cw session upload"
+  on storage.objects for insert to authenticated
+  with check (
+    bucket_id = 'cw-session'
+    and (storage.foldername(name))[2] = auth.uid()::text
+    and public.cw_is_conversation_member(((storage.foldername(name))[1])::uuid, auth.uid())
+  );
+
+drop policy if exists "cw session delete own" on storage.objects;
+create policy "cw session delete own"
+  on storage.objects for delete to authenticated
+  using (
+    bucket_id = 'cw-session'
+    and (storage.foldername(name))[2] = auth.uid()::text
+    and public.cw_is_conversation_member(((storage.foldername(name))[1])::uuid, auth.uid())
+  );
+
+-- ---------------------------------------------------------------------------
+-- Permissions
+-- ---------------------------------------------------------------------------
+
+revoke all on function public.cw_update_crew_event(uuid, text, timestamptz, text) from public, anon;
+revoke all on function public.cw_cancel_crew_event(uuid) from public, anon;
+revoke all on function public.cw_reply_checkin(uuid, uuid, text) from public, anon;
+revoke all on function public.cw_create_poll(uuid, text, jsonb) from public, anon;
+revoke all on function public.cw_get_poll(uuid) from public, anon;
+revoke all on function public.cw_vote_poll(uuid) from public, anon;
+revoke all on function public.cw_close_poll(uuid) from public, anon;
+revoke all on function public.cw_send_digests() from public, anon;
+revoke all on function public.cw_send_pact_closeouts() from public, anon;
+
+grant execute on function public.cw_update_crew_event(uuid, text, timestamptz, text) to authenticated;
+grant execute on function public.cw_cancel_crew_event(uuid) to authenticated;
+grant execute on function public.cw_reply_checkin(uuid, uuid, text) to authenticated;
+grant execute on function public.cw_create_poll(uuid, text, jsonb) to authenticated;
+grant execute on function public.cw_get_poll(uuid) to authenticated;
+grant execute on function public.cw_vote_poll(uuid) to authenticated;
+grant execute on function public.cw_close_poll(uuid) to authenticated;

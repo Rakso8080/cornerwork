@@ -102,6 +102,24 @@ async function buildPayload(record: NotificationRecord) {
     };
   }
 
+  if (type === 'pact' && record.conversation_id) {
+    return {
+      title: 'Weekly pact',
+      body: 'The pact week closed. Open Circle to see how the crew did.',
+      url: `${APP_ORIGIN}/#/circle`,
+      tag: `cw-pact-${record.conversation_id}`,
+    };
+  }
+
+  if (type === 'digest') {
+    return {
+      title: 'Your morning Circle summary',
+      body: 'Alerts were held during quiet hours. Open Circle to catch up.',
+      url: `${APP_ORIGIN}/#/circle`,
+      tag: `cw-digest-${record.id ?? Date.now()}`,
+    };
+  }
+
   if (type === 'crew_reminder' && record.event_id) {
     const events = await rest<{ title?: string; starts_at?: string }>(
       `cw_crew_events?id=eq.${encodeURIComponent(record.event_id)}&select=title,starts_at`,

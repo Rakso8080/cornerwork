@@ -15,6 +15,7 @@ import type {
   CrewEvent,
   CrewInvite,
   CrewPlan,
+  CrewPoll,
   CrewRecap,
   GymPresence,
   MessageSearchHit,
@@ -25,6 +26,7 @@ import type {
   WeeklyPact,
 } from '../types';
 import { putVoice, takeVoice } from './voiceOutbox';
+import { readChat, saveChat } from './chatCache';
 import { useStore } from './store';
 import { snapshotForState } from './share';
 import { getOrCreatePushSubscription } from './push';
@@ -432,6 +434,29 @@ interface SocialValue {
   loadOwnerReports: () => Promise<OwnerInbox>;
   claimOwner: () => Promise<{ ok: boolean; message: string }>;
   deleteCircleData: () => Promise<{ ok: boolean; message: string }>;
+  updateCrewEvent: (
+    eventId: string,
+    title: string,
+    startsAt: string,
+    location?: string,
+  ) => Promise<{ ok: boolean; message: string }>;
+  cancelCrewEvent: (eventId: string) => Promise<{ ok: boolean; message: string }>;
+  replyCheckin: (eventId: string, userId: string, note: string) => Promise<{ ok: boolean; message: string }>;
+  loadPoll: (conversationId: string) => Promise<CrewPoll | null>;
+  createPoll: (
+    conversationId: string,
+    question: string,
+    options: { label: string; startsAt?: string }[],
+  ) => Promise<{ ok: boolean; message: string }>;
+  votePoll: (optionId: string) => Promise<{ ok: boolean; message: string }>;
+  closePoll: (pollId: string) => Promise<{ ok: boolean; message: string }>;
+  uploadSessionPhoto: (
+    conversationId: string,
+    file: File,
+  ) => Promise<{ ok: boolean; message: string; path?: string }>;
+  sessionPhotoUrl: (path: string) => Promise<{ url?: string; error?: string }>;
+  gymPresence: GymPresence[];
+  gymFor: (userId?: string | null) => GymPresence | null;
   chatError: string;
   error: string;
   refresh: () => Promise<void>;
@@ -459,7 +484,12 @@ interface SocialValue {
     repeatWeeks?: number,
   ) => Promise<{ ok: boolean; message: string }>;
   setCrewRsvp: (eventId: string, status: 'in' | 'maybe' | 'out') => Promise<{ ok: boolean; message: string }>;
-  setEventCheckin: (eventId: string, went: boolean, note?: string) => Promise<{ ok: boolean; message: string }>;
+  setEventCheckin: (
+    eventId: string,
+    went: boolean,
+    note?: string,
+    photoPath?: string,
+  ) => Promise<{ ok: boolean; message: string }>;
   editMessage: (messageId: string, body: string) => Promise<{ ok: boolean; message: string }>;
   loadMessageEdits: (conversationId: string) => Promise<Record<string, string>>;
   loadPreviousCrewPlan: (
@@ -528,6 +558,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const [online, setOnline] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState<PendingMessage[]>(readOutbox);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
+  const [gymPresence, setGymPresence] = useState<GymPresence[]>([]);
   const [typingEntries, setTypingEntries] = useState<
     Record<string, { conversationId: string; name: string; at: number }>
   >({});
@@ -969,28 +1000,37 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const loadConversation = useCallback(
     async (id: string, before: string | null = null) => {
       if (!client || !session) return null;
-      const [{ data: result, error: rpcError }, { data: readRows }] = await Promise.all([
-        client.rpc('cw_get_conversation', { p_conversation: id, p_before: before }),
-        client
-          .from('cw_conversation_members')
-          .select('user_id,last_read_at')
-          .eq('conversation_id', id),
-      ]);
-      if (rpcError) throw new Error(friendlyError(rpcError));
-      const mapped = mapConversationData(result);
-      if (!mapped) return null;
-      const reads = new Map<string, string>();
-      for (const row of (readRows ?? []) as Record<string, unknown>[]) {
-        const userId = String(row.user_id ?? '');
-        const readAt = row.last_read_at;
-        if (userId && typeof readAt === 'string') reads.set(userId, readAt);
+      try {
+        const [{ data: result, error: rpcError }, { data: readRows }] = await Promise.all([
+          client.rpc('cw_get_conversation', { p_conversation: id, p_before: before }),
+          client
+            .from('cw_conversation_members')
+            .select('user_id,last_read_at')
+            .eq('conversation_id', id),
+        ]);
+        if (rpcError) throw new Error(friendlyError(rpcError));
+        const mapped = mapConversationData(result);
+        if (!mapped) return null;
+        const reads = new Map<string, string>();
+        for (const row of (readRows ?? []) as Record<string, unknown>[]) {
+          const userId = String(row.user_id ?? '');
+          const readAt = row.last_read_at;
+          if (userId && typeof readAt === 'string') reads.set(userId, readAt);
+        }
+        const next: ConversationData = {
+          ...mapped,
+          members: mapped.members.map((member) =>
+            reads.has(member.id) ? { ...member, lastReadAt: reads.get(member.id) } : member,
+          ),
+        };
+        if (!before) void saveChat(id, next);
+        return next;
+      } catch (loadError) {
+        if (before) throw loadError;
+        const cached = await readChat(id);
+        if (!cached) throw loadError;
+        return { ...cached.data, cachedAt: cached.savedAt };
       }
-      return {
-        ...mapped,
-        members: mapped.members.map((member) =>
-          reads.has(member.id) ? { ...member, lastReadAt: reads.get(member.id) } : member,
-        ),
-      };
     },
     [session],
   );
@@ -1505,12 +1545,13 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   );
 
   const setEventCheckin = useCallback(
-    async (eventId: string, went: boolean, note = '') => {
+    async (eventId: string, went: boolean, note = '', photoPath = '') => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
       const { data: result, error: rpcError } = await client.rpc('cw_set_event_checkin', {
         p_event: eventId,
         p_went: went,
         p_note: note.trim() || null,
+        p_photo_path: photoPath.trim() || null,
       });
       if (rpcError) return { ok: false, message: friendlyError(rpcError) };
       const value = (result ?? {}) as { status?: string };
@@ -1519,6 +1560,160 @@ export function SocialProvider({ children }: { children: ReactNode }) {
         return { ok: false, message: 'You can check in once the session has started.' };
       }
       return { ok: false, message: 'That check-in could not be saved.' };
+    },
+    [session],
+  );
+
+  const updateCrewEvent = useCallback(
+    async (eventId: string, title: string, startsAt: string, location?: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_update_crew_event', {
+        p_event: eventId,
+        p_title: title,
+        p_starts_at: startsAt,
+        p_location: location ?? null,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'updated') return { ok: true, message: 'Session updated.' };
+      if (value.status === 'not_leader') return { ok: false, message: 'Only the owner or a coach can change a session.' };
+      if (value.status === 'invalid_time') return { ok: false, message: 'Choose a time in the future.' };
+      return { ok: false, message: 'That session could not be updated.' };
+    },
+    [session],
+  );
+
+  const cancelCrewEvent = useCallback(
+    async (eventId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_cancel_crew_event', {
+        p_event: eventId,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'cancelled') return { ok: true, message: 'Session cancelled and reminders stopped.' };
+      if (value.status === 'not_leader') return { ok: false, message: 'Only the owner or a coach can cancel a session.' };
+      return { ok: false, message: 'That session could not be cancelled.' };
+    },
+    [session],
+  );
+
+  const replyCheckin = useCallback(
+    async (eventId: string, userId: string, note: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_reply_checkin', {
+        p_event: eventId,
+        p_user: userId,
+        p_note: note,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'saved') return { ok: true, message: 'Reply sent to the check-in.' };
+      if (value.status === 'not_leader') return { ok: false, message: 'Only the owner or a coach can reply.' };
+      if (value.status === 'empty') return { ok: false, message: 'Write a short reply.' };
+      return { ok: false, message: 'That reply could not be saved.' };
+    },
+    [session],
+  );
+
+  const loadPoll = useCallback(
+    async (conversationId: string): Promise<CrewPoll | null> => {
+      if (!client || !session) return null;
+      const { data: result, error: rpcError } = await client.rpc('cw_get_poll', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) throw new Error(friendlyError(rpcError));
+      const value = (result ?? {}) as Record<string, unknown>;
+      if (value.status !== 'ok') return null;
+      const options = Array.isArray(value.options)
+        ? (value.options as Record<string, unknown>[]).map((option) => ({
+            id: String(option.id ?? ''),
+            label: String(option.label ?? '').slice(0, 40),
+            startsAt: typeof option.startsAt === 'string' ? option.startsAt : undefined,
+            votes: typeof option.votes === 'number' ? option.votes : 0,
+            mine: Boolean(option.mine),
+          }))
+        : [];
+      return {
+        id: String(value.id ?? ''),
+        question: String(value.question ?? 'When can you train?').slice(0, 80),
+        createdBy: String(value.createdBy ?? ''),
+        createdByName: String(value.createdByName ?? 'Athlete').slice(0, 40),
+        options,
+      };
+    },
+    [session],
+  );
+
+  const createPoll = useCallback(
+    async (conversationId: string, question: string, options: { label: string; startsAt?: string }[]) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      if (options.length < 2) return { ok: false, message: 'Add at least two options.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_create_poll', {
+        p_conversation: conversationId,
+        p_question: question,
+        p_options: options,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'created') return { ok: true, message: 'Poll opened for the crew.' };
+      if (value.status === 'invalid_options') return { ok: false, message: 'Add at least two time options.' };
+      return { ok: false, message: 'That poll could not be created.' };
+    },
+    [session],
+  );
+
+  const votePoll = useCallback(
+    async (optionId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_vote_poll', { p_option: optionId });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'voted' || value.status === 'removed') return { ok: true, message: '' };
+      if (value.status === 'closed') return { ok: false, message: 'That poll is closed.' };
+      return { ok: false, message: 'That vote could not be saved.' };
+    },
+    [session],
+  );
+
+  const closePoll = useCallback(
+    async (pollId: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_close_poll', { p_poll: pollId });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      return value.status === 'closed'
+        ? { ok: true, message: 'Poll closed.' }
+        : { ok: false, message: 'That poll could not be closed.' };
+    },
+    [session],
+  );
+
+  const uploadSessionPhoto = useCallback(
+    async (conversationId: string, file: File) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      if (!file.type.startsWith('image/')) return { ok: false, message: 'Choose a photo.' };
+      if (file.size > 5 * 1024 * 1024) return { ok: false, message: 'Keep the photo under 5 MB.' };
+      const extension = file.type.includes('png') ? 'png' : file.type.includes('webp') ? 'webp' : 'jpg';
+      const path = `${conversationId}/${session.user.id}/${crypto.randomUUID()}.${extension}`;
+      const { error: uploadError } = await client.storage.from('cw-session').upload(path, file, {
+        contentType: file.type,
+        upsert: false,
+      });
+      if (uploadError) return { ok: false, message: friendlyError(uploadError) };
+      return { ok: true, message: 'Photo attached to your check-in.', path };
+    },
+    [session],
+  );
+
+  const sessionPhotoUrl = useCallback(
+    async (path: string) => {
+      if (!client || !session) return { error: 'Your Circle is still starting up.' };
+      const { data: signed, error } = await client.storage.from('cw-session').createSignedUrl(path, 3600);
+      if (error || !signed?.signedUrl) {
+        return { error: error ? friendlyError(error) : 'That photo could not be opened.' };
+      }
+      return { url: signed.signedUrl };
     },
     [session],
   );
@@ -1694,6 +1889,33 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     if (rpcError) throw new Error(friendlyError(rpcError));
     return Array.isArray(result) ? (result as GymPresence[]) : [];
   }, [session]);
+
+  useEffect(() => {
+    if (!client || !session) return;
+    let cancelled = false;
+    const pull = async () => {
+      try {
+        const rows = await loadPresence();
+        if (!cancelled) setGymPresence(rows);
+      } catch {
+        /* presence is optional */
+      }
+    };
+    void pull();
+    const timer = window.setInterval(() => void pull(), 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [loadPresence, session]);
+
+  const gymFor = useCallback(
+    (userId?: string | null) => {
+      if (!userId) return null;
+      return gymPresence.find((entry) => entry.userId === userId) ?? null;
+    },
+    [gymPresence],
+  );
 
   const setPresence = useCallback(
     async (gym: string, minutes: number) => {
@@ -2081,6 +2303,17 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       loadOwnerReports,
       claimOwner,
       deleteCircleData,
+      updateCrewEvent,
+      cancelCrewEvent,
+      replyCheckin,
+      loadPoll,
+      createPoll,
+      votePoll,
+      closePoll,
+      uploadSessionPhoto,
+      sessionPhotoUrl,
+      gymPresence,
+      gymFor,
       setEventCheckin,
       editMessage,
       loadMessageEdits,
@@ -2151,8 +2384,19 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       claimOwner,
       clearPact,
       deleteCircleData,
+      cancelCrewEvent,
+      closePoll,
+      createPoll,
       editMessage,
       flushOutbox,
+      gymFor,
+      gymPresence,
+      loadPoll,
+      replyCheckin,
+      sessionPhotoUrl,
+      updateCrewEvent,
+      uploadSessionPhoto,
+      votePoll,
       loadMessageEdits,
       loadNotificationPrefs,
       loadPreviousCrewPlan,

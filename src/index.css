@@ -7145,3 +7145,64 @@ section.card,
   border-radius: 12px;
   background: var(--accent-soft);
 }
+
+/* Circle next: polls, plan days, session admin, offline notice */
+.crew-poll-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.crew-poll-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2, transparent);
+  color: var(--text);
+  font-size: 14px;
+  text-align: left;
+}
+.crew-poll-option.is-on {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.crew-plan-days {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+.crew-plan-day {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.crew-plan-day .mini-title {
+  flex: 1;
+}
+.crew-event-admin {
+  display: flex;
+  gap: 14px;
+  width: 100%;
+  margin-top: 6px;
+}
+.crew-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.crew-notes p {
+  margin: 0;
+}
+.chat-cached {
+  margin: 10px 0 0;
+  font-size: 12px;
+}

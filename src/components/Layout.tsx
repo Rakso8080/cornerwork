@@ -52,6 +52,20 @@ function notificationNotice(notification: CircleNotification): InAppNotice | nul
         body: `${notification.actorName || 'Someone'} invited you to coach a crew.`,
         path: 'circle',
       };
+    case 'pact':
+      return {
+        key: notification.id,
+        title: 'Weekly pact',
+        body: 'The pact week closed. See how the crew did — a count, not a ranking.',
+        path: 'circle',
+      };
+    case 'digest':
+      return {
+        key: notification.id,
+        title: 'Your morning Circle summary',
+        body: 'Alerts were held during quiet hours. Open Circle to catch up.',
+        path: 'circle',
+      };
     default:
       return null;
   }

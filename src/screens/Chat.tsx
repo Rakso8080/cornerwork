@@ -678,7 +678,8 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       : typingNames.length === 1
         ? `${typingNames[0]} is typing…`
         : `${typingNames.length} people are typing…`;
-  const canTrainNow = isCrew ? crewOnline > 0 : peerOnline;
+  const peerGym = isCrew ? null : social.gymFor(data?.conversation.peerId);
+  const canTrainNow = isCrew ? crewOnline > 0 : peerOnline || Boolean(peerGym);
   const pendingHere = social.pending.filter((item) => item.conversationId === id);
 
   return (
@@ -700,6 +701,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             )}
             <span>
               {typingLabel || statusLine}
+              {peerGym ? `At ${peerGym.gym} · ` : ''}
               {data?.conversation.crew?.gym || (isCrew ? 'Private crew chat' : 'Private chat')}
               {isCrew ? ' · only this crew can see it' : ' · only you two can see it'}
             </span>
@@ -729,6 +731,14 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           </button>
         )}
       </header>
+
+      {data?.cachedAt && (
+        <p className="notice chat-cached" role="status">
+          Showing saved messages from{' '}
+          {new Date(data.cachedAt).toLocaleString([], { hour: 'numeric', minute: '2-digit' })}. Anything you send is
+          queued until you reconnect.
+        </p>
+      )}
 
       {loading && (
         <section className="card circle-loading chat-state">

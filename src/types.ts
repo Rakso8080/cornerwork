@@ -156,7 +156,17 @@ export interface CircleRequest {
 
 export interface CircleNotification {
   id: string;
-  type: 'friend_request' | 'friend_accepted' | 'crew_invite' | 'coach_invite' | 'message' | 'plan' | 'nudge' | 'pact' | 'crew_reminder';
+  type:
+    | 'friend_request'
+    | 'friend_accepted'
+    | 'crew_invite'
+    | 'coach_invite'
+    | 'message'
+    | 'plan'
+    | 'nudge'
+    | 'pact'
+    | 'crew_reminder'
+    | 'digest';
   actorId?: string;
   actorName: string;
   friendshipId?: string;
@@ -257,7 +267,24 @@ export interface CrewEvent {
   went?: number;
   skipped?: number;
   myCheck?: boolean | null;
-  notes?: { name: string; note: string }[];
+  inNames?: string[];
+  notes?: { userId?: string; name: string; note?: string; reply?: string; photoPath?: string }[];
+}
+
+export interface CrewPollOption {
+  id: string;
+  label: string;
+  startsAt?: string;
+  votes: number;
+  mine: boolean;
+}
+
+export interface CrewPoll {
+  id: string;
+  question: string;
+  createdBy: string;
+  createdByName: string;
+  options: CrewPollOption[];
 }
 
 export interface CrewInvite {
@@ -353,6 +380,8 @@ export interface NotificationPrefs {
 }
 
 export interface ConversationData {
+  /** Set when this view came from the device cache because the network failed. */
+  cachedAt?: string;
   conversation: {
     id: string;
     kind: ConversationKind;
