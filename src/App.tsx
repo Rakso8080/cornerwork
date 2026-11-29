@@ -1,0 +1,107 @@
+import { lazy, Suspense, useEffect } from 'react';
+import Layout from './components/Layout';
+import { useRoute } from './lib/router';
+import { coachAudio } from './lib/audio';
+import { useStore } from './lib/store';
+import { getActivePlan } from './lib/plan';
+import Onboarding from './screens/Onboarding';
+import Home from './screens/Home';
+import Train from './screens/Train';
+import BoxingSetup from './screens/BoxingSetup';
+import Combos from './screens/Combos';
+import Strength from './screens/Strength';
+import Conditioning from './screens/Conditioning';
+import Techniques from './screens/Techniques';
+import TechniqueDetail from './screens/TechniqueDetail';
+import Programs from './screens/Programs';
+import ProgramDetail from './screens/ProgramDetail';
+import Progress from './screens/Progress';
+import Profile from './screens/Profile';
+import Session from './screens/Session';
+import Circle from './screens/Circle';
+import CustomWorkouts from './screens/CustomWorkouts';
+import Basics from './screens/Basics';
+import Footwork from './screens/Footwork';
+import Week from './screens/Week';
+
+// The pose runtime is heavy and only needed when the camera is opened.
+const CameraCoach = lazy(() => import('./screens/CameraCoach'));
+
+export default function App() {
+  const { state } = useStore();
+  const { location, navigate, back } = useRoute();
+
+  useEffect(() => {
+    coachAudio.configure(state.settings);
+  }, [state.settings]);
+
+  useEffect(() => {
+    if (!state.onboarded) document.documentElement.dataset.theme = 'dark';
+  }, [state.onboarded]);
+
+  useEffect(() => {
+    if (state.onboarded && location.name === 'session' && !getActivePlan()) {
+      navigate('home');
+    }
+  }, [state.onboarded, location.name, navigate]);
+
+  if (!state.onboarded) return <Onboarding />;
+
+  if (location.name === 'session') {
+    return <Session navigate={navigate} />;
+  }
+
+  if (location.name === 'camera') {
+    return (
+      <Suspense fallback={<div className="boot-screen"><span className="camera-spinner" aria-hidden /><p className="small muted">Loading camera coach…</p></div>}>
+        <CameraCoach navigate={navigate} back={back} initialDrill={location.param} />
+      </Suspense>
+    );
+  }
+
+  const screen = (() => {
+    switch (location.name) {
+      case 'train':
+        return <Train navigate={navigate} />;
+      case 'boxing':
+        return <BoxingSetup mode={location.param} navigate={navigate} back={back} />;
+      case 'combos':
+        return <Combos navigate={navigate} back={back} />;
+      case 'basics':
+        return <Basics navigate={navigate} back={back} />;
+      case 'footwork':
+        return <Footwork navigate={navigate} back={back} />;
+      case 'week':
+        return <Week navigate={navigate} back={back} initialTab={location.param} />;
+      case 'strength':
+        return <Strength navigate={navigate} back={back} initialCategory={location.param} />;
+      case 'conditioning':
+        return <Conditioning navigate={navigate} back={back} />;
+      case 'techniques':
+        return <Techniques navigate={navigate} back={back} />;
+      case 'technique':
+        return <TechniqueDetail id={location.param ?? ''} navigate={navigate} back={back} />;
+      case 'programs':
+        return <Programs navigate={navigate} />;
+      case 'program':
+        return <ProgramDetail id={location.param ?? ''} navigate={navigate} back={back} />;
+      case 'progress':
+        return <Progress navigate={navigate} />;
+      case 'profile':
+        return <Profile navigate={navigate} />;
+      case 'circle':
+        return <Circle navigate={navigate} back={back} initialCode={location.param} />;
+      case 'custom':
+        return <CustomWorkouts navigate={navigate} back={back} initialId={location.param} />;
+      case 'home':
+      default:
+        return <Home navigate={navigate} />;
+    }
+  })();
+
+  return (
+    <Layout location={location} navigate={navigate}>
+      {screen}
+    </Layout>
+  );
+}

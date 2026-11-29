@@ -1,0 +1,391 @@
+import { useMemo, useState } from 'react';
+import type { CustomBlock, CustomWorkout } from '../types';
+import { useStore } from '../lib/store';
+import { launch } from '../lib/start';
+import {
+  MAX_BLOCKS,
+  MAX_BLOCK_SEC,
+  MIN_BLOCK_SEC,
+  blankBlock,
+  blankWorkout,
+  customPlan,
+  customWorkoutTemplates,
+  workoutSeconds,
+} from '../lib/custom';
+import { PageHead, SectionHead } from '../components/ui';
+import { IconArrowRight, IconGlove, IconPlay, IconPlus, IconTimer, IconTrash } from '../components/Icons';
+
+function duration(workout: CustomWorkout) {
+  const total = workoutSeconds(workout);
+  const min = Math.floor(total / 60);
+  const sec = total % 60;
+  if (min === 0) return `${sec}s`;
+  return sec ? `${min}m ${sec}s` : `${min} min`;
+}
+
+export default function CustomWorkouts({
+  navigate,
+  back,
+  initialId,
+}: {
+  navigate: (path: string) => void;
+  back: () => void;
+  initialId?: string;
+}) {
+  const { state, saveCustomWorkout, deleteCustomWorkout } = useStore();
+  const existing = initialId ? state.customWorkouts.find((w) => w.id === initialId) : undefined;
+  const [draft, setDraft] = useState<CustomWorkout | null>(() => (initialId ? existing ?? blankWorkout() : null));
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const total = useMemo(() => (draft ? workoutSeconds(draft) : 0), [draft]);
+
+  const patch = (p: Partial<CustomWorkout>) => {
+    setDraft((d) => (d ? { ...d, ...p } : d));
+    setSaved(false);
+  };
+
+  const patchBlock = (id: string, p: Partial<CustomBlock>) => {
+    setDraft((d) => (d ? { ...d, blocks: d.blocks.map((b) => (b.id === id ? { ...b, ...p } : b)) } : d));
+    setSaved(false);
+  };
+
+  const move = (index: number, direction: -1 | 1) => {
+    if (!draft) return;
+    const target = index + direction;
+    if (target < 0 || target >= draft.blocks.length) return;
+    const blocks = [...draft.blocks];
+    [blocks[index], blocks[target]] = [blocks[target], blocks[index]];
+    patch({ blocks });
+  };
+
+  const removeBlock = (id: string) => {
+    if (!draft) return;
+    patch({ blocks: draft.blocks.filter((b) => b.id !== id) });
+  };
+
+  const addBlock = (afterIndex?: number) => {
+    if (!draft || draft.blocks.length >= MAX_BLOCKS) return;
+    const block = blankBlock('Work', 60);
+    if (afterIndex === undefined) {
+      patch({ blocks: [...draft.blocks, block] });
+      return;
+    }
+    const blocks = [...draft.blocks];
+    blocks.splice(afterIndex + 1, 0, block);
+    patch({ blocks });
+  };
+
+  const save = (start: boolean) => {
+    if (!draft) return;
+    const workout: CustomWorkout = {
+      ...draft,
+      name: draft.name.trim() || 'Custom workout',
+    };
+    saveCustomWorkout(workout);
+    setDraft(workout);
+    setSaved(true);
+    if (start) launch(customPlan(workout), navigate);
+  };
+
+  const applyTemplate = (templateId: string) => {
+    const template = customWorkoutTemplates().find((t) => t.id === templateId);
+    if (!template) return;
+    setDraft({
+      ...blankWorkout(),
+      name: template.name,
+      note: template.note,
+      blocks: template.blocks,
+    });
+    setSaved(false);
+  };
+
+  if (draft) {
+    return (
+      <div className="screen">
+        <PageHead
+          eyebrow="Builder"
+          title={state.customWorkouts.some((w) => w.id === draft.id) ? 'Edit workout.' : 'New workout.'}
+          sub="Your blocks, your clock. Build a session once and it is always one tap away."
+          onBack={() => setDraft(null)}
+        />
+
+        <section className="card">
+          <label className="field">
+            <span className="eyebrow">Name</span>
+            <input
+              className="input"
+              value={draft.name}
+              maxLength={40}
+              placeholder="e.g. Saturday bag work"
+              onChange={(e) => patch({ name: e.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span className="eyebrow">Note to yourself (optional)</span>
+            <input
+              className="input"
+              value={draft.note}
+              maxLength={120}
+              placeholder="Keep the jab long. Last round is all body."
+              onChange={(e) => patch({ note: e.target.value })}
+            />
+          </label>
+          <div className="builder-total">
+            <span className="display">{duration(draft)}</span>
+            <span className="tiny muted">
+              {draft.blocks.length} blocks · saved on this device
+            </span>
+          </div>
+        </section>
+
+        <section>
+          <SectionHead title="Blocks" />
+          <div className="stack">
+            {draft.blocks.map((block, index) => (
+              <div key={block.id} className="builder-block card">
+                <div className="builder-block-head">
+                  <span className="builder-index display">{String(index + 1).padStart(2, '0')}</span>
+                  <input
+                    className="input builder-label"
+                    value={block.label}
+                    maxLength={28}
+                    aria-label={`Block ${index + 1} label`}
+                    onChange={(e) => patchBlock(block.id, { label: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Remove ${block.label || 'block'}`}
+                    onClick={() => removeBlock(block.id)}
+                  >
+                    <IconTrash size={17} />
+                  </button>
+                </div>
+                <div className="builder-seconds">
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    aria-label="Decrease 15 seconds"
+                    onClick={() => patchBlock(block.id, { seconds: Math.max(MIN_BLOCK_SEC, block.seconds - 15) })}
+                  >
+                    −15
+                  </button>
+                  <span className="display builder-sec-value">
+                    {Math.floor(block.seconds / 60)}:{String(block.seconds % 60).padStart(2, '0')}
+                  </span>
+                  <button
+                    type="button"
+                    className="stepper-btn"
+                    aria-label="Increase 15 seconds"
+                    onClick={() => patchBlock(block.id, { seconds: Math.min(MAX_BLOCK_SEC, block.seconds + 15) })}
+                  >
+                    +15
+                  </button>
+                </div>
+                <div className="builder-presets">
+                  {[30, 60, 120, 180].map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      className={`chip${block.seconds === sec ? ' is-on' : ''}`}
+                      onClick={() => patchBlock(block.id, { seconds: sec })}
+                    >
+                      {sec < 60 ? `${sec}s` : `${sec / 60}m`}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className={`chip${block.label.toLowerCase() === 'rest' ? ' is-on' : ''}`}
+                    onClick={() => patchBlock(block.id, { label: 'Rest' })}
+                  >
+                    Rest
+                  </button>
+                </div>
+                <div className="builder-move">
+                  <button type="button" className="text-link" disabled={index === 0} onClick={() => move(index, -1)}>
+                    Move up
+                  </button>
+                  <button
+                    type="button"
+                    className="text-link"
+                    disabled={index === draft.blocks.length - 1}
+                    onClick={() => move(index, 1)}
+                  >
+                    Move down
+                  </button>
+                  <button type="button" className="text-link" onClick={() => addBlock(index)}>
+                    Insert after
+                  </button>
+                </div>
+              </div>
+            ))}
+            {!draft.blocks.length && (
+              <div className="empty">
+                <p className="display">No blocks yet.</p>
+                <p className="small muted">Add a work block, then a rest, then repeat as long as you want.</p>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn btn-ghost btn-block mt-12"
+            onClick={() => addBlock()}
+            disabled={draft.blocks.length >= MAX_BLOCKS}
+          >
+            <IconPlus size={15} /> Add block
+          </button>
+        </section>
+
+        <section className="card">
+          <SectionHead title="Quick fill" />
+          <p className="tiny muted">Add a set of blocks in one tap, then adjust the times.</p>
+          <div className="chip-wrap mt-12">
+            <button
+              type="button"
+              className="chip"
+              onClick={() =>
+                patch({
+                  blocks: [...draft.blocks, blankBlock('Work', 30), blankBlock('Rest', 15), blankBlock('Work', 30), blankBlock('Rest', 15)],
+                })
+              }
+            >
+              + 2 × 30s intervals
+            </button>
+            <button
+              type="button"
+              className="chip"
+              onClick={() =>
+                patch({
+                  blocks: [...draft.blocks, blankBlock('Round', 180), blankBlock('Rest', 60)],
+                })
+              }
+            >
+              + 3 min round
+            </button>
+            <button
+              type="button"
+              className="chip"
+              onClick={() =>
+                patch({
+                  blocks: [
+                    ...draft.blocks,
+                    blankBlock('Push-ups', 40),
+                    blankBlock('Squats', 40),
+                    blankBlock('Plank', 40),
+                    blankBlock('Rest', 60),
+                  ],
+                })
+              }
+            >
+              + circuit
+            </button>
+          </div>
+        </section>
+
+        <div className="builder-actions">
+          <button type="button" className="btn btn-primary btn-lg" onClick={() => save(true)} disabled={!draft.blocks.length}>
+            <IconPlay size={16} /> Save & start
+          </button>
+          <button type="button" className="btn btn-ghost" onClick={() => save(false)} disabled={!draft.blocks.length}>
+            {saved ? 'Saved' : 'Save only'}
+          </button>
+        </div>
+        {state.customWorkouts.some((w) => w.id === draft.id) ? (
+          <button
+            type="button"
+            className="text-link danger-link center-block"
+            onClick={() => {
+              if (!confirmDelete) {
+                setConfirmDelete(true);
+                return;
+              }
+              deleteCustomWorkout(draft.id);
+              setDraft(null);
+            }}
+          >
+            {confirmDelete ? 'Tap again to delete this workout' : 'Delete workout'}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div className="screen">
+      <PageHead
+        eyebrow="My workouts"
+        title="Built by you."
+        sub="Save the sessions you actually repeat. They run on the same clock, with your names and your times."
+        onBack={back}
+      />
+
+      <button type="button" className="btn btn-primary btn-lg btn-block" onClick={() => setDraft(blankWorkout())}>
+        <IconPlus size={16} /> New workout
+      </button>
+
+      {state.customWorkouts.length > 0 ? (
+        <section>
+          <SectionHead title={`Saved · ${state.customWorkouts.length}`} />
+          <div className="stack">
+            {state.customWorkouts.map((w) => (
+              <div key={w.id} className="custom-row card">
+                <button type="button" className="custom-main" onClick={() => setDraft(w)}>
+                  <span className="builder-index display">{String(w.blocks.length).padStart(2, '0')}</span>
+                  <span className="list-main">
+                    <span className="mini-title">{w.name}</span>
+                    <span className="tiny muted block">
+                      {duration(w)} · {w.blocks.map((b) => b.label).slice(0, 3).join(' · ')}
+                      {w.blocks.length > 3 ? ' …' : ''}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => launch(customPlan(w), navigate)}
+                  aria-label={`Start ${w.name}`}
+                >
+                  <IconPlay size={14} /> Start
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : (
+        <section className="card empty-builder">
+          <span className="empty-icon">
+            <IconTimer size={26} />
+          </span>
+          <p className="display">Build your first session.</p>
+          <p className="small muted">
+            A workout is a list of blocks: 3 minutes of bag work, 1 minute rest, repeat. Name it, save it, and it stays
+            here.
+          </p>
+        </section>
+      )}
+
+      <section>
+        <SectionHead title="Start from a template" />
+        <div className="stack">
+          {customWorkoutTemplates().map((t) => (
+            <button key={t.id} type="button" className="list-card" onClick={() => applyTemplate(t.id)}>
+              <span className="train-icon sm">
+                <IconGlove size={18} />
+              </span>
+              <span className="list-main">
+                <span className="mini-title">{t.name}</span>
+                <span className="tiny muted block">{t.note}</span>
+              </span>
+              <IconArrowRight size={16} />
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <p className="tiny muted center">
+        Custom workouts are stored in this browser with the rest of your training data. Export them from Profile.
+      </p>
+    </div>
+  );
+}

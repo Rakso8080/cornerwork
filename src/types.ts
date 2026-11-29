@@ -1,0 +1,260 @@
+export type Level = 'Beginner' | 'Intermediate' | 'Advanced';
+
+export type SessionType = 'boxing' | 'shadowboxing' | 'combinations' | 'conditioning' | 'strength' | 'recovery';
+
+export type Equipment =
+  | 'none'
+  | 'dumbbells'
+  | 'barbell'
+  | 'pullup-bar'
+  | 'boxing-bag'
+  | 'jump-rope'
+  | 'kettlebell'
+  | 'medicine-ball'
+  | 'bands'
+  | 'bench'
+  | 'full-gym';
+
+export interface Cue {
+  /** Big text on the player, e.g. "1–2–3" */
+  text: string;
+  /** Small supporting line, e.g. "Jab · Cross · Lead hook" */
+  detail?: string;
+  /** Spoken version, e.g. "one, two, three" */
+  speech?: string;
+}
+
+export type BlockKind = 'prepare' | 'work' | 'rest';
+
+export interface PlanBlock {
+  kind: BlockKind;
+  seconds: number;
+  /** Main label: "Round 1", "Rest", "Get ready" */
+  label: string;
+  /** Secondary label: exercise name or round focus */
+  sub?: string;
+  cues?: Cue[];
+  /** How often the cue changes, in seconds */
+  cueEvery?: number;
+  round?: number;
+  totalRounds?: number;
+  exerciseId?: string;
+}
+
+export interface SessionPlan {
+  id: string;
+  title: string;
+  type: SessionType;
+  level: Level;
+  focus: string;
+  rounds: number;
+  workSec: number;
+  restSec: number;
+  blocks: PlanBlock[];
+  summary: string;
+  coachNote?: string;
+  programId?: string;
+  programDay?: number;
+  equipment?: Equipment[];
+}
+
+export interface SessionRecord {
+  id: string;
+  planId: string;
+  title: string;
+  type: SessionType;
+  startedAt: string;
+  endedAt: string;
+  durationSec: number;
+  rounds: number;
+  workSec: number;
+  exercises: string[];
+  level: Level;
+  focus?: string;
+  notes?: string;
+  programId?: string;
+  programDay?: number;
+  /** Reps counted by the camera, when the session used it. */
+  reps?: number;
+  /** Reps or sets the athlete skipped in a camera drill. */
+  skipped?: number;
+  /** Punches counted by the camera in a shadowboxing drill. */
+  punches?: number;
+  source?: 'timer' | 'camera' | 'custom';
+}
+
+export type Stance = 'Orthodox' | 'Southpaw' | 'Switch';
+
+/** The public-facing part of a profile — what a training partner sees. */
+export interface Athlete {
+  avatar?: string;
+  gym?: string;
+  location?: string;
+  stance: Stance;
+  weightClass: string;
+  tagline: string;
+}
+
+/** An aggregate stat snapshot shared as a code or link. Never includes sessions or notes. */
+export interface RivalSnapshot {
+  name: string;
+  gym?: string;
+  level: number;
+  levelName: string;
+  xp: number;
+  streak: number;
+  longestStreak: number;
+  sessions: number;
+  totalMinutes: number;
+  totalRounds: number;
+  weekMinutes: number;
+  weekDays: number;
+  /** Minutes for each of the last 30 days, oldest first. */
+  last30: number[];
+  at: string;
+}
+
+export interface Rival {
+  id: string;
+  name: string;
+  gym?: string;
+  snapshot: RivalSnapshot;
+  addedAt: string;
+}
+
+export interface CustomBlock {
+  id: string;
+  label: string;
+  seconds: number;
+  hint?: string;
+}
+
+export interface CustomWorkout {
+  id: string;
+  name: string;
+  note: string;
+  blocks: CustomBlock[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type WeekGoal = 'Boxing technique' | 'Fight fitness' | 'Strength & power' | 'All-round';
+
+export type WeekDayType =
+  | 'boxing'
+  | 'shadowboxing'
+  | 'combinations'
+  | 'conditioning'
+  | 'strength'
+  | 'recovery'
+  | 'footwork'
+  | 'rest';
+
+export interface WeekDayPlan {
+  /** 0 = Monday, 6 = Sunday. */
+  weekday: number;
+  type: WeekDayType;
+  title: string;
+  detail: string;
+  focus: string;
+  minutes: number;
+  /** Footwork drill id when type is footwork. */
+  drill?: string;
+}
+
+export interface WeekPlan {
+  id: string;
+  createdAt: string;
+  goal: WeekGoal;
+  level: Level;
+  minutes: number;
+  /** Selected weekdays, Monday-based. */
+  days: number[];
+  /** Always seven entries, including rest days. */
+  schedule: WeekDayPlan[];
+  note: string;
+}
+
+export type CalendarEventType = 'boxing' | 'gym' | 'class' | 'cardio' | 'other';
+
+export interface CalendarEvent {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  title: string;
+  type: CalendarEventType;
+  /** HH:MM, optional for an all-day note. */
+  start?: string;
+  duration?: number;
+  note?: string;
+}
+
+export interface Profile {
+  name: string;
+  goal: string;
+  experience: Level;
+  fitness: Level;
+  daysPerWeek: number;
+  duration: number;
+  equipment: Equipment[];
+  hasBag: boolean;
+  styles: string[];
+  limitations: string;
+}
+
+export interface Settings {
+  theme: 'dark' | 'light';
+  sound: boolean;
+  voice: boolean;
+  haptics: boolean;
+  volume: number;
+}
+
+export interface Goals {
+  weeklyDays: number;
+  weeklyMinutes: number;
+  weeklyRounds: number;
+}
+
+export interface Checkin {
+  date: string;
+  energy: number;
+  soreness: number;
+  stress: number;
+}
+
+export interface AppState {
+  version: 1;
+  onboarded: boolean;
+  profile: Profile;
+  settings: Settings;
+  goals: Goals;
+  sessions: SessionRecord[];
+  checkins: Checkin[];
+  program?: { id: string; startedAt: string };
+  athlete: Athlete;
+  rivals: Rival[];
+  customWorkouts: CustomWorkout[];
+  weekPlan?: WeekPlan;
+  calendar: CalendarEvent[];
+}
+
+export type RouteName =
+  | 'home'
+  | 'train'
+  | 'programs'
+  | 'progress'
+  | 'profile'
+  | 'boxing'
+  | 'combos'
+  | 'strength'
+  | 'conditioning'
+  | 'techniques'
+  | 'technique'
+  | 'program'
+  | 'session'
+  | 'summary'
+  | 'circle'
+  | 'custom'
+  | 'week'
+  | 'camera';

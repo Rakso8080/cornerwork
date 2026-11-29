@@ -1,0 +1,499 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Achievement } from '../lib/stats';
+import { computeStats, earnedAchievements } from '../lib/stats';
+import type { SessionRecord, SessionPlan } from '../types';
+import { clockMs, sessionMinutes, uid, xpFor } from '../lib/format';
+import { useSessionEngine } from '../lib/engine';
+import { coachAudio } from '../lib/audio';
+import { getActivePlan, clearActivePlan } from '../lib/plan';
+import { useStore } from '../lib/store';
+import { Modal } from '../components/ui';
+import Confetti from '../components/Confetti';
+import { IconCheck, IconClose, IconPause, IconPlay, IconSkip, IconSound } from '../components/Icons';
+
+const BOXING_TYPES = new Set(['boxing', 'shadowboxing', 'combinations']);
+
+interface SummaryData {
+  record: SessionRecord;
+  xp: number;
+  streak: number;
+  newAchievements: Achievement[];
+  early: boolean;
+}
+
+function statusLabel(plan: SessionPlan, kind: string, round?: number) {
+  if (kind === 'prepare') return 'GET READY';
+  if (kind === 'rest') return 'REST';
+  if (BOXING_TYPES.has(plan.type)) return round ? `ROUND ${round} OF ${plan.rounds}` : 'WORK';
+  return 'WORK';
+}
+
+export default function Session({ navigate }: { navigate: (path: string) => void }) {
+  const [plan] = useState<SessionPlan | null>(() => getActivePlan());
+  if (!plan) {
+    return (
+      <div className="player">
+        <div className="player-missing">
+          <p className="display">No session loaded.</p>
+          <button type="button" className="btn btn-primary" onClick={() => navigate('home')}>
+            Back to home
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return <Player plan={plan} navigate={navigate} />;
+}
+
+function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string) => void }) {
+  const { state, logSession, update, setSettings } = useStore();
+  const engine = useSessionEngine(plan);
+  const blk = engine.block;
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const [summary, setSummary] = useState<SummaryData | null>(null);
+  const [notes, setNotes] = useState('');
+  const [savedNote, setSavedNote] = useState(false);
+  const logged = useRef(false);
+  const statsBefore = useRef(computeStats(state));
+  const spoken = useRef<Set<string>>(new Set());
+  const warned = useRef<number>(-1);
+  const counted = useRef<Set<string>>(new Set());
+  const lastBlock = useRef<number>(-1);
+
+  const boxingish = BOXING_TYPES.has(plan.type);
+  const remainingSec = Math.max(0, Math.ceil(engine.remainingMs / 1000));
+  const blockElapsed = Math.max(0, blk.seconds * 1000 - engine.remainingMs);
+  const cueEvery = blk.cueEvery ?? blk.seconds;
+  const cues = blk.cues ?? [];
+  const cueIndex = cues.length
+    ? Math.min(cues.length - 1, Math.floor(blockElapsed / 1000 / Math.max(1, cueEvery)))
+    : 0;
+  const cue = cues[cueIndex];
+  const blockProgress = blk.seconds > 0 ? Math.min(1, blockElapsed / (blk.seconds * 1000)) : 0;
+  const totalProgress = engine.totalMs > 0 ? Math.min(1, engine.elapsedMs / engine.totalMs) : 0;
+  const nextBlock = plan.blocks[engine.index + 1];
+
+  const finish = (early: boolean) => {
+    if (logged.current) return;
+    logged.current = true;
+    const durationSec = Math.max(1, Math.round(engine.elapsedMs / 1000));
+    const finishedWork = plan.blocks
+      .slice(0, early ? engine.index : plan.blocks.length)
+      .filter((b) => b.kind === 'work');
+    const exercises = [...new Set(plan.blocks.filter((b) => b.kind === 'work').map((b) => b.label))];
+    const record: SessionRecord = {
+      id: uid('session'),
+      planId: plan.id,
+      title: plan.title,
+      type: plan.type,
+      startedAt: new Date(Date.now() - durationSec * 1000).toISOString(),
+      endedAt: new Date().toISOString(),
+      durationSec,
+      rounds: boxingish ? (early ? Math.max(0, finishedWork.length) : plan.rounds) : 0,
+      workSec: plan.workSec,
+      exercises,
+      level: plan.level,
+      focus: plan.focus,
+      programId: plan.programId,
+      programDay: plan.programDay,
+    };
+    logSession(record);
+    coachAudio.complete();
+    coachAudio.speak('Workout complete. Good work.');
+    const statsAfter = computeStats({ ...state, sessions: [record, ...state.sessions] });
+    const beforeIds = new Set(statsBefore.current ? earnedAchievements(statsBefore.current).map((a) => a.id) : []);
+    const newAchievements = earnedAchievements(statsAfter).filter((a) => !beforeIds.has(a.id));
+    setSummary({
+      record,
+      xp: xpFor(sessionMinutes(durationSec), record.rounds, 1),
+      streak: statsAfter.streak,
+      newAchievements,
+      early,
+    });
+  };
+
+  // Log automatically when the final block runs out.
+  useEffect(() => {
+    if (engine.done && !summary) finish(false);
+  });
+
+  // Announce each phase change: bell, "round one", "rest", exercise name.
+  useEffect(() => {
+    if (engine.done || engine.paused) return;
+    const key = `block:${engine.index}`;
+    if (spoken.current.has(key)) return;
+    spoken.current.add(key);
+    if (lastBlock.current === engine.index) return;
+    lastBlock.current = engine.index;
+    const b = plan.blocks[engine.index];
+    if (!b) return;
+    if (b.kind === 'prepare') {
+      coachAudio.speak('Get ready.');
+    } else if (b.kind === 'rest') {
+      coachAudio.rest();
+      coachAudio.haptic(60);
+      coachAudio.speak('Rest.');
+    } else {
+      coachAudio.roundStart();
+      coachAudio.haptic([50, 70, 50]);
+      coachAudio.speak(boxingish && b.round ? `Round ${b.round}.` : b.label);
+    }
+  }, [engine.index, engine.paused, engine.done, plan.blocks, boxingish]);
+
+  // Speak the rolling combination cues.
+  useEffect(() => {
+    if (engine.paused || engine.done || blk.kind !== 'work' || cueIndex <= 0) return;
+    const key = `cue:${engine.index}:${cueIndex}`;
+    if (spoken.current.has(key)) return;
+    spoken.current.add(key);
+    if (cue?.speech) coachAudio.speak(cue.speech);
+  }, [cueIndex, engine.index, engine.paused, engine.done, blk.kind, cue]);
+
+  // Count the last three seconds of the prepare block in, then the round bell
+  // lands on the first work second.
+  useEffect(() => {
+    if (engine.paused || engine.done || blk.kind !== 'prepare') return;
+    if (remainingSec < 1 || remainingSec > 3) return;
+    const key = `${engine.index}:${remainingSec}`;
+    if (counted.current.has(key)) return;
+    counted.current.add(key);
+    coachAudio.countdown(remainingSec);
+    coachAudio.haptic(10);
+  }, [remainingSec, engine.index, engine.paused, engine.done, blk.kind]);
+
+  // Ten-second warning, once per block.
+  useEffect(() => {
+    if (engine.paused || engine.done || blk.kind === 'prepare') return;
+    if (remainingSec <= 10 && remainingSec >= 8 && warned.current !== engine.index) {
+      warned.current = engine.index;
+      coachAudio.warning();
+      coachAudio.haptic(30);
+    }
+  }, [remainingSec, engine.index, engine.paused, engine.done, blk.kind]);
+
+  // Keep the screen awake when the platform allows it.
+  useEffect(() => {
+    type WakeLock = { release: () => Promise<void>; released: boolean };
+    let lock: WakeLock | null = null;
+    let cancelled = false;
+    const nav = navigator as Navigator & { wakeLock?: { request: (type: 'screen') => Promise<WakeLock> } };
+    const request = async () => {
+      try {
+        if (!nav.wakeLock) return;
+        const next = await nav.wakeLock.request('screen');
+        if (cancelled) void next.release();
+        else lock = next;
+      } catch {
+        /* wake lock is a bonus */
+      }
+    };
+    void request();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void request();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      if (lock && !lock.released) void lock.release();
+    };
+  }, []);
+
+  // Keyboard: space to pause, arrow to skip.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        engine.paused ? engine.resume() : engine.pause();
+      }
+      if (e.code === 'ArrowRight') engine.skip();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [engine]);
+
+  const leave = () => {
+    clearActivePlan();
+    coachAudio.stopSpeech();
+    navigate('home');
+  };
+
+  const saveNote = () => {
+    if (!summary) return;
+    update({
+      sessions: state.sessions.map((s) => (s.id === summary.record.id ? { ...s, notes: notes.trim() } : s)),
+    });
+    setSavedNote(true);
+  };
+
+  const roundPips = useMemo(() => {
+    if (!boxingish) return [];
+    return Array.from({ length: Math.min(plan.rounds, 16) }, (_, i) => i + 1);
+  }, [boxingish, plan.rounds]);
+
+  if (summary) {
+    return (
+      <div className="summary-screen">
+        <Confetti />
+        <div className="summary-inner">
+          <span className="eyebrow accent-text">Session complete{summary.early ? ' · ended early' : ''}</span>
+          <h1 className="display summary-title">Work done.</h1>
+          <p className="muted summary-sub">{plan.title}</p>
+
+          <div className="summary-stats">
+            <div className="summary-stat">
+              <span className="display">
+                {summary.record.durationSec < 60 ? summary.record.durationSec : sessionMinutes(summary.record.durationSec)}
+              </span>
+              <span className="tiny muted">{summary.record.durationSec < 60 ? 'seconds' : 'minutes'}</span>
+            </div>
+            {boxingish ? (
+              <div className="summary-stat">
+                <span className="display">{summary.record.rounds}</span>
+                <span className="tiny muted">rounds</span>
+              </div>
+            ) : (
+              <div className="summary-stat">
+                <span className="display">{summary.record.exercises.length}</span>
+                <span className="tiny muted">movements</span>
+              </div>
+            )}
+            <div className="summary-stat">
+              <span className="display">+{summary.xp}</span>
+              <span className="tiny muted">XP</span>
+            </div>
+            <div className="summary-stat">
+              <span className="display">{summary.streak}</span>
+              <span className="tiny muted">day streak</span>
+            </div>
+          </div>
+
+          {summary.newAchievements.length > 0 && (
+            <div className="summary-achievements">
+              <span className="eyebrow">New achievement{summary.newAchievements.length > 1 ? 's' : ''}</span>
+              <div className="stack mt-12">
+                {summary.newAchievements.map((a) => (
+                  <div key={a.id} className="achievement-unlock">
+                    <IconCheck size={16} />
+                    <span>
+                      <strong>{a.name}</strong>
+                      <span className="tiny muted block">{a.description}</span>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="notes-block">
+            <label className="eyebrow" htmlFor="session-notes">
+              Session notes
+            </label>
+            <textarea
+              id="session-notes"
+              className="input textarea"
+              rows={3}
+              placeholder="What worked? What felt off? What will you fix next time?"
+              value={notes}
+              onChange={(e) => {
+                setNotes(e.target.value);
+                setSavedNote(false);
+              }}
+            />
+            <button type="button" className="btn btn-ghost btn-sm" onClick={saveNote}>
+              {savedNote ? 'Note saved' : 'Save note'}
+            </button>
+          </div>
+
+          <div className="summary-actions">
+            <button type="button" className="btn btn-primary btn-lg" onClick={leave}>
+              Done
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                clearActivePlan();
+                navigate('progress');
+              }}
+            >
+              View progress
+            </button>
+          </div>
+
+          <p className="tiny muted center summary-foot">
+            Training volume and technique quality matter more than finishing every rep. Stop if something hurts.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`player is-${blk.kind}${engine.paused ? ' is-paused' : ''}`}>
+      <div className="player-glow" aria-hidden />
+      <header className="player-top">
+        <button
+          type="button"
+          className="player-icon-btn"
+          aria-label="End session"
+          onClick={() => {
+            engine.pause();
+            setConfirmEnd(true);
+          }}
+        >
+          <IconClose size={20} />
+        </button>
+        <div className="player-title-wrap">
+          <span className="eyebrow player-title">{plan.title}</span>
+          <div className="player-overall">
+            <span className="player-overall-fill" style={{ width: `${Math.round(totalProgress * 100)}%` }} />
+          </div>
+        </div>
+        <button
+          type="button"
+          className="player-icon-btn"
+          aria-label={state.settings.sound ? 'Mute sounds' : 'Enable sounds'}
+          aria-pressed={state.settings.sound}
+          onClick={() => setSettings({ sound: !state.settings.sound })}
+        >
+          <IconSound size={19} />
+          {!state.settings.sound && <span className="player-muted-strike" aria-hidden />}
+        </button>
+      </header>
+
+      {blk.kind === 'prepare' && remainingSec > 0 && remainingSec <= 3 && (
+        <div className="player-countdown" aria-hidden>
+          <span key={remainingSec} className="display">{remainingSec}</span>
+        </div>
+      )}
+
+      <div className="player-body">
+        <div className="player-status-row">
+          <span className={`player-status is-${blk.kind}`}>{statusLabel(plan, blk.kind, blk.round)}</span>
+        </div>
+
+        {!boxingish && blk.kind === 'work' && <p className="player-action display">{blk.label}</p>}
+
+        <div className={`player-time display${remainingSec <= 10 && blk.kind !== 'prepare' ? ' is-warning' : ''}`}>
+          {clockMs(engine.remainingMs)}
+        </div>
+
+        <div className="player-bar" aria-hidden>
+          <span className={`player-bar-fill${blk.kind === 'rest' ? ' is-rest' : ''}`} style={{ width: `${Math.round(blockProgress * 100)}%` }} />
+        </div>
+
+        {boxingish && blk.kind === 'work' && (
+          <div className="player-cue" key={`${engine.index}-${cueIndex}`}>
+            <span className="player-cue-main display">{cue?.text ?? blk.label}</span>
+            {cue?.detail && <span className="player-cue-detail">{cue.detail}</span>}
+          </div>
+        )}
+
+        {!boxingish && blk.kind === 'work' && <p className="player-sub">{blk.sub}</p>}
+        {blk.kind === 'rest' && <p className="player-sub">Breathe through your nose. Stay loose.</p>}
+        {blk.kind === 'prepare' && <p className="player-sub">{blk.sub}</p>}
+
+        {boxingish && roundPips.length > 0 && (
+          <div className="player-pips" aria-hidden>
+            {roundPips.map((n) => (
+              <span
+                key={n}
+                className={`player-pip${blk.round && n < blk.round ? ' is-done' : ''}${blk.round === n ? ' is-on' : ''}`}
+              />
+            ))}
+          </div>
+        )}
+
+        <div className="player-next">
+          {nextBlock ? (
+            <>
+              <span className="eyebrow">Up next</span>
+              <span className="player-next-text">
+                {nextBlock.label}
+                {nextBlock.kind === 'rest' ? ` · ${nextBlock.seconds}s rest` : nextBlock.sub ? ` · ${nextBlock.sub}` : ''}
+              </span>
+            </>
+          ) : (
+            <span className="player-next-text">Last block. Finish strong.</span>
+          )}
+        </div>
+      </div>
+
+      <footer className="player-controls">
+        <button type="button" className="player-ctl" onClick={engine.skip} aria-label="Skip block">
+          <IconSkip size={22} />
+          <span>Skip</span>
+        </button>
+        <button
+          type="button"
+          className="player-ctl player-ctl-main"
+          onClick={() => (engine.paused ? engine.resume() : engine.pause())}
+          aria-label={engine.paused ? 'Resume' : 'Pause'}
+        >
+          {engine.paused ? <IconPlay size={30} /> : <IconPause size={30} />}
+        </button>
+        <button
+          type="button"
+          className="player-ctl"
+          onClick={() => {
+            engine.pause();
+            setConfirmEnd(true);
+          }}
+          aria-label="End workout"
+        >
+          <IconClose size={22} />
+          <span>End</span>
+        </button>
+      </footer>
+
+      {engine.paused && !confirmEnd && (
+        <div className="player-paused">
+          <span className="eyebrow">Paused</span>
+          <p className="display">Take a breath.</p>
+          <button type="button" className="btn btn-primary" onClick={engine.resume}>
+            <IconPlay size={15} /> Continue
+          </button>
+        </div>
+      )}
+
+      <Modal
+        open={confirmEnd}
+        onClose={() => {
+          setConfirmEnd(false);
+          engine.resume();
+        }}
+        title="End this session?"
+        footer={
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setConfirmEnd(false);
+                engine.resume();
+              }}
+            >
+              Keep training
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => finish(true)}>
+              End & save
+            </button>
+          </div>
+        }
+      >
+        <p className="small muted">
+          You have trained for {clockMs(engine.elapsedMs)}. Finished blocks are saved to your history with the time you
+          put in — nothing is lost.
+        </p>
+        {plan.coachNote && <p className="small muted mt-12">{plan.coachNote}</p>}
+      </Modal>
+
+      <span className="sr-only" aria-live="polite">
+        {statusLabel(plan, blk.kind, blk.round)} {remainingSec} seconds
+      </span>
+      {plan.coachNote && <span className="sr-only">{plan.coachNote}</span>}
+    </div>
+  );
+}

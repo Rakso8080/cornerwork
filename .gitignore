@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.freebuff/
+.DS_Store
+.env
+.env.*
+!.env.example
+*.log
+
+# Freebuff hosting metadata (not needed by the GitHub Pages build)
+site.json
+deploy.json
+worker.js
