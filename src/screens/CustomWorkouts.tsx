@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { QRCodeSVG } from 'qrcode.react';
 import type { CustomBlock, CustomWorkout } from '../types';
 import { useStore } from '../lib/store';
 import { launch } from '../lib/start';
@@ -16,8 +17,9 @@ import {
   customWorkoutTemplates,
   workoutSeconds,
 } from '../lib/custom';
-import { PageHead, SectionHead } from '../components/ui';
-import { IconArrowRight, IconGlove, IconPlay, IconPlus, IconTimer, IconTrash } from '../components/Icons';
+import { workoutLink, decodeWorkout } from '../lib/share';
+import { Modal, PageHead, SectionHead } from '../components/ui';
+import { IconArrowRight, IconGlove, IconPlay, IconPlus, IconQr, IconTimer, IconTrash } from '../components/Icons';
 
 function duration(workout: CustomWorkout) {
   const total = workoutSeconds(workout);
@@ -44,10 +46,14 @@ export default function CustomWorkouts({
   initialId?: string;
 }) {
   const { state, saveCustomWorkout, deleteCustomWorkout } = useStore();
-  const existing = initialId ? state.customWorkouts.find((w) => w.id === initialId) : undefined;
-  const [draft, setDraft] = useState<CustomWorkout | null>(() => (initialId ? existing ?? blankWorkout() : null));
+  const incoming = useMemo(() => (initialId ? decodeWorkout(initialId) : null), [initialId]);
+  const existing = initialId && !incoming ? state.customWorkouts.find((w) => w.id === initialId) : undefined;
+  const [draft, setDraft] = useState<CustomWorkout | null>(() => incoming ?? (initialId ? existing ?? blankWorkout() : null));
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [shared, setShared] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [shareError, setShareError] = useState('');
 
   const total = useMemo(() => (draft ? workoutSeconds(draft) : 0), [draft]);
 
@@ -99,6 +105,19 @@ export default function CustomWorkouts({
     if (start) launch(customPlan(workout), navigate);
   };
 
+  const copyShareLink = async () => {
+    if (!draft) return;
+    setShareError('');
+    try {
+      await navigator.clipboard.writeText(workoutLink(draft));
+      setShared(true);
+    } catch {
+      setShareError('Copying was blocked. Select the link and copy it manually.');
+    }
+  };
+
+  const shareLink = draft ? workoutLink(draft) : '';
+
   const applyTemplate = (templateId: string) => {
     const template = customWorkoutTemplates().find((t) => t.id === templateId);
     if (!template) return;
@@ -120,6 +139,10 @@ export default function CustomWorkouts({
           sub="Your blocks, your clock. Build a session once and it is always one tap away."
           onBack={() => setDraft(null)}
         />
+
+        {incoming && !saved && (
+          <p className="notice">Workout received. Save it to add it to My Workouts.</p>
+        )}
 
         <section className="card">
           <label className="field">
@@ -372,7 +395,38 @@ export default function CustomWorkouts({
           <button type="button" className="btn btn-ghost" onClick={() => save(false)} disabled={!draft.blocks.length}>
             {saved ? 'Saved' : 'Save only'}
           </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={!draft.blocks.length}
+            onClick={() => {
+              setShareError('');
+              setShared(false);
+              setShareOpen(true);
+            }}
+          >
+            <IconQr size={15} /> Share
+          </button>
         </div>
+
+        <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share this workout">
+          <p className="small muted">
+            Anyone with this link or QR can open the workout and save it into My Workouts. It does not need a Circle
+            account.
+          </p>
+          <div className="qr-card mt-12">
+            <div className="qr-code-wrap">
+              <QRCodeSVG value={shareLink} size={214} bgColor="#ffffff" fgColor="#111111" />
+            </div>
+            <p className="display qr-code-label">{draft.name || 'Custom workout'}</p>
+            <div className="circle-actions">
+              <button type="button" className="btn btn-primary" onClick={() => void copyShareLink()}>
+                {shared ? 'Link copied' : 'Copy workout link'}
+              </button>
+            </div>
+            {shareError && <p className="form-error">{shareError}</p>}
+          </div>
+        </Modal>
         {state.customWorkouts.some((w) => w.id === draft.id) ? (
           <button
             type="button"

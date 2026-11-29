@@ -1,5 +1,6 @@
-import type { AppState, RivalSnapshot } from '../types';
+import type { AppState, CustomWorkout, RivalSnapshot } from '../types';
 import { computeStats } from './stats';
+import { workoutFromPayload } from './custom';
 
 /**
  * Rival cards travel as a compact base64url string, either pasted straight in
@@ -119,6 +120,48 @@ export function shareLink(snapshot: RivalSnapshot): string {
   if (!path.endsWith('/')) path += '/';
   const base = `${window.location.origin}${path}`;
   return `${base}#/circle/${encodeSnapshot(snapshot)}`;
+}
+
+const WORKOUT_PREFIX = 'CW2.';
+
+/** Compact, account-free workout link payload. */
+export function encodeWorkout(workout: CustomWorkout): string {
+  const compact = [
+    1,
+    workout.name,
+    workout.note,
+    workout.blocks.map((block) => [block.label, block.seconds, block.rounds ?? 1, block.restSec ?? 0]),
+  ];
+  return WORKOUT_PREFIX + toBase64Url(JSON.stringify(compact));
+}
+
+/** Accepts a bare code, a full link, or a scanned QR value. */
+export function decodeWorkout(input: string): CustomWorkout | null {
+  const match = input.trim().match(/CW2\.[A-Za-z0-9_-]+/);
+  if (!match) return null;
+  try {
+    const raw = JSON.parse(fromBase64Url(match[0].slice(WORKOUT_PREFIX.length))) as unknown;
+    if (!Array.isArray(raw) || raw[0] !== 1 || !Array.isArray(raw[3])) return null;
+    const blocks = raw[3].map((block) => {
+      if (!Array.isArray(block)) return null;
+      return {
+        label: block[0],
+        seconds: block[1],
+        rounds: block[2],
+        restSec: block[3],
+      };
+    });
+    return workoutFromPayload({ name: raw[1], note: raw[2], blocks: blocks.filter(Boolean) });
+  } catch {
+    return null;
+  }
+}
+
+export function workoutLink(workout: CustomWorkout): string {
+  let path = window.location.pathname.replace(/index\.html?$/i, '');
+  if (!path.endsWith('/')) path += '/';
+  const base = `${window.location.origin}${path}`;
+  return `${base}#/custom/${encodeWorkout(workout)}`;
 }
 
 export type CompareMetric = 'weekMinutes' | 'streak' | 'sessions' | 'totalMinutes' | 'totalRounds' | 'level';
