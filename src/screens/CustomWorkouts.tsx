@@ -5,8 +5,12 @@ import { launch } from '../lib/start';
 import {
   MAX_BLOCKS,
   MAX_BLOCK_SEC,
+  MAX_ROUNDS,
   MIN_BLOCK_SEC,
+  MIN_ROUNDS,
   blankBlock,
+  blockRest,
+  blockRounds,
   blankWorkout,
   customPlan,
   customWorkoutTemplates,
@@ -21,6 +25,13 @@ function duration(workout: CustomWorkout) {
   const sec = total % 60;
   if (min === 0) return `${sec}s`;
   return sec ? `${min}m ${sec}s` : `${min} min`;
+}
+
+function shortDuration(seconds: number) {
+  if (seconds < 60) return `${seconds}s`;
+  const min = Math.floor(seconds / 60);
+  const sec = seconds % 60;
+  return sec ? `${min}:${String(sec).padStart(2, '0')}` : `${min}m`;
 }
 
 export default function CustomWorkouts({
@@ -66,7 +77,7 @@ export default function CustomWorkouts({
 
   const addBlock = (afterIndex?: number) => {
     if (!draft || draft.blocks.length >= MAX_BLOCKS) return;
-    const block = blankBlock('Work', 60);
+    const block = blankBlock('Exercise', 120, 3, 30);
     if (afterIndex === undefined) {
       patch({ blocks: [...draft.blocks, block] });
       return;
@@ -140,7 +151,7 @@ export default function CustomWorkouts({
         </section>
 
         <section>
-          <SectionHead title="Blocks" />
+          <SectionHead title="Exercises" />
           <div className="stack">
             {draft.blocks.map((block, index) => (
               <div key={block.id} className="builder-block card">
@@ -162,45 +173,117 @@ export default function CustomWorkouts({
                     <IconTrash size={17} />
                   </button>
                 </div>
-                <div className="builder-seconds">
-                  <button
-                    type="button"
-                    className="stepper-btn"
-                    aria-label="Decrease 15 seconds"
-                    onClick={() => patchBlock(block.id, { seconds: Math.max(MIN_BLOCK_SEC, block.seconds - 15) })}
-                  >
-                    −15
-                  </button>
-                  <span className="display builder-sec-value">
-                    {Math.floor(block.seconds / 60)}:{String(block.seconds % 60).padStart(2, '0')}
-                  </span>
-                  <button
-                    type="button"
-                    className="stepper-btn"
-                    aria-label="Increase 15 seconds"
-                    onClick={() => patchBlock(block.id, { seconds: Math.min(MAX_BLOCK_SEC, block.seconds + 15) })}
-                  >
-                    +15
-                  </button>
-                </div>
-                <div className="builder-presets">
-                  {[30, 60, 120, 180].map((sec) => (
+                <div className="builder-control-block">
+                  <span className="eyebrow">Work per round</span>
+                  <div className="builder-seconds">
                     <button
-                      key={sec}
                       type="button"
-                      className={`chip${block.seconds === sec ? ' is-on' : ''}`}
-                      onClick={() => patchBlock(block.id, { seconds: sec })}
+                      className="stepper-btn"
+                      aria-label="Decrease work time by 15 seconds"
+                      onClick={() => patchBlock(block.id, { seconds: Math.max(MIN_BLOCK_SEC, block.seconds - 15) })}
                     >
-                      {sec < 60 ? `${sec}s` : `${sec / 60}m`}
+                      −15
                     </button>
-                  ))}
-                  <button
-                    type="button"
-                    className={`chip${block.label.toLowerCase() === 'rest' ? ' is-on' : ''}`}
-                    onClick={() => patchBlock(block.id, { label: 'Rest' })}
-                  >
-                    Rest
-                  </button>
+                    <span className="display builder-sec-value">{shortDuration(block.seconds)}</span>
+                    <button
+                      type="button"
+                      className="stepper-btn"
+                      aria-label="Increase work time by 15 seconds"
+                      onClick={() => patchBlock(block.id, { seconds: Math.min(MAX_BLOCK_SEC, block.seconds + 15) })}
+                    >
+                      +15
+                    </button>
+                  </div>
+                  <div className="builder-presets">
+                    {[30, 60, 120, 180].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        className={`chip${block.seconds === sec ? ' is-on' : ''}`}
+                        onClick={() => patchBlock(block.id, { seconds: sec })}
+                      >
+                        {sec < 60 ? `${sec}s` : `${sec / 60}m`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="builder-control-block">
+                  <span className="eyebrow">Rounds</span>
+                  <div className="builder-seconds">
+                    <button
+                      type="button"
+                      className="stepper-btn"
+                      aria-label="Remove one round"
+                      onClick={() =>
+                        patchBlock(block.id, {
+                          rounds: Math.max(MIN_ROUNDS, blockRounds(block) - 1),
+                        })
+                      }
+                    >
+                      −
+                    </button>
+                    <span className="display builder-sec-value">×{blockRounds(block)}</span>
+                    <button
+                      type="button"
+                      className="stepper-btn"
+                      aria-label="Add one round"
+                      onClick={() =>
+                        patchBlock(block.id, {
+                          rounds: Math.min(MAX_ROUNDS, blockRounds(block) + 1),
+                        })
+                      }
+                    >
+                      +
+                    </button>
+                  </div>
+                  <div className="builder-presets">
+                    {[1, 3, 5].map((rounds) => (
+                      <button
+                        key={rounds}
+                        type="button"
+                        className={`chip${blockRounds(block) === rounds ? ' is-on' : ''}`}
+                        onClick={() => patchBlock(block.id, { rounds })}
+                      >
+                        {rounds}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="builder-control-block">
+                  <span className="eyebrow">Rest after each round</span>
+                  <div className="builder-seconds">
+                    <button
+                      type="button"
+                      className="stepper-btn"
+                      aria-label="Decrease rest by 15 seconds"
+                      onClick={() => patchBlock(block.id, { restSec: Math.max(0, blockRest(block) - 15) })}
+                    >
+                      −15
+                    </button>
+                    <span className="display builder-sec-value">{blockRest(block) ? shortDuration(blockRest(block)) : 'None'}</span>
+                    <button
+                      type="button"
+                      className="stepper-btn"
+                      aria-label="Increase rest by 15 seconds"
+                      onClick={() => patchBlock(block.id, { restSec: Math.min(MAX_BLOCK_SEC, blockRest(block) + 15) })}
+                    >
+                      +15
+                    </button>
+                  </div>
+                  <div className="builder-presets">
+                    {[0, 30, 60].map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        className={`chip${blockRest(block) === sec ? ' is-on' : ''}`}
+                        onClick={() => patchBlock(block.id, { restSec: sec })}
+                      >
+                        {sec === 0 ? 'None' : `${sec}s`}
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="builder-move">
                   <button type="button" className="text-link" disabled={index === 0} onClick={() => move(index, -1)}>
@@ -223,7 +306,7 @@ export default function CustomWorkouts({
             {!draft.blocks.length && (
               <div className="empty">
                 <p className="display">No blocks yet.</p>
-                <p className="small muted">Add a work block, then a rest, then repeat as long as you want.</p>
+                <p className="small muted">Add an exercise, set its rounds, work time and rest, then add the next one.</p>
               </div>
             )}
           </div>
@@ -233,7 +316,7 @@ export default function CustomWorkouts({
             onClick={() => addBlock()}
             disabled={draft.blocks.length >= MAX_BLOCKS}
           >
-            <IconPlus size={15} /> Add block
+            <IconPlus size={15} /> Add exercise
           </button>
         </section>
 
@@ -246,7 +329,7 @@ export default function CustomWorkouts({
               className="chip"
               onClick={() =>
                 patch({
-                  blocks: [...draft.blocks, blankBlock('Work', 30), blankBlock('Rest', 15), blankBlock('Work', 30), blankBlock('Rest', 15)],
+                  blocks: [...draft.blocks, blankBlock('Intervals', 30, 2, 15)],
                 })
               }
             >
@@ -257,11 +340,11 @@ export default function CustomWorkouts({
               className="chip"
               onClick={() =>
                 patch({
-                  blocks: [...draft.blocks, blankBlock('Round', 180), blankBlock('Rest', 60)],
+                  blocks: [...draft.blocks, blankBlock('Round', 180, 3, 60)],
                 })
               }
             >
-              + 3 min round
+              + 3 × 3 min rounds
             </button>
             <button
               type="button"
@@ -270,10 +353,9 @@ export default function CustomWorkouts({
                 patch({
                   blocks: [
                     ...draft.blocks,
-                    blankBlock('Push-ups', 40),
-                    blankBlock('Squats', 40),
-                    blankBlock('Plank', 40),
-                    blankBlock('Rest', 60),
+                    blankBlock('Push-ups', 40, 3, 20),
+                    blankBlock('Squats', 40, 3, 20),
+                    blankBlock('Plank', 40, 3, 20),
                   ],
                 })
               }
@@ -335,7 +417,7 @@ export default function CustomWorkouts({
                   <span className="list-main">
                     <span className="mini-title">{w.name}</span>
                     <span className="tiny muted block">
-                      {duration(w)} · {w.blocks.map((b) => b.label).slice(0, 3).join(' · ')}
+                      {duration(w)} · {w.blocks.map((b) => `${b.label} ×${blockRounds(b)}`).slice(0, 3).join(' · ')}
                       {w.blocks.length > 3 ? ' …' : ''}
                     </span>
                   </span>
@@ -359,8 +441,8 @@ export default function CustomWorkouts({
           </span>
           <p className="display">Build your first session.</p>
           <p className="small muted">
-            A workout is a list of blocks: 3 minutes of bag work, 1 minute rest, repeat. Name it, save it, and it stays
-            here.
+            Add each exercise once with its rounds, work time and rest. The timer expands the whole session for you.
+            Name it, save it, and it stays here.
           </p>
         </section>
       )}

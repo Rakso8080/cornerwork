@@ -271,7 +271,12 @@ export interface ConversationData {
 export interface CustomBlock {
   id: string;
   label: string;
+  /** Work time for one round, in seconds. */
   seconds: number;
+  /** How many rounds of this exercise. Defaults to 1 for older saved workouts. */
+  rounds?: number;
+  /** Rest after each round, in seconds. */
+  restSec?: number;
   hint?: string;
 }
 

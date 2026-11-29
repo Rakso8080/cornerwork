@@ -4132,6 +4132,11 @@ section.card,
   padding: 9px 10px;
   font-weight: 600;
 }
+.builder-control-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .builder-seconds {
   display: flex;
   align-items: center;

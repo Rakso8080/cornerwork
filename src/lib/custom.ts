@@ -5,9 +5,29 @@ import { PREP_SECONDS } from './build';
 export const MAX_BLOCKS = 40;
 export const MIN_BLOCK_SEC = 5;
 export const MAX_BLOCK_SEC = 900;
+export const MIN_ROUNDS = 1;
+export const MAX_ROUNDS = 20;
 
-export function blankBlock(label = 'Work', seconds = 60): CustomBlock {
-  return { id: uid('cb'), label, seconds: clamp(Math.round(seconds), MIN_BLOCK_SEC, MAX_BLOCK_SEC) };
+export function blockRounds(block: CustomBlock): number {
+  return clamp(Math.round(block.rounds ?? 1), MIN_ROUNDS, MAX_ROUNDS);
+}
+
+export function blockRest(block: CustomBlock): number {
+  return clamp(Math.round(block.restSec ?? 0), 0, MAX_BLOCK_SEC);
+}
+
+export function blockSeconds(block: CustomBlock): number {
+  return block.seconds * blockRounds(block) + blockRest(block) * Math.max(0, blockRounds(block) - 1);
+}
+
+export function blankBlock(label = 'Work', seconds = 60, rounds = 1, restSec = 0): CustomBlock {
+  return {
+    id: uid('cb'),
+    label,
+    seconds: clamp(Math.round(seconds), MIN_BLOCK_SEC, MAX_BLOCK_SEC),
+    rounds: clamp(Math.round(rounds), MIN_ROUNDS, MAX_ROUNDS),
+    restSec: clamp(Math.round(restSec), 0, MAX_BLOCK_SEC),
+  };
 }
 
 export function blankWorkout(): CustomWorkout {
@@ -15,14 +35,26 @@ export function blankWorkout(): CustomWorkout {
     id: uid('custom'),
     name: '',
     note: '',
-    blocks: [blankBlock('Round 1', 180), blankBlock('Rest', 60), blankBlock('Round 2', 180)],
+    blocks: [blankBlock('Exercise', 120, 3, 30)],
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
 }
 
 export function workoutSeconds(workout: CustomWorkout): number {
-  return workout.blocks.reduce((n, b) => n + b.seconds, 0);
+  return workout.blocks.reduce(
+    (n, b, index) =>
+      n +
+      b.seconds * blockRounds(b) +
+      blockRest(b) * Math.max(0, blockRounds(b) - 1) +
+      (index < workout.blocks.length - 1 ? blockRest(b) : 0),
+    0,
+  );
+}
+
+function isRest(block: CustomBlock) {
+  const label = block.label.toLowerCase();
+  return label === 'rest' || label.startsWith('rest ');
 }
 
 export function customWorkoutTemplates(): { id: string; name: string; note: string; blocks: CustomBlock[] }[] {
@@ -31,24 +63,18 @@ export function customWorkoutTemplates(): { id: string; name: string; note: stri
       id: 'tpl-intervals',
       name: '3 × 3 minute rounds',
       note: 'A clean boxing session: three rounds, one minute rest.',
-      blocks: [
-        blankBlock('Round 1', 180),
-        blankBlock('Rest', 60),
-        blankBlock('Round 2', 180),
-        blankBlock('Rest', 60),
-        blankBlock('Round 3', 180),
-      ],
+      blocks: [blankBlock('Boxing round', 180, 3, 60)],
     },
     {
       id: 'tpl-circuit',
       name: 'Bodyweight circuit',
       note: 'Five movements, forty seconds on, twenty off, three times through.',
       blocks: [
-        blankBlock('Push-ups', 40),
-        blankBlock('Squats', 40),
-        blankBlock('Plank', 40),
-        blankBlock('Reverse lunges', 40),
-        blankBlock('Mountain climbers', 40),
+        blankBlock('Push-ups', 40, 3, 20),
+        blankBlock('Squats', 40, 3, 20),
+        blankBlock('Plank', 40, 3, 20),
+        blankBlock('Reverse lunges', 40, 3, 20),
+        blankBlock('Mountain climbers', 40, 3, 20),
       ],
     },
     {
@@ -56,10 +82,9 @@ export function customWorkoutTemplates(): { id: string; name: string; note: stri
       name: 'Six-minute finisher',
       note: 'Short, sharp, no equipment. End a session with it or run it alone.',
       blocks: [
-        blankBlock('Jab–cross', 30),
-        blankBlock('Shadowbox', 30),
-        blankBlock('Squat jumps', 30),
-        blankBlock('Rest', 30),
+        blankBlock('Jab–cross', 30, 2, 15),
+        blankBlock('Shadowbox', 30, 2, 15),
+        blankBlock('Squat jumps', 30, 2, 15),
       ],
     },
   ];
@@ -67,44 +92,85 @@ export function customWorkoutTemplates(): { id: string; name: string; note: stri
 
 /** Turn a saved custom workout into something the session player understands. */
 export function customPlan(workout: CustomWorkout): SessionPlan {
-  const blocks = workout.blocks.length ? workout.blocks : [blankBlock('Work', 60)];
-  const workBlocks = blocks.filter((b) => b.label.toLowerCase() !== 'rest');
+  const exercises = workout.blocks.length ? workout.blocks : [blankBlock('Work', 60)];
+  const expanded: SessionPlan['blocks'] = [];
+
+  exercises.forEach((block, exerciseIndex) => {
+    const rounds = blockRounds(block);
+    const rest = blockRest(block);
+    const restLabel = isRest(block);
+
+    for (let round = 0; round < rounds; round += 1) {
+      expanded.push({
+        kind: restLabel ? 'rest' : 'work',
+        seconds: block.seconds,
+        label: block.label || 'Work',
+        sub: restLabel
+          ? 'Breathe. Shake it out.'
+          : `${block.seconds}s${rounds > 1 ? ` · round ${round + 1} of ${rounds}` : ''}`,
+        cues: [
+          {
+            text: restLabel ? 'REST' : (block.label || 'WORK').toUpperCase(),
+            detail: restLabel ? 'Recover' : rounds > 1 ? `Round ${round + 1} of ${rounds}` : 'Stay sharp',
+            speech: restLabel ? 'Rest' : block.label || 'Work',
+          },
+        ],
+      });
+
+      const hasNextRound = round < rounds - 1;
+      const hasNextExercise = exerciseIndex < exercises.length - 1;
+      if (rest > 0 && (hasNextRound || hasNextExercise)) {
+        expanded.push({
+          kind: 'rest',
+          seconds: rest,
+          label: 'Rest',
+          sub: 'Breathe. Next round is coming.',
+          cues: [{ text: 'REST', detail: `${rest}s`, speech: 'Rest' }],
+        });
+      }
+    }
+  });
+
   const total = workoutSeconds(workout);
+  const workBlocks = exercises.filter((block) => !isRest(block));
+  const totalRounds = workBlocks.reduce((sum, block) => sum + blockRounds(block), 0);
+  const averageWork = workBlocks.length
+    ? Math.round(workBlocks.reduce((sum, block) => sum + block.seconds, 0) / workBlocks.length)
+    : 60;
+  const restTotal = exercises.reduce(
+    (sum, block, index) =>
+      sum +
+      blockRest(block) * Math.max(0, blockRounds(block) - 1) +
+      (index < exercises.length - 1 ? blockRest(block) : 0),
+    0,
+  );
+  const restCount = exercises.reduce(
+    (sum, block, index) =>
+      sum +
+      (blockRest(block) > 0 ? Math.max(0, blockRounds(block) - 1) + (index < exercises.length - 1 ? 1 : 0) : 0),
+    0,
+  );
+
   return {
     id: uid('plan'),
     title: workout.name.trim() || 'Custom workout',
     type: 'conditioning',
     level: 'Intermediate',
     focus: 'Custom',
-    rounds: workBlocks.length,
-    workSec: Math.round(total / Math.max(1, blocks.length)),
-    restSec: 0,
+    rounds: Math.max(1, totalRounds),
+    workSec: averageWork,
+    restSec: restCount ? Math.round(restTotal / restCount) : 0,
     blocks: [
       {
         kind: 'prepare',
         seconds: PREP_SECONDS,
         label: 'Get ready',
-        sub: `${blocks.length} blocks · ${Math.max(1, Math.round(total / 60))} min. Your workout, your rules.`,
-        cues: [{ text: 'GET READY', detail: 'Set your space. First block is next.', speech: 'Get ready' }],
+        sub: `${exercises.length} exercises · ${Math.max(1, totalRounds)} rounds · ${Math.max(1, Math.round(total / 60))} min.`,
+        cues: [{ text: 'GET READY', detail: 'Set your space. First exercise is next.', speech: 'Get ready' }],
       },
-      ...blocks.map((b) => {
-        const isRest = b.label.toLowerCase() === 'rest' || b.label.toLowerCase().startsWith('rest ');
-        return {
-          kind: isRest ? ('rest' as const) : ('work' as const),
-          seconds: b.seconds,
-          label: b.label || 'Work',
-          sub: b.hint || (isRest ? 'Breathe. Shake it out.' : `${b.seconds}s · custom block`),
-          cues: [
-            {
-              text: (b.label || 'WORK').toUpperCase(),
-              detail: b.hint || (isRest ? 'Recover' : 'Stay sharp'),
-              speech: b.label || 'Work',
-            },
-          ],
-        };
-      }),
+      ...expanded,
     ],
-    summary: `${blocks.length} blocks · about ${Math.max(1, Math.round(total / 60))} min.`,
+    summary: `${exercises.length} exercises · ${Math.max(1, totalRounds)} rounds · about ${Math.max(1, Math.round(total / 60))} min.`,
     coachNote: workout.note || 'Your own session. Adjust it any time.',
   };
 }
