@@ -24,6 +24,9 @@ import { getOrCreatePushSubscription } from './push';
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
+const VOICE_BUCKET = 'cw-voice';
+const VOICE_MAX_BYTES = 8 * 1024 * 1024;
+const VOICE_MAX_SECONDS = 120;
 
 export const socialConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
@@ -369,9 +372,15 @@ interface SocialValue {
   sendMessage: (
     conversationId: string,
     body: string,
-    kind?: 'text' | 'workout' | 'plan',
+    kind?: 'text' | 'workout' | 'plan' | 'voice',
     payload?: Record<string, unknown>,
   ) => Promise<{ ok: boolean; message: string }>;
+  sendVoiceNote: (
+    conversationId: string,
+    blob: Blob,
+    durationSeconds: number,
+  ) => Promise<{ ok: boolean; message: string }>;
+  voiceUrl: (path: string) => Promise<{ url?: string; error?: string }>;
   markConversationRead: (conversationId: string) => Promise<void>;
   loadCrewEvents: (conversationId: string) => Promise<CrewEvent[]>;
   createCrewEvent: (
@@ -767,7 +776,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     async (
       conversationId: string,
       body: string,
-      kind: 'text' | 'workout' | 'plan' = 'text',
+      kind: 'text' | 'workout' | 'plan' | 'voice' = 'text',
       payload: Record<string, unknown> = {},
     ) => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
@@ -789,6 +798,53 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       return { ok: false, message: 'That message could not be sent.' };
     },
     [refreshConversations, session],
+  );
+
+  const sendVoiceNote = useCallback(
+    async (conversationId: string, blob: Blob, durationSeconds: number) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      if (blob.size === 0) return { ok: false, message: 'The recording was empty. Try again.' };
+      if (blob.size > VOICE_MAX_BYTES) return { ok: false, message: 'That voice note is too large. Keep it under 8 MB.' };
+      const duration = Math.max(1, Math.min(VOICE_MAX_SECONDS, Math.round(durationSeconds)));
+      const mime = blob.type || 'audio/webm';
+      const extension = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+      const path = `${conversationId}/${session.user.id}/${crypto.randomUUID()}.${extension}`;
+      const { error: uploadError } = await client.storage.from(VOICE_BUCKET).upload(path, blob, {
+        contentType: mime,
+        upsert: false,
+      });
+      if (uploadError) return { ok: false, message: friendlyError(uploadError) };
+
+      const result = await sendMessage(conversationId, 'Voice note', 'voice', {
+        voice: {
+          path,
+          duration,
+          mime,
+          size: blob.size,
+          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        },
+      });
+      if (!result.ok) {
+        await client.storage.from(VOICE_BUCKET).remove([path]).catch(() => undefined);
+      }
+      return result;
+    },
+    [sendMessage, session],
+  );
+
+  const voiceUrl = useCallback(
+    async (path: string) => {
+      if (!client || !session) return { error: 'Your Circle is still starting up.' };
+      if (!path) return { error: 'This voice note is unavailable.' };
+      const { data: signed, error: signError } = await client.storage
+        .from(VOICE_BUCKET)
+        .createSignedUrl(path, 3600);
+      if (signError || !signed?.signedUrl) {
+        return { error: signError ? friendlyError(signError) : 'This voice note could not be opened.' };
+      }
+      return { url: signed.signedUrl };
+    },
+    [session],
   );
 
   const markConversationRead = useCallback(
@@ -1313,6 +1369,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       loadConversation,
       openDirect,
       sendMessage,
+      sendVoiceNote,
+      voiceUrl,
       markConversationRead,
       createCrew,
       acceptCrewInvite,
@@ -1391,6 +1449,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       rotateCode,
       saveAccount,
       sendMessage,
+      sendVoiceNote,
+      voiceUrl,
       session,
       setConversationMuted,
       setCrewRole,

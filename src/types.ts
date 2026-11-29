@@ -190,7 +190,7 @@ export interface ConversationMember {
 
 export interface ConversationLastMessage {
   id: string;
-  kind: 'text' | 'workout' | 'plan' | 'clip' | 'system';
+  kind: 'text' | 'workout' | 'plan' | 'clip' | 'voice' | 'system';
   body: string;
   senderName?: string;
   createdAt: string;
@@ -264,13 +264,22 @@ export interface CrewInvite {
   createdAt: string;
 }
 
+export interface VoiceNoteMeta {
+  path?: string;
+  duration?: number;
+  mime?: string;
+  size?: number;
+  expiresAt?: string;
+  expired?: boolean;
+}
+
 export interface ChatMessage {
   id: string;
   conversationId: string;
   senderId: string;
   senderName: string;
   senderAvatar?: string;
-  kind: 'text' | 'workout' | 'plan' | 'clip' | 'system';
+  kind: 'text' | 'workout' | 'plan' | 'clip' | 'voice' | 'system';
   body: string;
   payload: Record<string, unknown>;
   createdAt: string;

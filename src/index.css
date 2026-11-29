@@ -6710,6 +6710,96 @@ section.card,
   opacity: 0.4;
   cursor: default;
 }
+.chat-mic {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 38px;
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.chat-mic:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.voice-recording {
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+}
+.voice-recording-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 50%;
+  background: #e05252;
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+.voice-recording-time {
+  flex: 1;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+@keyframes voice-pulse {
+  50% { opacity: 0.35; }
+}
+.chat-voice-status {
+  margin: 4px 4px 0;
+  text-align: center;
+}
+.voice-note {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 190px;
+  padding: 2px 0;
+}
+.voice-note.is-expired {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.voice-play {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 7px 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.voice-play:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.voice-play-icon {
+  font-size: 10px;
+}
+.voice-audio {
+  width: 100%;
+  min-width: 210px;
+  height: 34px;
+}
+.voice-meta {
+  color: var(--muted-2);
+  font-size: 9px;
+}
+.voice-error {
+  color: #e05252;
+  font-size: 10px;
+}
 .chat-privacy {
   margin: 6px 4px 0;
   text-align: center;

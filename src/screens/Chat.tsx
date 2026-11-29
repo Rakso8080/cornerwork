@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatMessage, ConversationData, ConversationMember, CustomWorkout } from '../types';
+import type { ChatMessage, ConversationData, ConversationMember, CustomWorkout, VoiceNoteMeta } from '../types';
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { programById } from '../data/programs';
 import { customPlan, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
 import { launch } from '../lib/start';
-import { IconArrowRight, IconBell, IconSend, IconTimer, IconUsers } from '../components/Icons';
+import { IconArrowRight, IconBell, IconMic, IconSend, IconTimer, IconUsers } from '../components/Icons';
 import { BackButton, Modal } from '../components/ui';
 
 function initials(name: string) {
@@ -44,6 +44,76 @@ function receiptLabel(message: ChatMessage, members: ConversationMember[], myId?
   if (readBy === 0) return 'Sent';
   if (readBy === others.length) return others.length === 1 ? 'Seen' : 'Seen by everyone';
   return `Seen by ${readBy}`;
+}
+
+function durationLabel(seconds: number) {
+  const safe = Math.max(0, Math.round(seconds));
+  return `${Math.floor(safe / 60)}:${String(safe % 60).padStart(2, '0')}`;
+}
+
+function VoiceBubble({ payload }: { payload: Record<string, unknown> }) {
+  const social = useSocial();
+  const voice = (payload.voice ?? {}) as VoiceNoteMeta;
+  const [url, setUrl] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const audioRef = useRef<HTMLAudioElement>(null);
+
+  useEffect(
+    () => () => {
+      audioRef.current?.pause();
+    },
+    [],
+  );
+
+  if (voice.expired || !voice.path) {
+    return (
+      <span className="voice-note is-expired">
+        <IconMic size={16} />
+        <span>{voice.expired ? 'Voice note expired after 30 days' : 'Voice note unavailable'}</span>
+      </span>
+    );
+  }
+
+  const open = async () => {
+    if (loading) return;
+    if (url) {
+      void audioRef.current?.play().catch(() => undefined);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    const result = await social.voiceUrl(voice.path!);
+    setLoading(false);
+    if (!result.url) {
+      setError(result.error ?? 'This voice note could not be opened.');
+      return;
+    }
+    setUrl(result.url);
+  };
+
+  return (
+    <span className="voice-note">
+      {!url ? (
+        <button
+          type="button"
+          className="voice-play"
+          aria-label="Play voice note"
+          disabled={loading}
+          onClick={() => void open()}
+        >
+          <span className="voice-play-icon">▶</span>
+          <span>{loading ? 'Opening…' : 'Play voice note'}</span>
+        </button>
+      ) : (
+        <audio ref={audioRef} className="voice-audio" controls src={url} preload="metadata" />
+      )}
+      <span className="voice-meta">
+        {durationLabel(Number(voice.duration) || 0)} · private audio · clears after 30 days
+      </span>
+      {error && <span className="voice-error">{error}</span>}
+    </span>
+  );
 }
 
 function MessageBubble({
@@ -88,6 +158,8 @@ function MessageBubble({
         {!mine && showSender && <span className="chat-sender-name">{message.senderName}</span>}
         {message.deletedAt ? (
           <span className="chat-text">Message removed</span>
+        ) : message.kind === 'voice' ? (
+          <VoiceBubble payload={message.payload} />
         ) : message.kind === 'workout' || message.kind === 'plan' ? (
           <span className="chat-share-card">
             <span className="eyebrow">{message.kind === 'plan' ? 'Training plan' : 'Workout'}</span>
@@ -151,8 +223,17 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const [muteBusy, setMuteBusy] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [voiceBusy, setVoiceBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastMessageRef = useRef('');
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const recordingSecondsRef = useRef(0);
+  const cancelRecordingRef = useRef(false);
   const myId = social.session?.user.id;
 
   const load = async (showLoading = false) => {
@@ -229,6 +310,104 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const startSharedWorkout = (workout: CustomWorkout) => {
     launch(customPlan(workout), navigate);
   };
+
+  const releaseRecordingStream = () => {
+    recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    recordingStreamRef.current = null;
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+  };
+
+  const sendVoiceBlob = async (blob: Blob, duration: number) => {
+    setVoiceBusy(true);
+    setSendError('');
+    const result = await social.sendVoiceNote(id, blob, duration);
+    setVoiceBusy(false);
+    if (!result.ok) {
+      setSendError(result.message);
+      return;
+    }
+    await load();
+  };
+
+  const stopRecording = (cancel = false) => {
+    cancelRecordingRef.current = cancel;
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+      recorderRef.current.stop();
+    } else {
+      releaseRecordingStream();
+      setRecording(false);
+    }
+  };
+
+  const startRecording = async () => {
+    if (recording || voiceBusy) return;
+    setSendError('');
+    if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setSendError('Voice notes are not supported in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordingStreamRef.current = stream;
+      const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+          ? 'audio/mp4'
+          : '';
+      const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      cancelRecordingRef.current = false;
+      recordingSecondsRef.current = 0;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordingChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(recordingChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        const duration = Math.max(1, recordingSecondsRef.current);
+        const cancelled = cancelRecordingRef.current;
+        recordingChunksRef.current = [];
+        releaseRecordingStream();
+        recorderRef.current = null;
+        setRecording(false);
+        setRecordSeconds(0);
+        if (!cancelled && blob.size > 0) void sendVoiceBlob(blob, duration);
+      };
+      recorder.start();
+      setRecording(true);
+      setRecordSeconds(0);
+      recordingTimerRef.current = window.setInterval(() => {
+        recordingSecondsRef.current += 1;
+        setRecordSeconds(recordingSecondsRef.current);
+        if (recordingSecondsRef.current >= 120) stopRecording(false);
+      }, 1000);
+    } catch (recordError) {
+      releaseRecordingStream();
+      setRecording(false);
+      setSendError(
+        recordError instanceof Error && /permission|denied/i.test(recordError.message)
+          ? 'Microphone permission was blocked. Allow it in your browser settings and try again.'
+          : 'The microphone could not start. Try again.',
+      );
+    }
+  };
+
+  useEffect(
+    () => () => {
+      cancelRecordingRef.current = true;
+      if (recordingTimerRef.current !== null) window.clearInterval(recordingTimerRef.current);
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') recorderRef.current.stop();
+      recordingStreamRef.current?.getTracks().forEach((track) => track.stop());
+    },
+    [],
+  );
 
   const share = async (kind: 'workout' | 'plan', body: string, payload: Record<string, unknown>) => {
     if (shareBusy) return;
@@ -399,36 +578,65 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                 {sendError}
               </p>
             )}
-            <div className="chat-composer">
-              <textarea
-                className="chat-input"
-                rows={1}
-                maxLength={2000}
-                value={body}
-                placeholder={`Message ${title}…`}
-                onChange={(event) => {
-                  setBody(event.target.value);
-                  setSendError('');
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.shiftKey) {
-                    event.preventDefault();
-                    void send();
-                  }
-                }}
-              />
-              <button
-                type="button"
-                className="chat-send"
-                aria-label="Send message"
-                disabled={!body.trim() || sending}
-                onClick={() => void send()}
-              >
-                <IconSend size={19} />
-              </button>
-            </div>
+            {voiceBusy && <p className="tiny muted chat-voice-status">Sending voice note…</p>}
+            {recording ? (
+              <div className="chat-composer voice-recording" role="group" aria-label="Voice note recording">
+                <span className="voice-recording-dot" aria-hidden />
+                <span className="voice-recording-time">{durationLabel(recordSeconds)} / 2:00</span>
+                <button type="button" className="text-link" onClick={() => stopRecording(true)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={voiceBusy || recordSeconds < 1}
+                  onClick={() => stopRecording(false)}
+                >
+                  Send voice
+                </button>
+              </div>
+            ) : (
+              <div className="chat-composer">
+                <button
+                  type="button"
+                  className="chat-mic"
+                  aria-label="Record a voice note"
+                  title="Record a voice note"
+                  disabled={sending || voiceBusy}
+                  onClick={() => void startRecording()}
+                >
+                  <IconMic size={18} />
+                </button>
+                <textarea
+                  className="chat-input"
+                  rows={1}
+                  maxLength={2000}
+                  value={body}
+                  placeholder={`Message ${title}…`}
+                  onChange={(event) => {
+                    setBody(event.target.value);
+                    setSendError('');
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.shiftKey) {
+                      event.preventDefault();
+                      void send();
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="chat-send"
+                  aria-label="Send message"
+                  disabled={!body.trim() || sending}
+                  onClick={() => void send()}
+                >
+                  <IconSend size={19} />
+                </button>
+              </div>
+            )}
             <p className="tiny muted chat-privacy">
-              Private to this {isCrew ? 'crew' : 'chat'} · no public feed. Messages are not end-to-end encrypted.
+              Private to this {isCrew ? 'crew' : 'chat'} · no public feed. Messages are not end-to-end encrypted. Voice audio clears after 30 days.
             </p>
           </div>
         </>
