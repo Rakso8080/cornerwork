@@ -1105,6 +1105,7 @@ function ChatsTab({
   onMessageFriend: (peerId: string) => void;
   onOpenCrews: () => void;
 }) {
+  const social = useSocial();
   return (
     <>
       <section className="card">
@@ -1127,9 +1128,15 @@ function ChatsTab({
               <button type="button" className="conversation-row" key={conversation.id} onClick={() => onOpen(conversation.id)}>
                 {(() => {
                   const peer = conversation.members.find((member) => member.id !== myId) ?? conversation.members[0];
+                  const online = conversation.members.some(
+                    (member) => member.id !== myId && member.status === 'active' && social.isOnline(member.id),
+                  );
                   return (
                     <span className="conversation-avatar">
                       {peer?.avatar ? <img src={peer.avatar} alt="" /> : initials(conversation.title) || '?'}
+                      {online && (
+                        <span className="online-dot is-on conversation-online" role="img" aria-label="Online" />
+                      )}
                     </span>
                   );
                 })()}

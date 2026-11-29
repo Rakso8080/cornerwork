@@ -445,6 +445,12 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     [data?.members],
   );
   const memberCount = activeMembers.length || 1;
+  const peerOnline = !isCrew && social.isOnline(data?.conversation.peerId);
+  const crewOnline = isCrew
+    ? activeMembers.filter((member) => member.id !== myId && social.isOnline(member.id)).length
+    : 0;
+  const showOnline = !isCrew || crewOnline > 0;
+  const statusLine = isCrew ? `${crewOnline} online · ` : peerOnline ? 'Online · ' : 'Offline · ';
 
   return (
     <div className="screen chat-screen">
@@ -459,9 +465,15 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
               </span>
             )}
           </div>
-          <span className="tiny muted">
-            {data?.conversation.crew?.gym || (isCrew ? 'Private crew chat' : 'Private chat')}
-            {isCrew ? ' · only this crew can see it' : ' · only you two can see it'}
+          <span className="tiny muted chat-status">
+            {showOnline && (
+              <span className={`online-dot${isCrew || peerOnline ? ' is-on' : ''}`} aria-hidden />
+            )}
+            <span>
+              {statusLine}
+              {data?.conversation.crew?.gym || (isCrew ? 'Private crew chat' : 'Private chat')}
+              {isCrew ? ' · only this crew can see it' : ' · only you two can see it'}
+            </span>
           </span>
         </div>
         {data?.conversation.myStatus === 'active' && (

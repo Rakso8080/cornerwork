@@ -480,9 +480,15 @@ export default function Crew({
                 <div className="crew-member" key={member.id}>
                   <Avatar name={member.name} avatar={member.avatar} />
                   <span className="list-main">
-                    <span className="mini-title">{member.name}</span>
+                    <span className="mini-title">
+                      {member.name}
+                      {member.id !== social.session?.user.id && social.isOnline(member.id) && (
+                        <span className="online-dot is-on member-online" role="img" aria-label="Online" />
+                      )}
+                    </span>
                     <span className="tiny muted block">
                       {member.role === 'owner' ? 'Owner' : member.role === 'coach' ? 'Coach' : 'Member'}
+                      {social.isOnline(member.id) ? ' · online' : ''}
                     </span>
                   </span>
                   {member.id !== social.session?.user.id && isOwner && (

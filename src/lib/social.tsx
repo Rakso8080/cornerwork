@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type RealtimeChannel, type Session, type SupabaseClient } from '@supabase/supabase-js';
 import type {
   AppState,
   ChatMessage,
@@ -364,6 +364,9 @@ interface SocialValue {
   conversations: ConversationSummary[];
   crewInvites: CrewInvite[];
   conversationsLoading: boolean;
+  /** Members currently in a shared private chat, by user id. */
+  online: Record<string, boolean>;
+  isOnline: (userId?: string | null) => boolean;
   chatError: string;
   error: string;
   refresh: () => Promise<void>;
@@ -440,6 +443,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<CircleData | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [crewInvites, setCrewInvites] = useState<CrewInvite[]>([]);
+  const [online, setOnline] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState(socialConfigured);
   const [conversationsLoading, setConversationsLoading] = useState(socialConfigured);
   const [chatError, setChatError] = useState('');
@@ -663,6 +667,75 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       void client.removeChannel(channel);
     };
   }, [session, refreshConversations]);
+
+  // Online status rides on the private conversation channel: only people in the
+  // chat can see who is connected, and closing the app clears it immediately.
+  const myId = session?.user.id;
+  const presenceIds = useMemo(
+    () =>
+      conversations
+        .filter((conversation) =>
+          conversation.members.some((member) => member.id === myId && member.status === 'active'),
+        )
+        .map((conversation) => conversation.id)
+        .sort()
+        .join(','),
+    [conversations, myId],
+  );
+  const presenceChannels = useRef<Map<string, RealtimeChannel>>(new Map());
+
+  useEffect(() => {
+    if (!client || !session) return;
+    const me = session.user.id;
+    const wanted = presenceIds ? presenceIds.split(',') : [];
+    const wantedSet = new Set(wanted);
+
+    const publish = () => {
+      const next: Record<string, boolean> = {};
+      for (const channel of presenceChannels.current.values()) {
+        for (const key of Object.keys(channel.presenceState())) {
+          if (key !== me) next[key] = true;
+        }
+      }
+      setOnline(next);
+    };
+
+    for (const [id, channel] of [...presenceChannels.current]) {
+      if (wantedSet.has(id)) continue;
+      presenceChannels.current.delete(id);
+      void client.removeChannel(channel);
+    }
+
+    for (const id of wanted) {
+      if (presenceChannels.current.has(id)) continue;
+      const channel = client.channel(`cw-online-${id}`, {
+        config: { presence: { key: me } },
+      });
+      channel.on('presence', { event: 'sync' }, publish);
+      channel.subscribe((status) => {
+        if (status !== 'SUBSCRIBED') return;
+        void channel.track({ at: new Date().toISOString() });
+        publish();
+      });
+      presenceChannels.current.set(id, channel);
+    }
+    publish();
+  }, [presenceIds, session]);
+
+  useEffect(() => {
+    const channels = presenceChannels.current;
+    return () => {
+      presenceChannels.current = new Map();
+      setOnline({});
+      if (!client) return;
+      for (const channel of channels.values()) void client.removeChannel(channel);
+    };
+  }, [myId]);
+
+  const isOnline = useCallback(
+    (userId?: string | null) => Boolean(userId && online[userId]),
+    [online],
+  );
 
   const addFriend = useCallback(
     async (input: string) => {
@@ -1363,6 +1436,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       conversations,
       crewInvites,
       conversationsLoading,
+      online,
+      isOnline,
       chatError,
       error,
       refresh,
@@ -1421,6 +1496,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       enableAlerts,
       error,
       inviteCrewMember,
+      isOnline,
       leaveCrew,
       loadConversation,
       loading,
@@ -1440,6 +1516,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       joinCrewCode,
       markConversationRead,
       markRead,
+      online,
       openDirect,
       refresh,
       removeCrewMember,
