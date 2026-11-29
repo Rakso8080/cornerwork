@@ -47,13 +47,7 @@ self.addEventListener('push', (event) => {
     data: { url: target },
   };
 
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
-      // The open app already shows its own in-app notice.
-      if (windows.some((client) => client.visibilityState === 'visible')) return undefined;
-      return self.registration.showNotification(title, options);
-    }),
-  );
+  event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {
