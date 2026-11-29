@@ -3,6 +3,7 @@ import type { ChatMessage, ConversationData, ConversationMember } from '../types
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { programById } from '../data/programs';
+import { workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
 import { IconArrowRight, IconBell, IconSend, IconTimer, IconUsers } from '../components/Icons';
 import { BackButton, Modal } from '../components/ui';
 
@@ -49,12 +50,19 @@ function MessageBubble({
   mine,
   showSender,
   receipt,
+  onOpenWorkouts,
 }: {
   message: ChatMessage;
   mine: boolean;
   showSender: boolean;
   receipt?: string;
+  onOpenWorkouts: () => void;
 }) {
+  const { saveCustomWorkout } = useStore();
+  const [savedWorkout, setSavedWorkout] = useState(false);
+  const sharedWorkout =
+    message.kind === 'workout' ? workoutFromPayload(message.payload.workout) : null;
+
   if (message.kind === 'system') {
     return (
       <div className="chat-system">
@@ -83,6 +91,23 @@ function MessageBubble({
             <span className="mini-title">{String(message.payload.title ?? message.body)}</span>
             {typeof message.payload.summary === 'string' && (
               <span className="tiny muted">{message.payload.summary}</span>
+            )}
+            {sharedWorkout && !mine && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm chat-save-workout"
+                onClick={() => {
+                  saveCustomWorkout(sharedWorkout);
+                  setSavedWorkout(true);
+                }}
+              >
+                {savedWorkout ? 'Saved to my workouts' : 'Save to my workouts'}
+              </button>
+            )}
+            {savedWorkout && (
+              <button type="button" className="text-link" onClick={onOpenWorkouts}>
+                Open my workouts
+              </button>
             )}
           </span>
         ) : (
@@ -329,6 +354,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                       mine={message.senderId === myId}
                       showSender={showSender}
                       receipt={receiptLabel(message, activeMembers, myId)}
+                      onOpenWorkouts={() => navigate('custom')}
                     />
                   </div>
                 );
@@ -398,7 +424,37 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             )}
 
       <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share training">
-        <p className="small muted">Your friend sees the card, not your private notes or full training history.</p>
+                        <p className="small muted">Your friend sees the card, not your private notes or full training history.</p>
+        {state.customWorkouts.length > 0 && (
+          <>
+            <p className="eyebrow crew-subhead">My custom workouts</p>
+            <div className="share-options">
+              {state.customWorkouts.map((workout) => (
+                <button
+                  type="button"
+                  className="list-card"
+                  key={workout.id}
+                  disabled={shareBusy}
+                  onClick={() =>
+                    void share('workout', workout.name, {
+                      title: workout.name,
+                      summary: `${workout.blocks.length} exercises · ${Math.max(1, Math.round(workoutSeconds(workout) / 60))} min`,
+                      workout: workoutSharePayload(workout),
+                    })
+                  }
+                >
+                  <span className="list-main">
+                    <span className="mini-title">{workout.name}</span>
+                    <span className="tiny muted block">
+                      {workout.blocks.length} exercises · {Math.max(1, Math.round(workoutSeconds(workout) / 60))} min
+                    </span>
+                  </span>
+                  <IconSend size={15} />
+                </button>
+              ))}
+            </div>
+          </>
+        )}
         {recentSessions.length === 0 && !activeProgram && (
           <p className="small muted mt-12">Log a workout or start a plan first, then share it here.</p>
         )}

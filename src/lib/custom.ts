@@ -41,6 +41,56 @@ export function blankWorkout(): CustomWorkout {
   };
 }
 
+export function workoutSharePayload(workout: CustomWorkout) {
+  return {
+    name: workout.name,
+    note: workout.note,
+    blocks: workout.blocks.map((block) => ({
+      label: block.label,
+      seconds: block.seconds,
+      rounds: blockRounds(block),
+      restSec: blockRest(block),
+      hint: block.hint,
+    })),
+  };
+}
+
+/** Validate a workout that arrived in a private chat before saving it locally. */
+export function workoutFromPayload(value: unknown): CustomWorkout | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as { name?: unknown; note?: unknown; blocks?: unknown };
+  if (!Array.isArray(raw.blocks) || raw.blocks.length === 0) return null;
+
+  const blocks: CustomBlock[] = [];
+  for (const item of raw.blocks.slice(0, MAX_BLOCKS)) {
+    if (!item || typeof item !== 'object') continue;
+    const block = item as Record<string, unknown>;
+    const seconds = Number(block.seconds);
+    if (!Number.isFinite(seconds) || seconds <= 0) continue;
+    const label = typeof block.label === 'string' ? block.label.trim().slice(0, 28) : 'Exercise';
+    blocks.push(
+      blankBlock(
+        label || 'Exercise',
+        seconds,
+        Number(block.rounds) || 1,
+        Number(block.restSec) || 0,
+      ),
+    );
+  }
+  if (blocks.length === 0) return null;
+
+  const now = new Date().toISOString();
+  return {
+    id: uid('custom'),
+    name:
+      (typeof raw.name === 'string' ? raw.name.trim().slice(0, 40) : '') || 'Shared workout',
+    note: typeof raw.note === 'string' ? raw.note.trim().slice(0, 120) : '',
+    blocks,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
 export function workoutSeconds(workout: CustomWorkout): number {
   return workout.blocks.reduce(
     (n, b, index) =>

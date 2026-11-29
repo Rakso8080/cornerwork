@@ -6520,6 +6520,10 @@ section.card,
   margin: 0 0 7px 4px;
   color: var(--muted);
 }
+.chat-save-workout {
+  align-self: flex-start;
+  margin-top: 5px;
+}
 .share-options {
   display: flex;
   flex-direction: column;
