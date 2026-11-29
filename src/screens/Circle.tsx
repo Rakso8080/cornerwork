@@ -506,6 +506,7 @@ export default function Circle({
                       <span className="tiny muted block">
                         {report.reason} · {relativeDate(report.createdAt)}
                       </span>
+                      {report.messageId && <span className="tiny muted block">about a specific message</span>}
                       {report.details && <span className="small block">{report.details}</span>}
                     </span>
                   </div>

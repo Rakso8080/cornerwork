@@ -18,11 +18,13 @@ import type {
   CrewRecap,
   GymPresence,
   MessageSearchHit,
+  NotificationPrefs,
   OwnerInbox,
   PendingMessage,
   PlanTally,
   WeeklyPact,
 } from '../types';
+import { putVoice, takeVoice } from './voiceOutbox';
 import { useStore } from './store';
 import { snapshotForState } from './share';
 import { getOrCreatePushSubscription } from './push';
@@ -32,6 +34,13 @@ const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | un
 const VOICE_BUCKET = 'cw-voice';
 const VOICE_MAX_BYTES = 8 * 1024 * 1024;
 const VOICE_MAX_SECONDS = 120;
+const DEFAULT_PREFS: NotificationPrefs = {
+  messages: true,
+  nudges: true,
+  reminders: true,
+  quietFrom: null,
+  quietTo: null,
+};
 const OUTBOX_KEY = 'cornerwork-outbox-v1';
 const TYPING_WINDOW = 5000;
 const NETWORK_ERROR = /fetch|network|load failed|timeout|offline/i;
@@ -447,8 +456,20 @@ interface SocialValue {
     title: string,
     startsAt: string,
     location?: string,
+    repeatWeeks?: number,
   ) => Promise<{ ok: boolean; message: string }>;
   setCrewRsvp: (eventId: string, status: 'in' | 'maybe' | 'out') => Promise<{ ok: boolean; message: string }>;
+  setEventCheckin: (eventId: string, went: boolean, note?: string) => Promise<{ ok: boolean; message: string }>;
+  editMessage: (messageId: string, body: string) => Promise<{ ok: boolean; message: string }>;
+  loadMessageEdits: (conversationId: string) => Promise<Record<string, string>>;
+  loadPreviousCrewPlan: (
+    conversationId: string,
+  ) => Promise<{ title: string; payload: Record<string, unknown> } | null>;
+  loadNotificationPrefs: () => Promise<NotificationPrefs>;
+  saveNotificationPrefs: (prefs: NotificationPrefs) => Promise<{ ok: boolean; message: string }>;
+  resetPassword: (email: string) => Promise<{ ok: boolean; message: string }>;
+  changePassword: (password: string) => Promise<{ ok: boolean; message: string }>;
+  passwordRecovery: boolean;
   loadCrewPlan: (conversationId: string) => Promise<CrewPlan | null>;
   setCrewPlan: (
     conversationId: string,
@@ -477,7 +498,12 @@ interface SocialValue {
   leaveCrew: (conversationId: string) => Promise<{ ok: boolean; message: string }>;
   setCrewRole: (conversationId: string, userId: string, role: 'member' | 'coach') => Promise<{ ok: boolean; message: string }>;
   blockUser: (userId: string) => Promise<{ ok: boolean; message: string }>;
-  reportUser: (userId: string, reason: string, details?: string) => Promise<{ ok: boolean; message: string }>;
+  reportUser: (
+    userId: string,
+    reason: string,
+    details?: string,
+    context?: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; message: string }>;
   rotateCode: () => Promise<{ ok: boolean; message: string; code?: string }>;
   addFriend: (input: string) => Promise<{ ok: boolean; message: string }>;
   respond: (friendshipId: string, accept: boolean) => Promise<{ ok: boolean; message: string }>;
@@ -501,6 +527,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const [crewInvites, setCrewInvites] = useState<CrewInvite[]>([]);
   const [online, setOnline] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState<PendingMessage[]>(readOutbox);
+  const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [typingEntries, setTypingEntries] = useState<
     Record<string, { conversationId: string; name: string; at: number }>
   >({});
@@ -545,7 +572,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
         }
       });
 
-    const { data: subscription } = client.auth.onAuthStateChange((_event, next) => {
+    const { data: subscription } = client.auth.onAuthStateChange((event, next) => {
+      if (event === 'PASSWORD_RECOVERY') setPasswordRecovery(true);
       if (!cancelled) setSession(next);
     });
     return () => {
@@ -995,6 +1023,50 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     flushing.current = true;
     try {
       for (const item of [...pendingRef.current]) {
+        if (item.kind === 'voice') {
+          const blob = await takeVoice(item.id).catch(() => null);
+          if (!blob) {
+            setPending((current) => current.filter((entry) => entry.id !== item.id));
+            continue;
+          }
+          const mime = blob.type || 'audio/webm';
+          const extension = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+          const path = `${item.conversationId}/${session.user.id}/${crypto.randomUUID()}.${extension}`;
+          const { error: uploadError } = await client.storage.from(VOICE_BUCKET).upload(path, blob, {
+            contentType: mime,
+            upsert: false,
+          });
+          if (uploadError) {
+            if (NETWORK_ERROR.test(uploadError.message)) {
+              await putVoice(item.id, blob).catch(() => undefined);
+              return;
+            }
+            setPending((current) => current.filter((entry) => entry.id !== item.id));
+            continue;
+          }
+          const duration = typeof item.payload.duration === 'number' ? item.payload.duration : 1;
+          const { error: voiceError } = await client.rpc('cw_send_message', {
+            p_conversation: item.conversationId,
+            p_body: 'Voice note',
+            p_kind: 'voice',
+            p_payload: {
+              voice: {
+                path,
+                duration,
+                mime,
+                size: blob.size,
+                expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+              },
+            },
+          });
+          if (voiceError && NETWORK_ERROR.test(voiceError.message)) {
+            await putVoice(item.id, blob).catch(() => undefined);
+            return;
+          }
+          setPending((current) => current.filter((entry) => entry.id !== item.id));
+          continue;
+        }
+
         const { error: rpcError } = await client.rpc('cw_send_message', {
           p_conversation: item.conversationId,
           p_body: item.body,
@@ -1255,11 +1327,45 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     };
   }, [conversations, session]);
 
+  const queueVoiceNote = useCallback(
+    async (conversationId: string, blob: Blob, durationSeconds: number) => {
+      const id = crypto.randomUUID();
+      try {
+        await putVoice(id, blob);
+      } catch {
+        return false;
+      }
+      setPending((current) => [
+        ...current,
+        {
+          id,
+          conversationId,
+          body: 'Voice note',
+          kind: 'voice',
+          payload: {
+            duration: Math.max(1, Math.min(VOICE_MAX_SECONDS, Math.round(durationSeconds))),
+            mime: blob.type || 'audio/webm',
+            size: blob.size,
+          },
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      return true;
+    },
+    [],
+  );
+
   const sendVoiceNote = useCallback(
     async (conversationId: string, blob: Blob, durationSeconds: number) => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
       if (blob.size === 0) return { ok: false, message: 'The recording was empty. Try again.' };
       if (blob.size > VOICE_MAX_BYTES) return { ok: false, message: 'That voice note is too large. Keep it under 8 MB.' };
+      if (!navigator.onLine) {
+        const queued = await queueVoiceNote(conversationId, blob, durationSeconds);
+        return queued
+          ? { ok: true, queued: true, message: 'Saved. The voice note sends when you are back online.' }
+          : { ok: false, message: 'You are offline and the recording could not be stored.' };
+      }
       const duration = Math.max(1, Math.min(VOICE_MAX_SECONDS, Math.round(durationSeconds)));
       const mime = blob.type || 'audio/webm';
       const extension = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
@@ -1268,7 +1374,15 @@ export function SocialProvider({ children }: { children: ReactNode }) {
         contentType: mime,
         upsert: false,
       });
-      if (uploadError) return { ok: false, message: friendlyError(uploadError) };
+      if (uploadError) {
+        if (NETWORK_ERROR.test(uploadError.message)) {
+          const queued = await queueVoiceNote(conversationId, blob, durationSeconds);
+          if (queued) {
+            return { ok: true, queued: true, message: 'Saved. The voice note sends when you are back online.' };
+          }
+        }
+        return { ok: false, message: friendlyError(uploadError) };
+      }
 
       const result = await sendMessage(conversationId, 'Voice note', 'voice', {
         voice: {
@@ -1284,7 +1398,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       }
       return result;
     },
-    [sendMessage, session],
+    [queueVoiceNote, sendMessage, session],
   );
 
   const voiceUrl = useCallback(
@@ -1348,17 +1462,26 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   );
 
   const createCrewEvent = useCallback(
-    async (conversationId: string, title: string, startsAt: string, location?: string) => {
+    async (conversationId: string, title: string, startsAt: string, location?: string, repeatWeeks = 0) => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
       const { data: result, error: rpcError } = await client.rpc('cw_create_crew_event', {
         p_conversation: conversationId,
         p_title: title,
         p_starts_at: startsAt,
         p_location: location ?? null,
+        p_repeat_weeks: Math.max(0, Math.min(4, Math.round(repeatWeeks))),
       });
       if (rpcError) return { ok: false, message: friendlyError(rpcError) };
-      const value = (result ?? {}) as { status?: string };
-      if (value.status === 'created') return { ok: true, message: 'Session added to the crew board.' };
+      const value = (result ?? {}) as { status?: string; count?: number };
+      if (value.status === 'created') {
+        return {
+          ok: true,
+          message:
+            repeatWeeks > 0
+              ? `Session added weekly for ${value.count ?? repeatWeeks + 1} weeks.`
+              : 'Session added to the crew board.',
+        };
+      }
       if (value.status === 'invalid_title') return { ok: false, message: 'Give the session a title.' };
       if (value.status === 'invalid_time') return { ok: false, message: 'Choose a time in the future.' };
       return { ok: false, message: 'That session could not be added.' };
@@ -1380,6 +1503,130 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     },
     [session],
   );
+
+  const setEventCheckin = useCallback(
+    async (eventId: string, went: boolean, note = '') => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_set_event_checkin', {
+        p_event: eventId,
+        p_went: went,
+        p_note: note.trim() || null,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'saved') return { ok: true, message: went ? 'Logged as went.' : 'Logged as missed.' };
+      if (value.status === 'too_early') {
+        return { ok: false, message: 'You can check in once the session has started.' };
+      }
+      return { ok: false, message: 'That check-in could not be saved.' };
+    },
+    [session],
+  );
+
+  const editMessage = useCallback(
+    async (messageId: string, body: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const trimmed = body.trim();
+      if (!trimmed) return { ok: false, message: 'A message cannot be empty.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_edit_message', {
+        p_message: messageId,
+        p_body: trimmed,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status === 'edited') return { ok: true, message: 'Message updated.' };
+      if (value.status === 'too_late') return { ok: false, message: 'Messages can be edited for 24 hours.' };
+      if (value.status === 'empty') return { ok: false, message: 'A message cannot be empty.' };
+      return { ok: false, message: 'That message could not be edited.' };
+    },
+    [session],
+  );
+
+  const loadMessageEdits = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return {};
+      const { data: result, error: rpcError } = await client.rpc('cw_get_edited_messages', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) return {};
+      const rows = Array.isArray(result) ? (result as { id?: string; editedAt?: string }[]) : [];
+      const map: Record<string, string> = {};
+      for (const row of rows) {
+        if (row.id && row.editedAt) map[row.id] = row.editedAt;
+      }
+      return map;
+    },
+    [session],
+  );
+
+  const loadPreviousCrewPlan = useCallback(
+    async (conversationId: string) => {
+      if (!client || !session) return null;
+      const { data: result, error: rpcError } = await client.rpc('cw_get_previous_crew_plan', {
+        p_conversation: conversationId,
+      });
+      if (rpcError) return null;
+      const value = (result ?? {}) as Record<string, unknown>;
+      if (value.status !== 'ok') return null;
+      return {
+        title: String(value.title ?? ''),
+        payload: (value.payload ?? {}) as Record<string, unknown>,
+      };
+    },
+    [session],
+  );
+
+  const loadNotificationPrefs = useCallback(async (): Promise<NotificationPrefs> => {
+    if (!client || !session) return DEFAULT_PREFS;
+    const { data: result, error: rpcError } = await client.rpc('cw_get_notification_prefs');
+    if (rpcError) return DEFAULT_PREFS;
+    const value = (result ?? {}) as Record<string, unknown>;
+    return {
+      messages: value.messages !== false,
+      nudges: value.nudges !== false,
+      reminders: value.reminders !== false,
+      quietFrom: typeof value.quietFrom === 'number' ? value.quietFrom : null,
+      quietTo: typeof value.quietTo === 'number' ? value.quietTo : null,
+    };
+  }, [session]);
+
+  const saveNotificationPrefs = useCallback(
+    async (prefs: NotificationPrefs) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { error: rpcError } = await client.rpc('cw_set_notification_prefs', {
+        p_prefs: {
+          messages: prefs.messages,
+          nudges: prefs.nudges,
+          reminders: prefs.reminders,
+          quietFrom: prefs.quietFrom,
+          quietTo: prefs.quietTo,
+          utcOffset: -new Date().getTimezoneOffset(),
+        },
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      return { ok: true, message: 'Alert settings saved.' };
+    },
+    [session],
+  );
+
+  const resetPassword = useCallback(async (email: string) => {
+    if (!client) return { ok: false, message: 'Your Circle is still starting up.' };
+    const normalized = email.trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(normalized)) return { ok: false, message: 'Enter the email you saved.' };
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const { error } = await client.auth.resetPasswordForEmail(normalized, { redirectTo });
+    if (error) return { ok: false, message: friendlyError(error) };
+    return { ok: true, message: 'Check your inbox for the reset link, then set a new password here.' };
+  }, []);
+
+  const changePassword = useCallback(async (password: string) => {
+    if (!client) return { ok: false, message: 'Your Circle is still starting up.' };
+    if (password.length < 8) return { ok: false, message: 'Use at least 8 characters.' };
+    const { error } = await client.auth.updateUser({ password });
+    if (error) return { ok: false, message: friendlyError(error) };
+    setPasswordRecovery(false);
+    return { ok: true, message: 'Password updated. Use it the next time you sign in.' };
+  }, []);
 
   const loadCrewPlan = useCallback(
     async (conversationId: string) => {
@@ -1714,13 +1961,13 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   );
 
   const reportUser = useCallback(
-    async (userId: string, reason: string, details = '') => {
+    async (userId: string, reason: string, details = '', context: Record<string, unknown> = {}) => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
       const { data: result, error: rpcError } = await client.rpc('cw_report_user', {
         p_target: userId,
         p_reason: reason,
         p_details: details || null,
-        p_context: { source: 'circle' },
+        p_context: { source: 'circle', ...context },
       });
       if (rpcError) return { ok: false, message: friendlyError(rpcError) };
       const value = (result ?? {}) as { status?: string };
@@ -1834,6 +2081,15 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       loadOwnerReports,
       claimOwner,
       deleteCircleData,
+      setEventCheckin,
+      editMessage,
+      loadMessageEdits,
+      loadPreviousCrewPlan,
+      loadNotificationPrefs,
+      saveNotificationPrefs,
+      resetPassword,
+      changePassword,
+      passwordRecovery,
       chatError,
       error,
       refresh,
@@ -1891,10 +2147,19 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       declineCrewInvite,
       enableAlerts,
       error,
+      changePassword,
       claimOwner,
       clearPact,
       deleteCircleData,
+      editMessage,
       flushOutbox,
+      loadMessageEdits,
+      loadNotificationPrefs,
+      loadPreviousCrewPlan,
+      passwordRecovery,
+      resetPassword,
+      saveNotificationPrefs,
+      setEventCheckin,
       inviteCrewMember,
       isOnline,
       leaveCrew,

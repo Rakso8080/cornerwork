@@ -252,6 +252,12 @@ export interface CrewEvent {
   maybe: number;
   out: number;
   mine?: 'in' | 'maybe' | 'out';
+  seriesId?: string;
+  repeatWeekly?: boolean;
+  went?: number;
+  skipped?: number;
+  myCheck?: boolean | null;
+  notes?: { name: string; note: string }[];
 }
 
 export interface CrewInvite {
@@ -304,6 +310,7 @@ export interface OwnerReport {
   targetName: string;
   reason: string;
   details?: string;
+  messageId?: string;
   status: string;
   createdAt: string;
 }
@@ -318,7 +325,7 @@ export interface PendingMessage {
   id: string;
   conversationId: string;
   body: string;
-  kind: 'text' | 'workout' | 'plan';
+  kind: 'text' | 'workout' | 'plan' | 'voice';
   payload: Record<string, unknown>;
   createdAt: string;
 }
@@ -334,6 +341,15 @@ export interface ChatMessage {
   payload: Record<string, unknown>;
   createdAt: string;
   deletedAt?: string;
+  editedAt?: string;
+}
+
+export interface NotificationPrefs {
+  messages: boolean;
+  nudges: boolean;
+  reminders: boolean;
+  quietFrom: number | null;
+  quietTo: number | null;
 }
 
 export interface ConversationData {

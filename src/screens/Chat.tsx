@@ -130,6 +130,8 @@ function MessageBubble({
   receipt,
   onOpenWorkouts,
   onStartWorkout,
+  onEdit,
+  onReport,
 }: {
   message: ChatMessage;
   mine: boolean;
@@ -137,6 +139,8 @@ function MessageBubble({
   receipt?: string;
   onOpenWorkouts: () => void;
   onStartWorkout: (workout: CustomWorkout) => void;
+  onEdit?: () => void;
+  onReport?: () => void;
 }) {
   const { saveCustomWorkout } = useStore();
   const [savedWorkout, setSavedWorkout] = useState(false);
@@ -210,9 +214,24 @@ function MessageBubble({
         )}
         <span className="chat-time">
           {timeLabel(message.createdAt)}
+          {message.editedAt ? ' · edited' : ''}
           {message.deletedAt ? ' · removed' : ''}
         </span>
         {receipt && <span className="chat-receipt">{receipt}</span>}
+        {!message.deletedAt && (onEdit || onReport) && (
+          <span className="chat-message-actions">
+            {onEdit && (
+              <button type="button" className="text-link" onClick={onEdit}>
+                Edit
+              </button>
+            )}
+            {onReport && (
+              <button type="button" className="text-link danger-text" onClick={onReport}>
+                Report
+              </button>
+            )}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -243,6 +262,15 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const [pactError, setPactError] = useState('');
   const [activityMessage, setActivityMessage] = useState('');
   const [activityBusy, setActivityBusy] = useState(false);
+  const [editTarget, setEditTarget] = useState<ChatMessage | null>(null);
+  const [editBody, setEditBody] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState('');
+  const [reportTarget, setReportTarget] = useState<ChatMessage | null>(null);
+  const [reportReason, setReportReason] = useState('harassment');
+  const [reportDetails, setReportDetails] = useState('');
+  const [reportBusy, setReportBusy] = useState(false);
+  const [reportError, setReportError] = useState('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastMessageRef = useRef('');
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -276,6 +304,21 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         });
         setHasOlder((current) => current && next.messages.length >= 50);
         setError('');
+        if (showLoading) {
+          void social.loadMessageEdits(id).then((edits) => {
+            if (!Object.keys(edits).length) return;
+            setData((current) =>
+              current
+                ? {
+                    ...current,
+                    messages: current.messages.map((message) =>
+                      edits[message.id] ? { ...message, editedAt: edits[message.id] } : message,
+                    ),
+                  }
+                : current,
+            );
+          });
+        }
         if (next.conversation.myStatus === 'active') {
           void social.markConversationRead(id);
         }
@@ -419,6 +462,47 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     const result = await social.sendNudge(id);
     setActivityBusy(false);
     setActivityMessage(result.ok ? (message || result.message) : result.message);
+  };
+
+  const saveEdit = async () => {
+    if (!editTarget || editBusy) return;
+    setEditBusy(true);
+    setEditError('');
+    const result = await social.editMessage(editTarget.id, editBody);
+    setEditBusy(false);
+    if (!result.ok) {
+      setEditError(result.message);
+      return;
+    }
+    const editedAt = new Date().toISOString();
+    setData((current) =>
+      current
+        ? {
+            ...current,
+            messages: current.messages.map((message) =>
+              message.id === editTarget.id ? { ...message, body: editBody.trim(), editedAt } : message,
+            ),
+          }
+        : current,
+    );
+    setEditTarget(null);
+  };
+
+  const sendReport = async () => {
+    if (!reportTarget || reportBusy) return;
+    setReportBusy(true);
+    setReportError('');
+    const result = await social.reportUser(reportTarget.senderId, reportReason, reportDetails, {
+      messageId: reportTarget.id,
+      conversationId: id,
+    });
+    setReportBusy(false);
+    if (!result.ok) {
+      setReportError(result.message);
+      return;
+    }
+    setReportTarget(null);
+    setActivityMessage(result.message);
   };
 
   const trainNow = async () => {
@@ -722,19 +806,45 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                       receipt={receiptLabel(message, activeMembers, myId)}
                       onOpenWorkouts={() => navigate('custom')}
                       onStartWorkout={startSharedWorkout}
+                      onEdit={
+                        message.kind === 'text' && message.senderId === myId && !message.deletedAt
+                          ? () => {
+                              setEditTarget(message);
+                              setEditBody(message.body);
+                              setEditError('');
+                            }
+                          : undefined
+                      }
+                      onReport={
+                        message.kind !== 'system' && message.senderId !== myId
+                          ? () => {
+                              setReportTarget(message);
+                              setReportReason('harassment');
+                              setReportDetails('');
+                              setReportError('');
+                            }
+                          : undefined
+                      }
                     />
                   </div>
                 );
               })
             )}
-            {pendingHere.map((item) => (
-              <div className="chat-line is-mine" key={item.id}>
-                <div className="chat-bubble is-mine is-pending">
-                  <span className="chat-text">{item.body}</span>
-                  <span className="chat-time">Waiting to send</span>
+            {pendingHere.map((item) => {
+              const seconds = Math.max(1, Math.round(Number(item.payload.duration ?? 1)));
+              return (
+                <div className="chat-line is-mine" key={item.id}>
+                  <div className="chat-bubble is-mine is-pending">
+                    <span className="chat-text">
+                      {item.kind === 'voice'
+                        ? `Voice note · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+                        : item.body}
+                    </span>
+                    <span className="chat-time">Waiting to send</span>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="chat-composer-wrap">
@@ -849,6 +959,67 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           </button>
         </section>
             )}
+
+      <Modal
+        open={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title="Edit message"
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setEditTarget(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" disabled={editBusy} onClick={() => void saveEdit()}>
+              {editBusy ? 'Saving…' : 'Save edit'}
+            </button>
+          </div>
+        }
+      >
+        <label className="field">
+          <span>Message</span>
+          <textarea
+            className="input"
+            rows={3}
+            maxLength={2000}
+            value={editBody}
+            onChange={(event) => setEditBody(event.target.value)}
+          />
+        </label>
+        {editError && <p className="form-error">{editError}</p>}
+        <p className="tiny muted">Edits are marked and stay available for 24 hours.</p>
+      </Modal>
+
+      <Modal
+        open={Boolean(reportTarget)}
+        onClose={() => setReportTarget(null)}
+        title="Report this message"
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setReportTarget(null)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-danger" disabled={reportBusy} onClick={() => void sendReport()}>
+              {reportBusy ? 'Sending…' : 'Send report'}
+            </button>
+          </div>
+        }
+      >
+        <p className="small muted">
+          The report includes this message so the reviewer can see exactly what was sent. Nothing becomes public.
+        </p>
+        <div className="chip-wrap mt-12">
+          {['harassment', 'spam', 'inappropriate', 'other'].map((reason) => (
+            <Chip key={reason} active={reportReason === reason} onClick={() => setReportReason(reason)}>
+              {reason}
+            </Chip>
+          ))}
+        </div>
+        <label className="field mt-12">
+          <span>What happened (optional)</span>
+          <input maxLength={300} value={reportDetails} onChange={(event) => setReportDetails(event.target.value)} />
+        </label>
+        {reportError && <p className="form-error">{reportError}</p>}
+      </Modal>
 
       <Modal open={pactOpen} onClose={() => setPactOpen(false)} title="Weekly pact">
         <p className="small muted">

@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import type { Equipment, Level, Profile as ProfileType, Stance } from '../types';
+import { useEffect, useRef, useState } from 'react';
+import type { Equipment, Level, NotificationPrefs, Profile as ProfileType, Stance } from '../types';
 import { EQUIPMENT_LABELS } from '../data/strength';
 import { programById } from '../data/programs';
 import { useStore } from '../lib/store';
@@ -57,6 +57,8 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
   const [accountPassword, setAccountPassword] = useState('');
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountMessage, setAccountMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
+  const [prefsBusy, setPrefsBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const stats = computeStats(state);
   const program = state.program ? programById(state.program.id) : undefined;
@@ -112,6 +114,46 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
     setAccountBusy(true);
     setAccountMessage(null);
     const result = await social.saveAccount(accountEmail, accountPassword);
+    setAccountBusy(false);
+    setAccountMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) setAccountPassword('');
+  };
+
+  useEffect(() => {
+    if (!social.session) return;
+    let cancelled = false;
+    void social
+      .loadNotificationPrefs()
+      .then((next) => {
+        if (!cancelled) setPrefs(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [social.session?.user.id]);
+
+  const patchPrefs = async (next: NotificationPrefs) => {
+    setPrefs(next);
+    setPrefsBusy(true);
+    const result = await social.saveNotificationPrefs(next);
+    setPrefsBusy(false);
+    if (!result.ok) setAccountMessage({ tone: 'error', text: result.message });
+  };
+
+  const forgotPassword = async () => {
+    setAccountBusy(true);
+    setAccountMessage(null);
+    const result = await social.resetPassword(accountEmail);
+    setAccountBusy(false);
+    setAccountMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+  };
+
+  const changePassword = async () => {
+    setAccountBusy(true);
+    setAccountMessage(null);
+    const result = await social.changePassword(accountPassword);
     setAccountBusy(false);
     setAccountMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
     if (result.ok) setAccountPassword('');
@@ -251,6 +293,35 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
 
       <section className="card">
         <SectionHead title="Your Circle account" />
+        {social.passwordRecovery && (
+          <div className="recovery-box">
+            <p className="small">Set a new password for {social.accountEmail ?? 'this account'}.</p>
+            <label className="field">
+              <span className="eyebrow">New password</span>
+              <input
+                className="input"
+                type="password"
+                autoComplete="new-password"
+                placeholder="At least 8 characters"
+                value={accountPassword}
+                onChange={(event) => setAccountPassword(event.target.value)}
+              />
+            </label>
+            {accountMessage && (
+              <p className={accountMessage.tone === 'ok' ? 'notice' : 'form-error'} role="status">
+                {accountMessage.text}
+              </p>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={accountBusy || accountPassword.length < 8}
+              onClick={() => void changePassword()}
+            >
+              {accountBusy ? 'Saving…' : 'Set new password'}
+            </button>
+          </div>
+        )}
         {social.accountEmail ? (
           <div className="install-state">
             <IconCheck size={18} />
@@ -319,11 +390,100 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
                 Sign in
               </button>
             </div>
+            <button
+              type="button"
+              className="text-link mt-12"
+              disabled={accountBusy || !accountEmail.trim()}
+              onClick={() => void forgotPassword()}
+            >
+              Forgot password?
+            </button>
             <p className="tiny muted mt-12">
               Already saved this Circle? Sign in with the same email and password. If your project requires email
               confirmation, confirm your inbox once before signing in.
             </p>
           </>
+        )}
+      </section>
+
+      <section className="card">
+        <SectionHead title="Alert settings" />
+        {prefs ? (
+          <>
+            <label className="crew-toggle">
+              <input
+                type="checkbox"
+                disabled={prefsBusy}
+                checked={prefs.messages}
+                onChange={(event) => void patchPrefs({ ...prefs, messages: event.target.checked })}
+              />
+              <span>New messages in my chats</span>
+            </label>
+            <label className="crew-toggle">
+              <input
+                type="checkbox"
+                disabled={prefsBusy}
+                checked={prefs.nudges}
+                onChange={(event) => void patchPrefs({ ...prefs, nudges: event.target.checked })}
+              />
+              <span>Nudges and pact updates</span>
+            </label>
+            <label className="crew-toggle">
+              <input
+                type="checkbox"
+                disabled={prefsBusy}
+                checked={prefs.reminders}
+                onChange={(event) => void patchPrefs({ ...prefs, reminders: event.target.checked })}
+              />
+              <span>Crew session reminders</span>
+            </label>
+            <p className="eyebrow crew-subhead mt-12">Quiet hours</p>
+            <div className="prefs-quiet">
+              <label className="field">
+                <span>From</span>
+                <select
+                  className="input"
+                  value={prefs.quietFrom ?? ''}
+                  disabled={prefsBusy}
+                  onChange={(event) =>
+                    void patchPrefs({
+                      ...prefs,
+                      quietFrom: event.target.value === '' ? null : Number(event.target.value),
+                    })
+                  }
+                >
+                  <option value="">Off</option>
+                  {Array.from({ length: 24 }, (_, hour) => (
+                    <option value={hour} key={hour}>{`${String(hour).padStart(2, '0')}:00`}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span>To</span>
+                <select
+                  className="input"
+                  value={prefs.quietTo ?? ''}
+                  disabled={prefsBusy}
+                  onChange={(event) =>
+                    void patchPrefs({
+                      ...prefs,
+                      quietTo: event.target.value === '' ? null : Number(event.target.value),
+                    })
+                  }
+                >
+                  <option value="">Off</option>
+                  {Array.from({ length: 24 }, (_, hour) => (
+                    <option value={hour} key={hour}>{`${String(hour).padStart(2, '0')}:00`}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <p className="tiny muted mt-12">
+              During quiet hours alerts are held back entirely; the chat still shows everything when you open it.
+            </p>
+          </>
+        ) : (
+          <p className="small muted">Loading your alert settings…</p>
         )}
       </section>
 

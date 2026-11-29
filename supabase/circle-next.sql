@@ -348,6 +348,7 @@ begin
         'targetName', coalesce(tp.display_name, 'Athlete'),
         'reason', r.reason,
         'details', r.details,
+        'messageId', r.context->>'messageId',
         'status', r.status,
         'createdAt', r.created_at
       ) order by r.created_at desc)
@@ -498,3 +499,463 @@ grant execute on function public.cw_get_reports() to authenticated;
 grant execute on function public.cw_claim_owner() to authenticated;
 grant execute on function public.cw_search_messages(text) to authenticated;
 grant execute on function public.cw_delete_my_data() to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 6. Recurring crew sessions
+-- A single session can be repeated weekly for up to four weeks.
+-- ---------------------------------------------------------------------------
+
+alter table public.cw_crew_events add column if not exists series_id uuid;
+alter table public.cw_crew_events add column if not exists repeat_weekly boolean not null default false;
+
+create table if not exists public.cw_crew_event_checkins (
+  event_id uuid not null references public.cw_crew_events(id) on delete cascade,
+  user_id uuid not null references public.cw_profiles(id) on delete cascade,
+  went boolean not null default true,
+  note text check (note is null or char_length(note) <= 120),
+  updated_at timestamptz not null default now(),
+  primary key (event_id, user_id)
+);
+
+alter table public.cw_crew_event_checkins enable row level security;
+
+drop function if exists public.cw_create_crew_event(uuid, text, timestamptz, text);
+
+create or replace function public.cw_create_crew_event(
+  p_conversation uuid,
+  p_title text,
+  p_starts_at timestamptz,
+  p_location text default null,
+  p_repeat_weeks integer default 0
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_title text := left(trim(coalesce(p_title, '')), 80);
+  v_location text := nullif(left(trim(coalesce(p_location, '')), 80), '');
+  v_weeks integer := greatest(0, least(coalesce(p_repeat_weeks, 0), 4));
+  v_series uuid;
+  v_first uuid;
+  v_id uuid;
+  v_name text;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if char_length(v_title) < 1 then
+    return jsonb_build_object('status', 'invalid_title');
+  end if;
+  if p_starts_at is null or p_starts_at < now() - interval '1 hour' then
+    return jsonb_build_object('status', 'invalid_time');
+  end if;
+  if not public.cw_is_conversation_member(p_conversation, v_uid) then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+
+  if v_weeks > 0 then
+    v_series := gen_random_uuid();
+  end if;
+
+  for i in 0..v_weeks loop
+    insert into public.cw_crew_events (conversation_id, created_by, title, starts_at, location, series_id, repeat_weekly)
+    values (
+      p_conversation,
+      v_uid,
+      v_title,
+      p_starts_at + make_interval(weeks => i),
+      v_location,
+      v_series,
+      v_weeks > 0
+    )
+    returning id into v_id;
+
+    insert into public.cw_crew_event_rsvps (event_id, user_id, status)
+    values (v_id, v_uid, 'in');
+
+    if v_first is null then
+      v_first := v_id;
+    end if;
+  end loop;
+
+  select display_name into v_name from public.cw_profiles where id = v_uid;
+  perform public.cw_system_message(
+    p_conversation,
+    v_uid,
+    coalesce(v_name, 'A member') || ' added a session: ' || v_title
+      || case when v_weeks > 0 then ' (weekly for ' || (v_weeks + 1) || ' weeks)' else '' end
+  );
+
+  return jsonb_build_object('status', 'created', 'id', v_first, 'count', v_weeks + 1);
+end;
+$$;
+
+create or replace function public.cw_get_crew_events(p_conversation uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_result jsonb;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if not public.cw_is_conversation_member(p_conversation, v_uid) then
+    return '[]'::jsonb;
+  end if;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', e.id,
+    'title', e.title,
+    'startsAt', e.starts_at,
+    'location', e.location,
+    'createdBy', e.created_by,
+    'createdByName', coalesce(p.display_name, 'Athlete'),
+    'seriesId', e.series_id,
+    'repeatWeekly', e.repeat_weekly,
+    'going', (select count(*) from public.cw_crew_event_rsvps r where r.event_id = e.id and r.status = 'in'),
+    'maybe', (select count(*) from public.cw_crew_event_rsvps r where r.event_id = e.id and r.status = 'maybe'),
+    'out', (select count(*) from public.cw_crew_event_rsvps r where r.event_id = e.id and r.status = 'out'),
+    'mine', (select r.status from public.cw_crew_event_rsvps r where r.event_id = e.id and r.user_id = v_uid),
+    'went', (select count(*) from public.cw_crew_event_checkins c where c.event_id = e.id and c.went),
+    'skipped', (select count(*) from public.cw_crew_event_checkins c where c.event_id = e.id and not c.went),
+    'myCheck', (select c.went from public.cw_crew_event_checkins c where c.event_id = e.id and c.user_id = v_uid),
+    'notes', coalesce((
+      select jsonb_agg(jsonb_build_object('name', coalesce(cp.display_name, 'Athlete'), 'note', c.note) order by c.updated_at desc)
+      from (
+        select * from public.cw_crew_event_checkins
+        where event_id = e.id and note is not null
+        order by updated_at desc
+        limit 4
+      ) c
+      join public.cw_profiles cp on cp.id = c.user_id
+    ), '[]'::jsonb)
+  ) order by e.starts_at), '[]'::jsonb)
+  into v_result
+  from public.cw_crew_events e
+  join public.cw_profiles p on p.id = e.created_by
+  where e.conversation_id = p_conversation
+    and e.starts_at > now() - interval '14 days';
+
+  return v_result;
+end;
+$$;
+
+create or replace function public.cw_set_event_checkin(
+  p_event uuid,
+  p_went boolean,
+  p_note text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_conversation uuid;
+  v_starts timestamptz;
+  v_note text := nullif(left(trim(coalesce(p_note, '')), 120), '');
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+
+  select conversation_id, starts_at into v_conversation, v_starts
+  from public.cw_crew_events where id = p_event;
+  if v_conversation is null or not public.cw_is_conversation_member(v_conversation, v_uid) then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  if v_starts > now() + interval '1 hour' then
+    return jsonb_build_object('status', 'too_early');
+  end if;
+
+  insert into public.cw_crew_event_checkins (event_id, user_id, went, note, updated_at)
+  values (p_event, v_uid, coalesce(p_went, true), v_note, now())
+  on conflict (event_id, user_id) do update set
+    went = excluded.went,
+    note = coalesce(excluded.note, public.cw_crew_event_checkins.note),
+    updated_at = now();
+
+  return jsonb_build_object('status', 'saved');
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 7. Notification preferences and quiet hours
+-- A trigger suppresses notifications the person has switched off, everywhere.
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.cw_notification_prefs (
+  user_id uuid primary key references public.cw_profiles(id) on delete cascade,
+  messages boolean not null default true,
+  nudges boolean not null default true,
+  reminders boolean not null default true,
+  quiet_from integer check (quiet_from is null or quiet_from between 0 and 23),
+  quiet_to integer check (quiet_to is null or quiet_to between 0 and 23),
+  utc_offset integer not null default 0,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.cw_notification_prefs enable row level security;
+
+create or replace function public.cw_notification_allowed(p_user uuid, p_type text)
+returns boolean
+language plpgsql
+stable
+security definer
+set search_path = public
+as $$
+declare
+  v_pref public.cw_notification_prefs;
+  v_local integer;
+begin
+  select * into v_pref from public.cw_notification_prefs where user_id = p_user;
+  if not found then
+    return true;
+  end if;
+
+  if p_type = 'message' and not v_pref.messages then
+    return false;
+  end if;
+  if p_type in ('nudge', 'pact') and not v_pref.nudges then
+    return false;
+  end if;
+  if p_type in ('crew_reminder', 'plan') and not v_pref.reminders then
+    return false;
+  end if;
+
+  if v_pref.quiet_from is not null and v_pref.quiet_to is not null and v_pref.quiet_from <> v_pref.quiet_to then
+    v_local := extract(hour from (now() + make_interval(mins => coalesce(v_pref.utc_offset, 0))))::integer;
+    if v_pref.quiet_from < v_pref.quiet_to then
+      if v_local >= v_pref.quiet_from and v_local < v_pref.quiet_to then
+        return false;
+      end if;
+    elsif v_local >= v_pref.quiet_from or v_local < v_pref.quiet_to then
+      return false;
+    end if;
+  end if;
+
+  return true;
+end;
+$$;
+
+create or replace function public.cw_filter_notification()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.cw_notification_allowed(new.user_id, new.type) then
+    return null;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists cw_notifications_prefs on public.cw_notifications;
+create trigger cw_notifications_prefs
+  before insert on public.cw_notifications
+  for each row execute function public.cw_filter_notification();
+
+create or replace function public.cw_get_notification_prefs()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_pref public.cw_notification_prefs;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  select * into v_pref from public.cw_notification_prefs where user_id = v_uid;
+  return jsonb_build_object(
+    'messages', coalesce(v_pref.messages, true),
+    'nudges', coalesce(v_pref.nudges, true),
+    'reminders', coalesce(v_pref.reminders, true),
+    'quietFrom', v_pref.quiet_from,
+    'quietTo', v_pref.quiet_to
+  );
+end;
+$$;
+
+create or replace function public.cw_set_notification_prefs(p_prefs jsonb)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_quiet_from integer := nullif(p_prefs->>'quietFrom', '')::integer;
+  v_quiet_to integer := nullif(p_prefs->>'quietTo', '')::integer;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if v_quiet_from is not null then
+    v_quiet_from := greatest(0, least(23, v_quiet_from));
+  end if;
+  if v_quiet_to is not null then
+    v_quiet_to := greatest(0, least(23, v_quiet_to));
+  end if;
+
+  insert into public.cw_notification_prefs (
+    user_id, messages, nudges, reminders, quiet_from, quiet_to, utc_offset, updated_at
+  )
+  values (
+    v_uid,
+    coalesce((p_prefs->>'messages')::boolean, true),
+    coalesce((p_prefs->>'nudges')::boolean, true),
+    coalesce((p_prefs->>'reminders')::boolean, true),
+    v_quiet_from,
+    v_quiet_to,
+    coalesce((p_prefs->>'utcOffset')::integer, 0),
+    now()
+  )
+  on conflict (user_id) do update set
+    messages = excluded.messages,
+    nudges = excluded.nudges,
+    reminders = excluded.reminders,
+    quiet_from = excluded.quiet_from,
+    quiet_to = excluded.quiet_to,
+    utc_offset = excluded.utc_offset,
+    updated_at = now();
+
+  return jsonb_build_object('status', 'saved');
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 8. Message edits
+-- ---------------------------------------------------------------------------
+
+alter table public.cw_messages add column if not exists edited_at timestamptz;
+
+create or replace function public.cw_edit_message(p_message uuid, p_body text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_body text := left(trim(coalesce(p_body, '')), 2000);
+  v_sent timestamptz;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if char_length(v_body) < 1 then
+    return jsonb_build_object('status', 'empty');
+  end if;
+
+  select created_at into v_sent
+  from public.cw_messages
+  where id = p_message and sender_id = v_uid and deleted_at is null and kind = 'text';
+  if v_sent is null then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  if v_sent < now() - interval '24 hours' then
+    return jsonb_build_object('status', 'too_late');
+  end if;
+
+  update public.cw_messages
+    set body = v_body, edited_at = now()
+    where id = p_message;
+
+  return jsonb_build_object('status', 'edited', 'editedAt', now());
+end;
+$$;
+
+create or replace function public.cw_get_edited_messages(p_conversation uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if not public.cw_is_conversation_member(p_conversation, v_uid) then
+    return '[]'::jsonb;
+  end if;
+
+  return coalesce((
+    select jsonb_agg(jsonb_build_object('id', m.id, 'editedAt', m.edited_at))
+    from (
+      select id, edited_at from public.cw_messages
+      where conversation_id = p_conversation and edited_at is not null and deleted_at is null
+      order by created_at desc
+      limit 100
+    ) m
+  ), '[]'::jsonb);
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- 9. Copy last week's crew plan
+-- ---------------------------------------------------------------------------
+
+create or replace function public.cw_get_previous_crew_plan(p_conversation uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_result jsonb;
+begin
+  if v_uid is null then
+    raise exception 'Not signed in';
+  end if;
+  if not public.cw_is_conversation_member(p_conversation, v_uid) then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+
+  select jsonb_build_object('status', 'ok', 'title', p.title, 'payload', p.payload, 'weekStart', p.week_start)
+  into v_result
+  from public.cw_crew_plans p
+  where p.conversation_id = p_conversation
+    and p.week_start < (date_trunc('week', now()))::date
+  order by p.week_start desc
+  limit 1;
+
+  return coalesce(v_result, jsonb_build_object('status', 'none'));
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Permissions for the additions
+-- ---------------------------------------------------------------------------
+
+revoke all on function public.cw_create_crew_event(uuid, text, timestamptz, text, integer) from public, anon;
+revoke all on function public.cw_set_event_checkin(uuid, boolean, text) from public, anon;
+revoke all on function public.cw_get_notification_prefs() from public, anon;
+revoke all on function public.cw_set_notification_prefs(jsonb) from public, anon;
+revoke all on function public.cw_notification_allowed(uuid, text) from public, anon;
+revoke all on function public.cw_edit_message(uuid, text) from public, anon;
+revoke all on function public.cw_get_edited_messages(uuid) from public, anon;
+revoke all on function public.cw_get_previous_crew_plan(uuid) from public, anon;
+
+grant execute on function public.cw_create_crew_event(uuid, text, timestamptz, text, integer) to authenticated;
+grant execute on function public.cw_set_event_checkin(uuid, boolean, text) to authenticated;
+grant execute on function public.cw_get_notification_prefs() to authenticated;
+grant execute on function public.cw_set_notification_prefs(jsonb) to authenticated;
+grant execute on function public.cw_edit_message(uuid, text) to authenticated;
+grant execute on function public.cw_get_edited_messages(uuid) to authenticated;
+grant execute on function public.cw_get_previous_crew_plan(uuid) to authenticated;

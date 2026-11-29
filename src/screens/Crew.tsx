@@ -6,6 +6,7 @@ import { useStore } from '../lib/store';
 import { launch } from '../lib/start';
 import { customPlan, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
 import { Chip, Modal, PageHead, SectionHead } from '../components/ui';
+import { downloadEventIcs } from '../lib/ics';
 import { IconArrowRight, IconCheck, IconPlay, IconPlus, IconQr, IconShield, IconTrash, IconUsers } from '../components/Icons';
 
 function initials(name: string) {
@@ -65,6 +66,7 @@ export default function Crew({
   const [eventLocation, setEventLocation] = useState('');
   const [eventBusy, setEventBusy] = useState(false);
   const [eventError, setEventError] = useState('');
+  const [eventRepeat, setEventRepeat] = useState(0);
   const [qrOpen, setQrOpen] = useState(false);
   const [qrCode, setQrCode] = useState('');
   const [qrExpiresAt, setQrExpiresAt] = useState('');
@@ -130,6 +132,34 @@ export default function Crew({
     } catch {
       setPact(null);
     }
+  };
+
+  const checkIn = async (eventId: string, went: boolean) => {
+    const note = went ? (window.prompt('Add a short note for the crew (optional)') ?? '') : '';
+    const result = await social.setEventCheckin(eventId, went, note);
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) await loadEvents();
+  };
+
+  const copyLastPlan = async () => {
+    if (planBusy) return;
+    setPlanBusy(true);
+    setPlanError('');
+    const previous = await social.loadPreviousCrewPlan(id);
+    if (!previous) {
+      setPlanBusy(false);
+      setPlanError('There is no earlier week to copy yet.');
+      return;
+    }
+    const result = await social.setCrewPlan(id, previous.title, previous.payload);
+    setPlanBusy(false);
+    if (!result.ok) {
+      setPlanError(result.message);
+      return;
+    }
+    setPlanOpen(false);
+    setMessage({ tone: 'ok', text: `Copied “${previous.title}” to this week.` });
+    await loadPlanRecap();
   };
 
   const markPlanDone = async (done: boolean) => {
@@ -299,7 +329,13 @@ export default function Crew({
     }
     setEventBusy(true);
     setEventError('');
-    const result = await social.createCrewEvent(id, eventTitle.trim(), startsAt.toISOString(), eventLocation.trim());
+    const result = await social.createCrewEvent(
+      id,
+      eventTitle.trim(),
+      startsAt.toISOString(),
+      eventLocation.trim(),
+      eventRepeat,
+    );
     setEventBusy(false);
     if (!result.ok) {
       setEventError(result.message);
@@ -309,6 +345,8 @@ export default function Crew({
     setEventTitle('');
     setEventLocation('');
     setEventStart(tomorrowEvening());
+    setEventRepeat(0);
+    setMessage({ tone: 'ok', text: result.message });
     await loadEvents();
     await load();
   };
@@ -570,7 +608,9 @@ export default function Crew({
                       <span className="eyebrow">{eventWhen(event.startsAt)}</span>
                       <span className="mini-title">{event.title}</span>
                       <span className="tiny muted block">
-                        {[event.location, `${event.createdByName} added`].filter(Boolean).join(' · ')}
+                        {[event.repeatWeekly ? 'Weekly' : '', event.location, `${event.createdByName} added`]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </span>
                     </div>
                     <div className="chip-wrap crew-event-rsvp">
@@ -583,6 +623,39 @@ export default function Crew({
                       <Chip active={event.mine === 'out'} onClick={() => void setRsvp(event.id, 'out')}>
                         Out
                       </Chip>
+                    </div>
+                    <div className="crew-checkin">
+                      <span className="tiny muted">
+                        {event.went ?? 0} went · {event.skipped ?? 0} missed
+                      </span>
+                      <span className="crew-checkin-actions">
+                        <button
+                          type="button"
+                          className="text-link"
+                          onClick={() => void checkIn(event.id, true)}
+                        >
+                          {event.myCheck === true ? 'Went ✓' : 'I went'}
+                        </button>
+                        <button
+                          type="button"
+                          className="text-link"
+                          onClick={() => void checkIn(event.id, false)}
+                        >
+                          {event.myCheck === false ? 'Missed ✓' : 'Missed it'}
+                        </button>
+                        <button
+                          type="button"
+                          className="text-link"
+                          onClick={() => downloadEventIcs(event)}
+                        >
+                          Add to calendar
+                        </button>
+                      </span>
+                      {event.notes && event.notes.length > 0 && (
+                        <p className="tiny muted">
+                          {event.notes.map((note) => `${note.name}: ${note.note}`).join(' · ')}
+                        </p>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -693,6 +766,9 @@ export default function Crew({
         <p className="small muted">
           Choose one of your custom workouts. The whole crew sees it until the week ends. This is private to the crew.
         </p>
+        <button type="button" className="btn btn-ghost btn-sm mt-12" disabled={planBusy} onClick={() => void copyLastPlan()}>
+          Start from last week's plan
+        </button>
         {state.customWorkouts.length === 0 ? (
           <p className="small muted mt-12">Create a workout in My Workouts first, then come back.</p>
         ) : (
@@ -809,6 +885,14 @@ export default function Crew({
             value={eventLocation}
             onChange={(event) => setEventLocation(event.target.value)}
           />
+        </label>
+        <label className="crew-toggle">
+          <input
+            type="checkbox"
+            checked={eventRepeat > 0}
+            onChange={(event) => setEventRepeat(event.target.checked ? 3 : 0)}
+          />
+          <span>Repeat weekly for 4 weeks</span>
         </label>
         {eventError && <p className="form-error">{eventError}</p>}
         <p className="tiny muted">Only this crew sees the board. You are marked in automatically.</p>
