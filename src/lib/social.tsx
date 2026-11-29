@@ -199,7 +199,7 @@ function mapConversation(raw: Record<string, unknown>): ConversationSummary | nu
     lastMessage: lastRaw
       ? {
           id: String(lastRaw.id ?? ''),
-          kind: ['text', 'workout', 'plan', 'clip', 'system'].includes(String(lastRaw.kind))
+          kind: ['text', 'workout', 'plan', 'clip', 'voice', 'system'].includes(String(lastRaw.kind))
             ? (lastRaw.kind as ChatMessage['kind'])
             : 'text',
           body: String(lastRaw.body ?? '').slice(0, 2000),
@@ -233,7 +233,7 @@ function mapMessage(raw: Record<string, unknown>): ChatMessage | null {
     senderId: String(raw.senderId ?? raw.sender_id ?? ''),
     senderName: String(raw.senderName ?? raw.sender_name ?? 'Athlete').slice(0, 40),
     senderAvatar: safeAvatar(raw.senderAvatar ?? raw.sender_avatar),
-    kind: ['text', 'workout', 'plan', 'clip', 'system'].includes(String(raw.kind))
+    kind: ['text', 'workout', 'plan', 'clip', 'voice', 'system'].includes(String(raw.kind))
       ? (raw.kind as ChatMessage['kind'])
       : 'text',
     body: String(raw.body ?? '').slice(0, 2000),
