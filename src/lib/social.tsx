@@ -383,6 +383,11 @@ interface SocialValue {
   removeFriend: (friendshipId: string) => Promise<{ ok: boolean; message: string }>;
   markRead: () => Promise<void>;
   enableAlerts: () => Promise<AlertResult>;
+  setConversationMuted: (conversationId: string, muted: boolean) => Promise<{ ok: boolean; message: string }>;
+  accountEmail?: string;
+  accountPendingEmail?: string;
+  saveAccount: (email: string, password: string) => Promise<{ ok: boolean; message: string }>;
+  signInAccount: (email: string, password: string) => Promise<{ ok: boolean; message: string }>;
 }
 
 const SocialContext = createContext<SocialValue | null>(null);
@@ -759,6 +764,54 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     [session],
   );
 
+  const setConversationMuted = useCallback(
+    async (conversationId: string, muted: boolean) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { data: result, error: rpcError } = await client.rpc('cw_set_conversation_muted', {
+        p_conversation: conversationId,
+        p_muted: muted,
+      });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      const value = (result ?? {}) as { status?: string };
+      if (value.status !== 'updated') return { ok: false, message: 'That setting could not be changed.' };
+      setConversations((current) =>
+        current.map((conversation) =>
+          conversation.id === conversationId ? { ...conversation, muted } : conversation,
+        ),
+      );
+      return { ok: true, message: muted ? 'Alerts muted for this chat.' : 'Alerts turned back on.' };
+    },
+    [session],
+  );
+
+  const saveAccount = useCallback(
+    async (email: string, password: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const normalized = email.trim().toLowerCase();
+      if (!/^\S+@\S+\.\S+$/.test(normalized)) return { ok: false, message: 'Enter a valid email address.' };
+      if (password.length < 8) return { ok: false, message: 'Use at least 8 characters for your password.' };
+      const { error: updateError } = await client.auth.updateUser({ email: normalized, password });
+      if (updateError) return { ok: false, message: friendlyError(updateError) };
+      return {
+        ok: true,
+        message: 'Account saved. Check your email to confirm it, then sign in with this email and password on your other phone.',
+      };
+    },
+    [session],
+  );
+
+  const signInAccount = useCallback(
+    async (email: string, password: string) => {
+      if (!client) return { ok: false, message: 'Your Circle is still starting up.' };
+      const normalized = email.trim().toLowerCase();
+      if (!normalized || !password) return { ok: false, message: 'Enter your email and password.' };
+      const { error: signInError } = await client.auth.signInWithPassword({ email: normalized, password });
+      if (signInError) return { ok: false, message: friendlyError(signInError) };
+      return { ok: true, message: 'Signed in. Your Circle is now on this device.' };
+    },
+    [],
+  );
+
   const createCrew = useCallback(
     async (input: { name: string; description?: string; gym?: string; memberIds: string[] }) => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
@@ -1026,6 +1079,11 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       removeFriend,
       markRead,
       enableAlerts,
+      accountEmail: session?.user.email ?? undefined,
+      accountPendingEmail: session?.user.new_email ?? undefined,
+      setConversationMuted,
+      saveAccount,
+      signInAccount,
     }),
     [
       acceptCrewInvite,
@@ -1053,9 +1111,12 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       reportUser,
       respond,
       rotateCode,
+      saveAccount,
       sendMessage,
       session,
+      setConversationMuted,
       setCrewRole,
+      signInAccount,
     ],
   );
 

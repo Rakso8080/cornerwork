@@ -45,13 +45,18 @@ function initials(name: string) {
 
 export default function Profile({ navigate }: { navigate: (path: string) => void }) {
   const { state, saveProfile, saveAthlete, setSettings, stopProgram, exportData, reset } = useStore();
-  const { friends, incoming } = useSocial();
+  const social = useSocial();
+  const { friends, incoming } = social;
   const [draft, setDraft] = useState<ProfileType>({ ...state.profile });
   const [saved, setSaved] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [editing, setEditing] = useState(false);
   const [athleteDraft, setAthleteDraft] = useState({ ...state.athlete });
   const [photoError, setPhotoError] = useState('');
+  const [accountEmail, setAccountEmail] = useState('');
+  const [accountPassword, setAccountPassword] = useState('');
+  const [accountBusy, setAccountBusy] = useState(false);
+  const [accountMessage, setAccountMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const stats = computeStats(state);
   const program = state.program ? programById(state.program.id) : undefined;
@@ -101,6 +106,24 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
   const save = () => {
     saveProfile(draft);
     setSaved(true);
+  };
+
+  const saveAccount = async () => {
+    setAccountBusy(true);
+    setAccountMessage(null);
+    const result = await social.saveAccount(accountEmail, accountPassword);
+    setAccountBusy(false);
+    setAccountMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) setAccountPassword('');
+  };
+
+  const signInAccount = async () => {
+    setAccountBusy(true);
+    setAccountMessage(null);
+    const result = await social.signInAccount(accountEmail, accountPassword);
+    setAccountBusy(false);
+    setAccountMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
+    if (result.ok) setAccountPassword('');
   };
 
   const download = () => {
@@ -222,6 +245,84 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
               </ol>
             )}
             <p className="tiny muted mt-12">On a phone that is not connected to the internet, open the installed app anyway — the last version is cached.</p>
+          </>
+        )}
+      </section>
+
+      <section className="card">
+        <SectionHead title="Your Circle account" />
+        {social.accountEmail ? (
+          <div className="install-state">
+            <IconCheck size={18} />
+            <p className="small">
+              Signed in as <strong>{social.accountEmail}</strong>. Your Circle follows this account on any phone.
+            </p>
+          </div>
+        ) : (
+          <>
+            <p className="small muted">
+              Your Circle currently lives on this device. Save an email and password to use the same Circle on
+              another phone. Training history stays on each device.
+            </p>
+            <label className="field">
+              <span className="eyebrow">Email</span>
+              <input
+                className="input"
+                type="email"
+                autoComplete="email"
+                inputMode="email"
+                placeholder="you@example.com"
+                value={accountEmail}
+                onChange={(event) => {
+                  setAccountEmail(event.target.value);
+                  setAccountMessage(null);
+                }}
+              />
+            </label>
+            <label className="field">
+              <span className="eyebrow">Password</span>
+              <input
+                className="input"
+                type="password"
+                autoComplete="current-password"
+                placeholder="At least 8 characters"
+                value={accountPassword}
+                onChange={(event) => {
+                  setAccountPassword(event.target.value);
+                  setAccountMessage(null);
+                }}
+              />
+            </label>
+            {social.accountPendingEmail && (
+              <p className="notice">Confirm {social.accountPendingEmail} from your inbox, then sign in here.</p>
+            )}
+            {accountMessage && (
+              <p className={accountMessage.tone === 'ok' ? 'notice' : 'form-error'} role="status">
+                {accountMessage.text}
+              </p>
+            )}
+            <div className="combo-actions">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={accountBusy || !accountEmail.trim() || accountPassword.length < 8}
+                onClick={() => void saveAccount()}
+              >
+                {accountBusy ? 'Saving…' : 'Save this account'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={accountBusy || !accountEmail.trim() || !accountPassword}
+                onClick={() => void signInAccount()}
+              >
+                Sign in
+              </button>
+            </div>
+            <p className="tiny muted mt-12">
+              Already saved this Circle? Sign in with the same email and password. If your project requires email
+              confirmation, confirm your inbox once before signing in.
+            </p>
           </>
         )}
       </section>

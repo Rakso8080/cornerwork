@@ -4420,6 +4420,10 @@ section.card,
   min-width: 40px;
   min-height: 40px;
 }
+.icon-btn.is-muted {
+  color: var(--muted);
+  opacity: 0.72;
+}
 
 @media (min-width: 900px) {
   .quick-grid {

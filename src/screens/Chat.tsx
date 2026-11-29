@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, ConversationData, ConversationMember } from '../types';
 import { useSocial } from '../lib/social';
-import { IconArrowRight, IconSend, IconUsers } from '../components/Icons';
+import { IconArrowRight, IconBell, IconSend, IconUsers } from '../components/Icons';
 import { BackButton } from '../components/ui';
 
 function initials(name: string) {
@@ -92,6 +92,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
+  const [muteBusy, setMuteBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const lastMessageRef = useRef('');
   const myId = social.session?.user.id;
@@ -161,6 +162,21 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     await load();
   };
 
+  const toggleMute = async () => {
+    if (!data || muteBusy) return;
+    const nextMuted = !data.conversation.muted;
+    setMuteBusy(true);
+    const result = await social.setConversationMuted(id, nextMuted);
+    setMuteBusy(false);
+    if (!result.ok) {
+      setSendError(result.message);
+      return;
+    }
+    setData((current) =>
+      current ? { ...current, conversation: { ...current.conversation, muted: nextMuted } } : current,
+    );
+  };
+
   const title = data?.conversation.title ?? 'Chat';
   const isCrew = data?.conversation.kind === 'crew';
   const activeMembers = useMemo(
@@ -187,6 +203,19 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             {isCrew ? ' · only this crew can see it' : ' · only you two can see it'}
           </span>
         </div>
+        {data?.conversation.myStatus === 'active' && (
+          <button
+            type="button"
+            className={`icon-btn${data.conversation.muted ? ' is-muted' : ''}`}
+            aria-label={data.conversation.muted ? 'Turn alerts back on' : 'Mute alerts for this chat'}
+            aria-pressed={data.conversation.muted}
+            title={data.conversation.muted ? 'Alerts muted' : 'Mute alerts'}
+            disabled={muteBusy}
+            onClick={() => void toggleMute()}
+          >
+            <IconBell size={18} />
+          </button>
+        )}
         {isCrew && (
           <button
             type="button"
