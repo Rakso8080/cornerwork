@@ -49,7 +49,7 @@ begin
     );
   end if;
 
-  select count(*) filter (where true),
+  select count(*),
          count(*) filter (where coalesce(p.week_days, 0) >= v_pact.target_days)
     into v_members, v_on_track
   from public.cw_conversation_members m
@@ -436,6 +436,14 @@ begin
   if v_uid is null then
     raise exception 'Not signed in';
   end if;
+
+  -- Direct chats go with the person; crews stay with the remaining members.
+  delete from public.cw_conversations c
+  where c.kind = 'direct'
+    and exists (
+      select 1 from public.cw_conversation_members m
+      where m.conversation_id = c.id and m.user_id = v_uid
+    );
 
   for v_crew in
     select c.id,

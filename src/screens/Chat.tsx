@@ -261,8 +261,20 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         setError('This conversation is not available.');
         setData(null);
       } else {
-        setData(next);
-        setHasOlder(next.messages.length >= 50);
+        setData((current) => {
+          if (!current || current.conversation.id !== next.conversation.id) return next;
+          const oldest = next.messages[0]?.createdAt;
+          if (!oldest) return next;
+          const boundary = new Date(oldest).getTime();
+          const older = current.messages.filter((message) => new Date(message.createdAt).getTime() < boundary);
+          if (!older.length) return next;
+          const seen = new Set(next.messages.map((message) => message.id));
+          return {
+            ...next,
+            messages: [...older.filter((message) => !seen.has(message.id)), ...next.messages],
+          };
+        });
+        setHasOlder((current) => current && next.messages.length >= 50);
         setError('');
         if (next.conversation.myStatus === 'active') {
           void social.markConversationRead(id);
@@ -280,6 +292,9 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     setError('');
     setBody('');
     setSendError('');
+    setHasOlder(true);
+    setPact(null);
+    setActivityMessage('');
     void load(true);
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void load();
