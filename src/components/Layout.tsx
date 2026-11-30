@@ -5,7 +5,7 @@ import { useStore } from '../lib/store';
 import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
 import { buildStamp, remoteBuild } from '../lib/version';
-import { IconBell, IconCalendar, IconChart, IconFlame, IconGlove, IconHome, IconUser, IconUsers } from './Icons';
+import { IconBell, IconCalendar, IconChat, IconChart, IconFlame, IconGlove, IconHome, IconSearch, IconUser, IconUsers } from './Icons';
 
 // Programs stays in the sidebar but not the phone tab bar: five tabs is the
 // limit that still reads at a glance, and Programs is one tap from Home/Train.
@@ -113,13 +113,13 @@ export default function Layout({
   navigate: (path: string) => void;
 }) {
   const { state } = useStore();
-  const { configured, session, unread, conversations, notifications, crewInvites, conversationsLoading } = useSocial();
+  const { configured, session, conversations, notifications, crewInvites, conversationsLoading } = useSocial();
   const stats = computeStats(state);
-  const requestUnread = notifications.filter(
-    (notification) => !notification.read && (notification.type === 'friend_request' || notification.type === 'crew_invite' || notification.type === 'coach_invite'),
-  ).length;
   const messageUnread = conversations.reduce((sum, conversation) => sum + conversation.unread, 0);
-  const badge = Math.max(unread, requestUnread + messageUnread + crewInvites.length);
+  // Circle is for requests and invites; messages carry their own count in the topbar.
+  const circleBadge =
+    notifications.filter((notification) => !notification.read && notification.type !== 'message').length +
+    crewInvites.length;
 
   const [notice, setNotice] = useState<InAppNotice | null>(null);
   const [updateReady, setUpdateReady] = useState(false);
@@ -218,7 +218,7 @@ export default function Layout({
           {NAV.map((item) => {
             const Icon = item.icon;
             const active = isActive(location, item.key);
-            const count = item.key === 'circle' ? badge : 0;
+            const count = item.key === 'circle' ? circleBadge : 0;
             return (
               <button
                 key={item.key}
@@ -276,6 +276,29 @@ export default function Layout({
             <Wordmark compact />
           </button>
           <div className="topbar-right">
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Find anything"
+              title="Find anything"
+              onClick={() => navigate('find')}
+            >
+              <IconSearch size={19} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label={messageUnread ? `Messages, ${messageUnread} unread` : 'Messages'}
+              title="Messages"
+              onClick={() => navigate('circle/chats')}
+            >
+              <span className="bottomnav-icon">
+                <IconChat size={19} />
+                {messageUnread > 0 && (
+                  <span className="bottomnav-badge">{messageUnread > 9 ? '9+' : messageUnread}</span>
+                )}
+              </span>
+            </button>
             <span className="streak-pill">
               <IconFlame size={15} />
               {stats.streak}
@@ -316,7 +339,7 @@ export default function Layout({
           {TAB_NAV.map((item) => {
             const Icon = item.icon;
             const active = isActive(location, item.key);
-            const count = item.key === 'circle' ? badge : 0;
+            const count = item.key === 'circle' ? circleBadge : 0;
             return (
               <button
                 key={item.key}

@@ -94,7 +94,14 @@ const client: SupabaseClient | null = socialConfigured
 let sessionPromise: Promise<Session | null> | null = null;
 
 function friendlyError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error ?? 'Something went wrong.');
+  // Supabase rejects with plain objects that carry a `message` but are not
+  // Errors, so read that field before falling back to String().
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' && error !== null && typeof (error as { message?: unknown }).message === 'string'
+        ? (error as { message: string }).message
+        : String(error ?? 'Something went wrong.');
   if (/anonymous/i.test(message) && /disabled|not enabled/i.test(message)) {
     return 'Anonymous sign-ins are disabled in Supabase. Enable Authentication → Providers → Anonymous, then retry.';
   }

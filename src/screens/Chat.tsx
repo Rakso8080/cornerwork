@@ -4,6 +4,7 @@ import type {
   ConversationData,
   ConversationMember,
   CustomWorkout,
+  MessageSearchHit,
   VoiceNoteMeta,
   WeeklyPact,
 } from '../types';
@@ -13,7 +14,7 @@ import { programById } from '../data/programs';
 import { customPlan, customWorkoutType, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
 import { launch } from '../lib/start';
 import { coachAudio } from '../lib/audio';
-import { IconArrowRight, IconBell, IconMic, IconSend, IconTimer, IconUsers } from '../components/Icons';
+import { IconArrowRight, IconBell, IconMic, IconSearch, IconSend, IconTimer, IconUsers } from '../components/Icons';
 import { BackButton, Chip, Modal } from '../components/ui';
 
 function initials(name: string) {
@@ -248,6 +249,11 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [muteBusy, setMuteBusy] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchHits, setSearchHits] = useState<MessageSearchHit[]>([]);
+  const [searchingHits, setSearchingHits] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const [shareOpen, setShareOpen] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -353,6 +359,47 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!searchOpen || trimmed.length < 2) {
+      setSearchHits([]);
+      setSearchingHits(false);
+      setSearchError('');
+      return;
+    }
+    if (!social.session) {
+      setSearchHits([]);
+      setSearchingHits(false);
+      setSearchError('Message search is unavailable while you are signed out.');
+      return;
+    }
+    let cancelled = false;
+    setSearchingHits(true);
+    const timer = window.setTimeout(() => {
+      void social
+        .searchMessages(trimmed)
+        .then((hits) => {
+          if (cancelled) return;
+          setSearchHits(hits);
+          setSearchError('');
+        })
+        .catch((searchFailure) => {
+          if (cancelled) return;
+          const raw = searchFailure instanceof Error ? searchFailure.message : '';
+          setSearchHits([]);
+          setSearchError(raw && raw !== '[object Object]' ? raw : 'Search is unavailable right now.');
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingHits(false);
+        });
+    }, 320);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchOpen, searchQuery]);
 
   const messages = data?.messages ?? [];
   const lastId = messages[messages.length - 1]?.id ?? '';
@@ -712,6 +759,21 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             </span>
           </span>
         </div>
+        {!isCrew && (
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Search messages"
+            aria-expanded={searchOpen}
+            title="Search messages"
+            onClick={() => {
+              setSearchError('');
+              setSearchOpen((open) => !open);
+            }}
+          >
+            <IconSearch size={18} />
+          </button>
+        )}
         {data?.conversation.myStatus === 'active' && (
           <button
             type="button"
@@ -736,6 +798,52 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           </button>
         )}
       </header>
+
+      {searchOpen && (
+        <section className="card chat-search-panel">
+          <label className="field chat-search">
+            <span>Search messages</span>
+            <input
+              type="search"
+              value={searchQuery}
+              maxLength={60}
+              placeholder="Search your messages"
+              aria-label="Search your messages"
+              onChange={(event) => setSearchQuery(event.target.value)}
+            />
+          </label>
+          {searchError && <p className="form-error">{searchError}</p>}
+          {searchError && (
+            <p className="tiny muted">Search runs on cw_search_messages from supabase/circle-next.sql.</p>
+          )}
+          {!searchError && searchQuery.trim().length >= 2 && (
+            <div className="chat-search-results">
+              {searchingHits && <p className="tiny muted">Searching…</p>}
+              {!searchingHits && !searchHits.length && <p className="tiny muted">No messages match that.</p>}
+              {searchHits.map((hit) => (
+                <button
+                  type="button"
+                  className="conversation-row"
+                  key={hit.id}
+                  onClick={() => {
+                    setSearchOpen(false);
+                    if (hit.conversationId !== id) navigate(`chat/${hit.conversationId}`);
+                  }}
+                >
+                  <span className="list-main">
+                    <span className="mini-title">{hit.senderName}</span>
+                    <span className="tiny muted block conversation-preview">{hit.body}</span>
+                  </span>
+                  <span className="tiny muted conversation-time">{dayLabel(hit.createdAt)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!searchError && searchQuery.trim().length < 2 && (
+            <p className="tiny muted">Two letters starts the search. It covers your private chats; crews are not included.</p>
+          )}
+        </section>
+      )}
 
       {data?.cachedAt && (
         <p className="notice chat-cached" role="status">

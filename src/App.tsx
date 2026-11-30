@@ -23,6 +23,7 @@ import Chat from './screens/Chat';
 import Crew from './screens/Crew';
 import CustomWorkouts from './screens/CustomWorkouts';
 import ImportPlan from './screens/ImportPlan';
+import Find from './screens/Find';
 import Basics from './screens/Basics';
 import Footwork from './screens/Footwork';
 import Week from './screens/Week';
@@ -89,7 +90,9 @@ export default function App() {
       case 'program':
         return <ProgramDetail id={location.param ?? ''} navigate={navigate} back={back} />;
       case 'progress':
-        return <Progress navigate={navigate} />;
+        return <Progress navigate={navigate} initialTab={location.param} />;
+      case 'find':
+        return <Find navigate={navigate} back={back} />;
       case 'profile':
         return <Profile navigate={navigate} />;
       case 'circle': {

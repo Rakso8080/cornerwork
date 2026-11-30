@@ -564,5 +564,6 @@ export type RouteName =
   | 'crew'
   | 'custom'
   | 'import'
+  | 'find'
   | 'week'
   | 'camera';

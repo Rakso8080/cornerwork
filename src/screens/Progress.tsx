@@ -10,7 +10,7 @@ import {
 } from '../lib/stats';
 import { useStore } from '../lib/store';
 import { addDays, clock, relativeDate, shortDate, startOfWeek } from '../lib/format';
-import { Chip, Modal, PageHead, ProgressBar, Ring, SectionHead, Stepper } from '../components/ui';
+import { Chip, Modal, PageHead, ProgressBar, Ring, SectionHead, Segmented, Stepper } from '../components/ui';
 import { IconBolt, IconDumbbell, IconGlove, IconMobility, IconTarget, IconTimer } from '../components/Icons';
 import LiftProgress from '../components/LiftProgress';
 
@@ -24,6 +24,9 @@ const TYPE_META: Record<SessionType, { label: string; icon: typeof IconGlove }> 
 };
 
 const MIX_TYPES: SessionType[] = ['boxing', 'shadowboxing', 'combinations', 'conditioning', 'strength', 'recovery'];
+
+const PROGRESS_TABS = ['Overview', 'Strength', 'History'] as const;
+type ProgressTab = (typeof PROGRESS_TABS)[number];
 
 function describeLoggedSet(set: LoggedSet): string {
   if (set.skipped) return 'skipped';
@@ -43,7 +46,13 @@ function groupLoggedSets(sets: LoggedSet[]): { name: string; sets: LoggedSet[] }
   return groups;
 }
 
-export default function Progress({ navigate }: { navigate: (path: string) => void }) {
+export default function Progress({
+  navigate,
+  initialTab,
+}: {
+  navigate: (path: string) => void;
+  initialTab?: string;
+}) {
   const { state, setGoals, update } = useStore();
   const stats = useMemo(() => computeStats(state), [state]);
   const [showAll, setShowAll] = useState(false);
@@ -52,6 +61,9 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
   const [liftDetail, setLiftDetail] = useState<BestLift | null>(null);
   const [showAllLifts, setShowAllLifts] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<'All' | SessionType>('All');
+  const [tab, setTab] = useState<ProgressTab>(
+    initialTab === 'strength' ? 'Strength' : initialTab === 'history' ? 'History' : 'Overview',
+  );
 
   const openSession = (session: SessionRecord) => {
     setDetail(session);
@@ -112,6 +124,10 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
         sub="Everything here comes from sessions you actually completed. No estimates, no invented numbers."
       />
 
+      <Segmented options={PROGRESS_TABS} value={tab} onChange={setTab} />
+
+      {tab === 'Overview' && (
+        <>
       <section className="card level-card">
         <div className="level-row">
           <Ring progress={stats.level.progress} size={92} stroke={6}>
@@ -270,6 +286,11 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
         </p>
       </section>
 
+        </>
+      )}
+
+      {tab === 'History' && (
+        <>
       <section>
         <SectionHead title="Personal records" />
         <div className="pr-grid">
@@ -311,6 +332,20 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
         </div>
       </section>
 
+        </>
+      )}
+
+      {tab === 'Strength' && (
+        <>
+          {!volumeLabel && lifts.length === 0 && (
+            <section className="card">
+              <SectionHead title="Strength" />
+              <p className="small muted">
+                No sets logged yet. Run a strength session and log a few sets — best sets, estimated maxes and weekly
+                sets per muscle group appear here.
+              </p>
+            </section>
+          )}
       {(volumeLabel || lifts.length > 0) && (
         <section className="card strength-card">
           <SectionHead title="Strength" />
@@ -385,7 +420,11 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
           <p className="tiny muted mt-12">Best sets you logged. Tap one to see its trend.</p>
         </section>
       )}
+        </>
+      )}
 
+      {tab === 'History' && (
+        <>
       <section>
         <SectionHead title="Training history" />
         {trainedTypes.length > 1 && (
@@ -476,6 +515,11 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
         )}
       </section>
 
+        </>
+      )}
+
+      {tab === 'Overview' && (
+        <>
       <section className="card recovery-card">
         <span className="eyebrow">Recovery</span>
         <p className="small">
@@ -486,6 +530,8 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
           Open recovery flow →
         </button>
       </section>
+        </>
+      )}
 
       <Modal
         open={detail !== null}

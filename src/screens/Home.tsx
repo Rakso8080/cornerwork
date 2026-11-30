@@ -1,13 +1,16 @@
 import { useMemo } from 'react';
 import { useStore } from '../lib/store';
+import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
 import { makeRecoveryPlan, planMinutes, recommendedPlan } from '../lib/build';
 import { launch } from '../lib/start';
 import { dayKey, todayLabel } from '../lib/format';
 import { ProgressBar, Ring, SectionHead } from '../components/ui';
 import {
+  IconArrowRight,
   IconBag,
   IconBolt,
+  IconChat,
   IconDumbbell,
   IconFlame,
   IconGlove,
@@ -31,12 +34,18 @@ function greeting() {
 
 export default function Home({ navigate }: { navigate: (path: string) => void }) {
   const { state, addCheckin } = useStore();
+  const { conversations } = useSocial();
   const stats = useMemo(() => computeStats(state), [state]);
   const pick = useMemo(() => recommendedPlan(state), [state]);
   const today = dayKey();
   const checkin = state.checkins.find((c) => c.date === today);
   const minutes = planMinutes(pick.plan);
   const firstName = state.profile.name?.trim();
+  const unreadChats = conversations.filter((conversation) => conversation.unread > 0);
+  const messageUnread = unreadChats.reduce((total, conversation) => total + conversation.unread, 0);
+  const latestChat = [...unreadChats].sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+  )[0];
 
   const check = (energy: number, soreness: number, stress: number) => {
     addCheckin({ date: today, energy, soreness, stress });
@@ -88,6 +97,24 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
         </div>
         <p className="hero-why">{pick.reason}</p>
       </section>
+
+      {latestChat && (
+        <section>
+          <button type="button" className="list-card" onClick={() => navigate(`chat/${latestChat.id}`)}>
+            <span className="train-icon sm">
+              <IconChat size={18} />
+            </span>
+            <span className="list-main">
+              <span className="mini-title">Messages · {messageUnread} unread</span>
+              <span className="tiny muted block">
+                {latestChat.title}
+                {latestChat.lastMessage ? `: ${latestChat.lastMessage.body}` : ''}
+              </span>
+            </span>
+            <IconArrowRight size={16} />
+          </button>
+        </section>
+      )}
 
       <section>
         <SectionHead title="Quick start" action="All training" onAction={() => navigate('train')} />
