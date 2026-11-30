@@ -36,8 +36,12 @@ try {
   }
 
   // A Pages branch should contain only the built app, never the source tree.
+  // assets/ is kept: a phone still holding the previous index.html in its
+  // HTTP cache must find the hashed files that document asks for, or it shows
+  // a blank app until the cache expires.
   for (const entry of readdirSync(workdir)) {
-    if (entry !== '.git') rmSync(join(workdir, entry), { recursive: true, force: true });
+    if (entry === '.git' || entry === 'assets') continue;
+    rmSync(join(workdir, entry), { recursive: true, force: true });
   }
 
   for (const entry of readdirSync('dist')) {
