@@ -34,6 +34,7 @@ const DEFAULT_SETTINGS: Settings = {
   voice: false,
   haptics: true,
   volume: 0.8,
+  weightUnit: 'kg',
 };
 
 const DEFAULT_GOALS: Goals = {
@@ -64,28 +65,86 @@ function freshState(): AppState {
   };
 }
 
+// Every stored or restored payload goes through here, so a partial or older
+// shape is filled in rather than breaking the screens that read it.
+function normalizeState(parsed: Partial<AppState>): AppState {
+  return {
+    ...freshState(),
+    ...parsed,
+    version: 1,
+    onboarded: parsed.onboarded === true,
+    profile: { ...DEFAULT_PROFILE, ...(parsed.profile ?? {}) },
+    settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+    goals: { ...DEFAULT_GOALS, ...(parsed.goals ?? {}) },
+    athlete: { ...DEFAULT_ATHLETE, ...(parsed.athlete ?? {}) },
+    sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
+    checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
+    rivals: Array.isArray(parsed.rivals) ? parsed.rivals : [],
+    customWorkouts: Array.isArray(parsed.customWorkouts) ? parsed.customWorkouts : [],
+    calendar: Array.isArray(parsed.calendar) ? parsed.calendar : [],
+    weekPlan: parsed.weekPlan,
+  };
+}
+
 function loadState(): AppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return freshState();
-    const parsed = JSON.parse(raw) as Partial<AppState>;
-    return {
-      ...freshState(),
-      ...parsed,
-      profile: { ...DEFAULT_PROFILE, ...(parsed.profile ?? {}) },
-      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
-      goals: { ...DEFAULT_GOALS, ...(parsed.goals ?? {}) },
-      athlete: { ...DEFAULT_ATHLETE, ...(parsed.athlete ?? {}) },
-      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-      checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
-      rivals: Array.isArray(parsed.rivals) ? parsed.rivals : [],
-      customWorkouts: Array.isArray(parsed.customWorkouts) ? parsed.customWorkouts : [],
-      calendar: Array.isArray(parsed.calendar) ? parsed.calendar : [],
-      weekPlan: parsed.weekPlan,
-    };
+    return normalizeState(JSON.parse(raw) as Partial<AppState>);
   } catch {
     return freshState();
   }
+}
+
+export type BackupResult = { ok: true; state: AppState } | { ok: false; error: string };
+
+function looksLikeSession(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const s = value as Record<string, unknown>;
+  return (
+    typeof s.id === 'string' &&
+    typeof s.startedAt === 'string' &&
+    typeof s.durationSec === 'number' &&
+    typeof s.type === 'string' &&
+    (s.sets === undefined || s.sets === null || Array.isArray(s.sets))
+  );
+}
+
+/** Reads an exported JSON file into state, refusing anything that is not one. */
+export function parseBackup(raw: string): BackupResult {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: 'That file is not valid JSON.' };
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { ok: false, error: 'That file is not a CORNERWORK backup.' };
+  }
+  const data = value as Record<string, unknown>;
+  if (data.version !== 1) {
+    return { ok: false, error: 'That backup comes from a different version of CORNERWORK.' };
+  }
+  for (const key of ['sessions', 'customWorkouts', 'checkins'] as const) {
+    if (!Array.isArray(data[key])) {
+      return { ok: false, error: 'That file is missing part of a CORNERWORK backup.' };
+    }
+  }
+  const profile = data.profile;
+  if (
+    !profile ||
+    typeof profile !== 'object' ||
+    Array.isArray(profile) ||
+    typeof (profile as Record<string, unknown>).name !== 'string' ||
+    !Array.isArray((profile as Record<string, unknown>).equipment) ||
+    typeof (profile as Record<string, unknown>).daysPerWeek !== 'number'
+  ) {
+    return { ok: false, error: 'That file does not contain a CORNERWORK profile.' };
+  }
+  if (!(data.sessions as unknown[]).every(looksLikeSession)) {
+    return { ok: false, error: 'The training history in that file is damaged.' };
+  }
+  return { ok: true, state: normalizeState(data as Partial<AppState>) };
 }
 
 interface StoreValue {
@@ -111,6 +170,7 @@ interface StoreValue {
   clearWeekPlan: () => void;
   reset: () => void;
   exportData: () => string;
+  restoreState: (next: AppState) => void;
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
@@ -250,6 +310,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const exportData = useCallback(() => JSON.stringify(state, null, 2), [state]);
 
+  const restoreState = useCallback((next: AppState) => {
+    setState(normalizeState(next));
+  }, []);
+
   const value = useMemo<StoreValue>(
     () => ({
       state,
@@ -274,6 +338,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearWeekPlan,
       reset,
       exportData,
+      restoreState,
     }),
     [
       state,
@@ -298,6 +363,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearWeekPlan,
       reset,
       exportData,
+      restoreState,
     ],
   );
 

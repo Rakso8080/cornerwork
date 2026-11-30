@@ -10,8 +10,9 @@ import type {
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { programById } from '../data/programs';
-import { customPlan, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
+import { customPlan, customWorkoutType, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
 import { launch } from '../lib/start';
+import { coachAudio } from '../lib/audio';
 import { IconArrowRight, IconBell, IconMic, IconSend, IconTimer, IconUsers } from '../components/Icons';
 import { BackButton, Chip, Modal } from '../components/ui';
 
@@ -528,7 +529,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const activeProgram = state.program ? programById(state.program.id) : undefined;
 
   const startSharedWorkout = (workout: CustomWorkout) => {
-    launch(customPlan(workout), navigate);
+    launch(customPlan(workout, customWorkoutType(workout)), navigate);
   };
 
   const releaseRecordingStream = () => {
@@ -538,6 +539,9 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       window.clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = null;
     }
+    // iOS needs the record-capable session for the microphone, then playback
+    // again so timer bells stay audible after the voice note is sent.
+    coachAudio.setSession('playback');
   };
 
   const sendVoiceBlob = async (blob: Blob, duration: number) => {
@@ -574,6 +578,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       return;
     }
     try {
+      coachAudio.setSession('play-and-record');
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       recordingStreamRef.current = stream;
       const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -761,7 +766,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         <section className="card circle-empty">
           <p className="display">Accept the crew invite first.</p>
           <p className="small muted">The chat opens after you join.</p>
-          <button type="button" className="btn btn-primary btn-sm mt-12" onClick={() => navigate('circle')}>
+          <button type="button" className="btn btn-primary btn-sm mt-12" onClick={() => navigate('circle/chats')}>
             Back to Circle
           </button>
         </section>
@@ -964,7 +969,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         <section className="card circle-empty">
           <p className="display">Conversation not found.</p>
           <p className="small muted">It may have been removed, or you are no longer a member.</p>
-          <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('circle')}>
+          <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('circle/chats')}>
             Back to Circle
           </button>
         </section>

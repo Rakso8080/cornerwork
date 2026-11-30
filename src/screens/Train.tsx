@@ -1,12 +1,9 @@
 import { useStore } from '../lib/store';
-import { CONDITIONING } from '../data/conditioning';
-import { STRENGTH_CATEGORIES } from '../data/strength';
 import { launch } from '../lib/start';
 import { makeRecoveryPlan } from '../lib/build';
 import { PageHead, SectionHead } from '../components/ui';
 import {
   IconArrowRight,
-  IconBag,
   IconBolt,
   IconBook,
   IconCalendar,
@@ -14,17 +11,10 @@ import {
   IconDumbbell,
   IconGlove,
   IconMobility,
+  IconSparkle,
   IconTarget,
   IconTimer,
-  IconUsers,
 } from '../components/Icons';
-
-const CATEGORY_SLUG: Record<string, string> = {
-  'Upper body': 'upper',
-  'Lower body': 'lower',
-  Core: 'core',
-  Explosive: 'explosive',
-};
 
 export default function Train({ navigate }: { navigate: (path: string) => void }) {
   const { state } = useStore();
@@ -35,116 +25,79 @@ export default function Train({ navigate }: { navigate: (path: string) => void }
       <PageHead
         eyebrow="Train"
         title="Pick your work."
-        sub="Every session starts in one tap and runs on its own clock."
+        sub="Start something now, or build and learn underneath."
       />
 
-      <div className="train-grid">
-        <button type="button" className="train-card train-card-lg" onClick={() => navigate('boxing/boxing')}>
-          <span className="train-icon">
-            <IconGlove size={26} />
-          </span>
-          <span className="eyebrow accent-text">Boxing timer</span>
-          <h3 className="display">Rounds on the clock</h3>
-          <p className="small muted">Set the rounds, the work and the rest. The corner calls the combinations.</p>
-          <span className="train-cta">
-            Open timer <IconArrowRight size={16} />
-          </span>
-        </button>
-        <button type="button" className="train-card" onClick={() => navigate('boxing/shadow')}>
-          <span className="train-icon">
-            <IconMobility size={24} />
-          </span>
-          <span className="eyebrow">Shadowboxing</span>
-          <h3 className="display">5 to 30 minutes</h3>
-          <p className="small muted">Guided rounds: warm-up, technique, defence, speed, finisher.</p>
-          <span className="train-cta">
-            Start <IconArrowRight size={16} />
-          </span>
-        </button>
-        <button type="button" className="train-card" onClick={() => navigate('combos')}>
-          <span className="train-icon">
-            <IconTarget size={24} />
-          </span>
-          <span className="eyebrow">Combinations</span>
-          <h3 className="display">Learn the numbers</h3>
-          <p className="small muted">Curated combinations, generated drills, defence built in.</p>
-          <span className="train-cta">
-            Open <IconArrowRight size={16} />
-          </span>
-        </button>
-        <button type="button" className="train-card" onClick={() => navigate('footwork')}>
-          <span className="train-icon">
-            <IconMobility size={24} />
-          </span>
-          <span className="eyebrow">Footwork</span>
-          <h3 className="display">Build the base</h3>
-          <p className="small muted">Step, shuffle, pivot and angle out — animated from above, then timed.</p>
-          <span className="train-cta">
-            Learn the steps <IconArrowRight size={16} />
-          </span>
-        </button>
-      </div>
-
       <section>
-        <SectionHead title="Strength" action="Build a session" onAction={() => navigate('strength')} />
-        <div className="mini-grid">
-          {STRENGTH_CATEGORIES.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              className="mini-card"
-              onClick={() => navigate(`strength/${CATEGORY_SLUG[cat]}`)}
-            >
-              <IconDumbbell size={18} />
-              <span>
-                <span className="mini-title">{cat}</span>
-                <span className="tiny muted block">Sets, reps, rest</span>
-              </span>
-            </button>
-          ))}
+        <SectionHead title="Train now" />
+        <div className="train-grid">
+          <button type="button" className="train-card train-card-lg" onClick={() => navigate('boxing/boxing')}>
+            <span className="train-icon">
+              <IconGlove size={26} />
+            </span>
+            <span className="eyebrow accent-text">Boxing timer</span>
+            <h3 className="display">Rounds on the clock</h3>
+            <p className="small muted">Set the rounds, the work and the rest. The corner calls the combinations.</p>
+            <span className="train-cta">
+              Open timer <IconArrowRight size={16} />
+            </span>
+          </button>
+          <button type="button" className="train-card" onClick={() => navigate('boxing/shadow')}>
+            <span className="train-icon">
+              <IconMobility size={24} />
+            </span>
+            <span className="eyebrow">Shadowboxing</span>
+            <h3 className="display">5 to 30 minutes</h3>
+            <p className="small muted">Guided rounds: warm-up, technique, defence, speed, finisher.</p>
+            <span className="train-cta">
+              Start <IconArrowRight size={16} />
+            </span>
+          </button>
+          <button type="button" className="train-card" onClick={() => navigate('combos')}>
+            <span className="train-icon">
+              <IconTarget size={24} />
+            </span>
+            <span className="eyebrow">Combinations</span>
+            <h3 className="display">Learn the numbers</h3>
+            <p className="small muted">Curated combinations, generated drills, defence built in.</p>
+            <span className="train-cta">
+              Open <IconArrowRight size={16} />
+            </span>
+          </button>
+          <button type="button" className="train-card" onClick={() => navigate('conditioning')}>
+            <span className="train-icon">
+              <IconBolt size={24} />
+            </span>
+            <span className="eyebrow">Conditioning</span>
+            <h3 className="display">Intervals & circuits</h3>
+            <p className="small muted">Timed work that builds the engine behind the boxing.</p>
+            <span className="train-cta">
+              Open <IconArrowRight size={16} />
+            </span>
+          </button>
         </div>
       </section>
 
       <section>
-        <SectionHead title="Conditioning" action="All workouts" onAction={() => navigate('conditioning')} />
+        <SectionHead title="Build" />
         <div className="stack">
-          {CONDITIONING.slice(1, 4).map((w) => (
-            <button key={w.id} type="button" className="list-card" onClick={() => navigate('conditioning')}>
-              <span className="train-icon sm">
-                <IconBolt size={18} />
-              </span>
-              <span className="list-main">
-                <span className="mini-title">{w.name}</span>
-                <span className="tiny muted block">
-                  {w.workSec}s / {w.restSec}s · {w.type} · {w.level}
-                </span>
-              </span>
-              <IconArrowRight size={16} />
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section>
-        <SectionHead title="Made for you" />
-        <div className="stack">
-          <button type="button" className="list-card camera-entry" onClick={() => navigate('camera')}>
+          <button type="button" className="list-card" onClick={() => navigate('strength')}>
             <span className="train-icon sm">
-              <IconCamera size={18} />
+              <IconDumbbell size={18} />
             </span>
             <span className="list-main">
-              <span className="mini-title">Camera coach</span>
-              <span className="tiny muted block">Counts push-ups, squats and punches on-device — new</span>
+              <span className="mini-title">Strength session</span>
+              <span className="tiny muted block">Pick a category and equipment, then log every set</span>
             </span>
             <IconArrowRight size={16} />
           </button>
-          <button type="button" className="list-card" onClick={() => navigate('custom')}>
+          <button type="button" className="list-card" onClick={() => navigate('programs')}>
             <span className="train-icon sm">
-              <IconTimer size={18} />
+              <IconCalendar size={18} />
             </span>
             <span className="list-main">
-              <span className="mini-title">My workouts</span>
-              <span className="tiny muted block">Build your own blocks and save them</span>
+              <span className="mini-title">Training programs</span>
+              <span className="tiny muted block">Four weeks, structured, progressive</span>
             </span>
             <IconArrowRight size={16} />
           </button>
@@ -158,13 +111,23 @@ export default function Train({ navigate }: { navigate: (path: string) => void }
             </span>
             <IconArrowRight size={16} />
           </button>
-          <button type="button" className="list-card" onClick={() => navigate('circle')}>
+          <button type="button" className="list-card" onClick={() => navigate('custom')}>
             <span className="train-icon sm">
-              <IconUsers size={18} />
+              <IconTimer size={18} />
             </span>
             <span className="list-main">
-              <span className="mini-title">Your circle</span>
-              <span className="tiny muted block">Add a friend by code and see each other&apos;s progress</span>
+              <span className="mini-title">My workouts</span>
+              <span className="tiny muted block">Build your own blocks and save them</span>
+            </span>
+            <IconArrowRight size={16} />
+          </button>
+          <button type="button" className="list-card" onClick={() => navigate('import')}>
+            <span className="train-icon sm">
+              <IconSparkle size={18} />
+            </span>
+            <span className="list-main">
+              <span className="mini-title">Paste a workout</span>
+              <span className="tiny muted block">A plan or finished workout from Notes — sets and reps become a session</span>
             </span>
             <IconArrowRight size={16} />
           </button>
@@ -174,6 +137,16 @@ export default function Train({ navigate }: { navigate: (path: string) => void }
       <section>
         <SectionHead title="Learn & recover" />
         <div className="stack">
+          <button type="button" className="list-card" onClick={() => navigate('footwork')}>
+            <span className="train-icon sm">
+              <IconMobility size={18} />
+            </span>
+            <span className="list-main">
+              <span className="mini-title">Footwork</span>
+              <span className="tiny muted block">Six drills, animated from above, then timed</span>
+            </span>
+            <IconArrowRight size={16} />
+          </button>
           <button type="button" className="list-card" onClick={() => navigate('basics')}>
             <span className="train-icon sm">
               <IconBook size={18} />
@@ -194,13 +167,13 @@ export default function Train({ navigate }: { navigate: (path: string) => void }
             </span>
             <IconArrowRight size={16} />
           </button>
-          <button type="button" className="list-card" onClick={() => navigate('programs')}>
+          <button type="button" className="list-card camera-entry" onClick={() => navigate('camera')}>
             <span className="train-icon sm">
-              <IconBag size={18} />
+              <IconCamera size={18} />
             </span>
             <span className="list-main">
-              <span className="mini-title">Training programs</span>
-              <span className="tiny muted block">Four weeks, structured, progressive</span>
+              <span className="mini-title">Camera coach</span>
+              <span className="tiny muted block">Counts push-ups, squats and punches on-device</span>
             </span>
             <IconArrowRight size={16} />
           </button>

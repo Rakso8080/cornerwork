@@ -20,6 +20,12 @@ export function blockSeconds(block: CustomBlock): number {
   return block.seconds * blockRounds(block) + blockRest(block) * Math.max(0, blockRounds(block) - 1);
 }
 
+function cleanReps(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const reps = value.trim().slice(0, 16);
+  return reps || undefined;
+}
+
 export function blankBlock(label = 'Work', seconds = 60, rounds = 1, restSec = 0): CustomBlock {
   return {
     id: uid('cb'),
@@ -50,6 +56,8 @@ export function workoutSharePayload(workout: CustomWorkout) {
       seconds: block.seconds,
       rounds: blockRounds(block),
       restSec: blockRest(block),
+      reps: cleanReps(block.reps),
+      exerciseId: block.exerciseId,
       hint: block.hint,
     })),
   };
@@ -68,14 +76,18 @@ export function workoutFromPayload(value: unknown): CustomWorkout | null {
     const seconds = Number(block.seconds);
     if (!Number.isFinite(seconds) || seconds <= 0) continue;
     const label = typeof block.label === 'string' ? block.label.trim().slice(0, 28) : 'Exercise';
-    blocks.push(
-      blankBlock(
+    const reps = cleanReps(block.reps);
+    const exerciseId = typeof block.exerciseId === 'string' ? block.exerciseId.slice(0, 40) : undefined;
+    blocks.push({
+      ...blankBlock(
         label || 'Exercise',
         seconds,
         Number(block.rounds) || 1,
         Number(block.restSec) || 0,
       ),
-    );
+      ...(reps ? { reps } : {}),
+      ...(exerciseId ? { exerciseId } : {}),
+    });
   }
   if (blocks.length === 0) return null;
 
@@ -105,6 +117,14 @@ export function workoutSeconds(workout: CustomWorkout): number {
 function isRest(block: CustomBlock) {
   const label = block.label.toLowerCase();
   return label === 'rest' || label.startsWith('rest ');
+}
+
+/** Set-based work should open the strength logger; timed circuits stay conditioning. */
+export function customWorkoutType(workout: CustomWorkout): SessionPlan['type'] {
+  const work = workout.blocks.filter((block) => !isRest(block));
+  if (!work.length) return 'conditioning';
+  const setBased = work.filter((block) => block.exerciseId || block.reps).length;
+  return setBased * 2 >= work.length ? 'strength' : 'conditioning';
 }
 
 export function customWorkoutTemplates(): { id: string; name: string; note: string; blocks: CustomBlock[] }[] {
@@ -141,7 +161,7 @@ export function customWorkoutTemplates(): { id: string; name: string; note: stri
 }
 
 /** Turn a saved custom workout into something the session player understands. */
-export function customPlan(workout: CustomWorkout): SessionPlan {
+export function customPlan(workout: CustomWorkout, type: SessionPlan['type'] = 'conditioning'): SessionPlan {
   const exercises = workout.blocks.length ? workout.blocks : [blankBlock('Work', 60)];
   const expanded: SessionPlan['blocks'] = [];
 
@@ -150,6 +170,8 @@ export function customPlan(workout: CustomWorkout): SessionPlan {
     const rest = blockRest(block);
     const restLabel = isRest(block);
 
+    const reps = cleanReps(block.reps);
+
     for (let round = 0; round < rounds; round += 1) {
       expanded.push({
         kind: restLabel ? 'rest' : 'work',
@@ -157,11 +179,21 @@ export function customPlan(workout: CustomWorkout): SessionPlan {
         label: block.label || 'Work',
         sub: restLabel
           ? 'Breathe. Shake it out.'
-          : `${block.seconds}s${rounds > 1 ? ` · round ${round + 1} of ${rounds}` : ''}`,
+          : reps
+            ? `${reps} reps${rounds > 1 ? ` · Set ${round + 1} of ${rounds}` : ''}`
+            : `${block.seconds}s${rounds > 1 ? ` · round ${round + 1} of ${rounds}` : ''}`,
+        ...(reps ? { reps } : {}),
+        ...(block.exerciseId ? { exerciseId: block.exerciseId } : {}),
         cues: [
           {
             text: restLabel ? 'REST' : (block.label || 'WORK').toUpperCase(),
-            detail: restLabel ? 'Recover' : rounds > 1 ? `Round ${round + 1} of ${rounds}` : 'Stay sharp',
+            detail: restLabel
+              ? 'Recover'
+              : reps
+                ? `${reps} reps${rounds > 1 ? ` · Set ${round + 1} of ${rounds}` : ''}`
+                : rounds > 1
+                  ? `Round ${round + 1} of ${rounds}`
+                  : 'Stay sharp',
             speech: restLabel ? 'Rest' : block.label || 'Work',
           },
         ],
@@ -204,7 +236,7 @@ export function customPlan(workout: CustomWorkout): SessionPlan {
   return {
     id: uid('plan'),
     title: workout.name.trim() || 'Custom workout',
-    type: 'conditioning',
+    type,
     level: 'Intermediate',
     focus: 'Custom',
     rounds: Math.max(1, totalRounds),

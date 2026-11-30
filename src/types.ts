@@ -13,6 +13,8 @@ export type Equipment =
   | 'medicine-ball'
   | 'bands'
   | 'bench'
+  | 'machines'
+  | 'cable'
   | 'full-gym';
 
 export interface Cue {
@@ -39,6 +41,8 @@ export interface PlanBlock {
   round?: number;
   totalRounds?: number;
   exerciseId?: string;
+  /** Prescribed reps for set-based strength work, e.g. "8–10" or "AMRAP". */
+  reps?: string;
 }
 
 export interface SessionPlan {
@@ -58,6 +62,18 @@ export interface SessionPlan {
   equipment?: Equipment[];
 }
 
+/** One set the athlete logged from a strength block. */
+export interface LoggedSet {
+  exerciseId?: string;
+  name: string;
+  setIndex: number;
+  weight?: number;
+  unit: 'kg' | 'lb';
+  reps?: number;
+  seconds?: number;
+  skipped?: boolean;
+}
+
 export interface SessionRecord {
   id: string;
   planId: string;
@@ -69,6 +85,8 @@ export interface SessionRecord {
   rounds: number;
   workSec: number;
   exercises: string[];
+  /** Weight and reps per set, when the athlete logged them. Absent on older sessions. */
+  sets?: LoggedSet[];
   level: Level;
   focus?: string;
   notes?: string;
@@ -146,6 +164,8 @@ export interface CircleProfile {
   last30: number[];
   updatedAt: string;
   friendCode?: string;
+  /** False when the profile row carries no published training summary (older schema). */
+  statsShared?: boolean;
 }
 
 export interface CircleRequest {
@@ -406,6 +426,10 @@ export interface CustomBlock {
   rounds?: number;
   /** Rest after each round, in seconds. */
   restSec?: number;
+  /** Prescribed reps per set, e.g. "8–10". Empty for timed work. */
+  reps?: string;
+  /** Matched strength-library movement, when the workout came from text. */
+  exerciseId?: string;
   hint?: string;
 }
 
@@ -488,6 +512,7 @@ export interface Settings {
   voice: boolean;
   haptics: boolean;
   volume: number;
+  weightUnit: 'kg' | 'lb';
 }
 
 export interface Goals {
@@ -538,5 +563,6 @@ export type RouteName =
   | 'chat'
   | 'crew'
   | 'custom'
+  | 'import'
   | 'week'
   | 'camera';

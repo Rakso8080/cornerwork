@@ -130,7 +130,14 @@ export function encodeWorkout(workout: CustomWorkout): string {
     1,
     workout.name,
     workout.note,
-    workout.blocks.map((block) => [block.label, block.seconds, block.rounds ?? 1, block.restSec ?? 0]),
+    workout.blocks.map((block) => [
+      block.label,
+      block.seconds,
+      block.rounds ?? 1,
+      block.restSec ?? 0,
+      block.reps,
+      block.exerciseId,
+    ]),
   ];
   return WORKOUT_PREFIX + toBase64Url(JSON.stringify(compact));
 }
@@ -149,6 +156,8 @@ export function decodeWorkout(input: string): CustomWorkout | null {
         seconds: block[1],
         rounds: block[2],
         restSec: block[3],
+        reps: block[4],
+        exerciseId: block[5],
       };
     });
     return workoutFromPayload({ name: raw[1], note: raw[2], blocks: blocks.filter(Boolean) });

@@ -55,12 +55,16 @@ export function useInstallPrompt() {
     };
   }, []);
 
-  const ios = useMemo(() => {
-    if (typeof navigator === 'undefined') return false;
+  const { ios, iosSafari } = useMemo(() => {
+    if (typeof navigator === 'undefined') return { ios: false, iosSafari: false };
     const ua = navigator.userAgent;
     const iPhoneOrPod = /iphone|ipod/i.test(ua);
     const iPad = /ipad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    return iPhoneOrPod || iPad;
+    const isIos = iPhoneOrPod || iPad;
+    // Only Safari can add a web app to the iOS Home Screen. Chrome, Firefox,
+    // Edge, in-app browsers and Google Search all need the link opened in Safari.
+    const nonSafari = /crios|fxios|edgios|opios|gsa|instagram|fban|fbav|line\/|snapchat|tiktok/i.test(ua);
+    return { ios: isIos, iosSafari: isIos && !nonSafari };
   }, []);
 
   const install = async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
@@ -73,5 +77,5 @@ export function useInstallPrompt() {
     return choice.outcome;
   };
 
-  return { canInstall: deferredPrompt !== null, installed: installedNow, ios, install };
+  return { canInstall: deferredPrompt !== null, installed: installedNow, ios, iosSafari, install };
 }

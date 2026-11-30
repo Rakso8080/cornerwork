@@ -1,5 +1,7 @@
 type Settings = { sound: boolean; voice: boolean; volume: number; haptics?: boolean };
 
+type AudioSessionLike = { type?: string };
+
 class CoachAudio {
   private ctx: AudioContext | null = null;
   private settings: Settings = { sound: true, voice: false, volume: 0.8, haptics: true };
@@ -8,10 +10,41 @@ class CoachAudio {
     this.settings = { ...this.settings, ...patch };
   }
 
+  /**
+   * iOS treats Web Audio as ambient audio by default, so the Ring/Silent
+   * switch mutes every tone while timers still run. Opting into the playback
+   * session (Safari 16.4+) keeps bells audible in silent mode, like media.
+   */
+  setSession(type: 'playback' | 'play-and-record') {
+    try {
+      const session = (navigator as Navigator & { audioSession?: AudioSessionLike }).audioSession;
+      if (session && session.type !== type) session.type = type;
+    } catch {
+      /* older iOS: the silent switch will still mute Web Audio */
+    }
+  }
+
+  private playbackSession() {
+    this.setSession('playback');
+  }
+
+  /** Resume an existing context without creating one on every tap. */
+  resume() {
+    this.playbackSession();
+    const ctx = this.ctx;
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
+      void ctx.resume().catch(() => undefined);
+    }
+  }
+
   /** Must be called from a user gesture (start / resume) on iOS. */
   unlock() {
+    this.playbackSession();
     const ctx = this.ensure();
-    if (ctx && ctx.state === 'suspended') void ctx.resume();
+    if (ctx) {
+      this.playbackSession();
+      if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+    }
     if (this.settings.voice && 'speechSynthesis' in window) {
       // Warm up the speech engine so the first real cue is not swallowed.
       try {
@@ -22,6 +55,12 @@ class CoachAudio {
         /* ignore */
       }
     }
+  }
+
+  /** Plays a bell regardless of the saved sound preference, for the sound check. */
+  audition() {
+    this.unlock();
+    this.strike(0.5, 0);
   }
 
   private ensure(): AudioContext | null {
@@ -38,8 +77,10 @@ class CoachAudio {
   }
 
   private tone(freq: number, duration: number, type: OscillatorType, level: number, delay = 0) {
+    this.playbackSession();
     const ctx = this.ensure();
     if (!ctx) return;
+    if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
     const start = ctx.currentTime + delay;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -134,6 +175,7 @@ class CoachAudio {
 
   speak(text: string, interrupt = true) {
     if (!this.settings.voice || !('speechSynthesis' in window)) return;
+    this.playbackSession();
     try {
       if (interrupt) window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
@@ -169,3 +211,12 @@ class CoachAudio {
 }
 
 export const coachAudio = new CoachAudio();
+
+if (typeof window !== 'undefined') {
+  // Any tap can revive a context that iOS suspended after backgrounding,
+  // a phone call or the lock screen.
+  window.addEventListener('pointerdown', () => coachAudio.resume(), { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') coachAudio.resume();
+  });
+}

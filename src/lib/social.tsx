@@ -125,10 +125,27 @@ function safeAvatar(value: unknown): string | undefined {
     : undefined;
 }
 
+const PROFILE_STAT_KEYS: [string, string][] = [
+  ['level', 'level'],
+  ['xp', 'xp'],
+  ['streak', 'streak'],
+  ['longest_streak', 'longestStreak'],
+  ['sessions', 'sessions'],
+  ['total_minutes', 'totalMinutes'],
+  ['total_rounds', 'totalRounds'],
+  ['week_minutes', 'weekMinutes'],
+  ['week_days', 'weekDays'],
+  ['last30', 'last30'],
+];
+
 function mapProfile(raw: Record<string, unknown>): CircleProfile {
   const last30 = Array.isArray(raw.last30)
     ? raw.last30.slice(-30).map((value) => safeNumber(value, 0, 1440))
     : [];
+  // A row synced by an older schema has no summary columns at all. Keeping
+  // that distinct from real zeroes lets the friend sheet show "not shared"
+  // instead of inventing a quiet athlete.
+  const statsShared = PROFILE_STAT_KEYS.every(([snake, camel]) => snake in raw || camel in raw);
   return {
     id: String(raw.id ?? ''),
     friendshipId: (raw.friendshipId ?? raw.friendship_id) as string | undefined,
@@ -152,6 +169,7 @@ function mapProfile(raw: Record<string, unknown>): CircleProfile {
     last30,
     updatedAt: String(raw.updated_at ?? raw.updatedAt ?? new Date().toISOString()),
     friendCode: safeString(raw.friend_code ?? raw.friendCode, 6),
+    statsShared,
   };
 }
 

@@ -1,13 +1,32 @@
 import { useMemo, useState } from 'react';
-import type { Equipment, Level } from '../types';
+import type { Equipment, Level, SessionRecord } from '../types';
 import type { Exercise, StrengthCategory } from '../data/strength';
-import { EQUIPMENT_LABELS, EXERCISES, available, buildStrengthWorkout, strengthPool } from '../data/strength';
+import {
+  EQUIPMENT_LABELS,
+  EXERCISES,
+  STRENGTH_CATEGORIES,
+  available,
+  buildStrengthWorkout,
+  exerciseAliases,
+  strengthPool,
+} from '../data/strength';
 import { useStore } from '../lib/store';
+import { lastExerciseSession } from '../lib/stats';
+import { relativeDate } from '../lib/format';
 import { makeStrengthPlan, planMinutes } from '../lib/build';
 import { launch } from '../lib/start';
 import { Chip, Modal, PageHead, Segmented } from '../components/ui';
 import MotionFigure from '../components/MotionFigure';
-import { IconArrowRight, IconCamera, IconDumbbell, IconPlay, IconShuffle } from '../components/Icons';
+import LiftProgress from '../components/LiftProgress';
+import {
+  IconArrowRight,
+  IconCamera,
+  IconChevronRight,
+  IconDumbbell,
+  IconPlay,
+  IconSearch,
+  IconShuffle,
+} from '../components/Icons';
 
 const CAMERA_DRILL_FOR: Record<string, string> = {
   'push-up': 'push-up',
@@ -16,8 +35,12 @@ const CAMERA_DRILL_FOR: Record<string, string> = {
   'bodyweight-squat': 'squat',
   'goblet-squat': 'squat',
   'back-squat': 'squat',
+  'front-squat': 'squat',
+  'leg-press': 'squat',
   'jump-squat': 'jump-squat',
+  'box-jump': 'jump-squat',
   'pull-up': 'pull-up',
+  'chin-up': 'pull-up',
 };
 
 const CATEGORIES = ['Full body', 'Upper body', 'Lower body', 'Core', 'Explosive'] as const;
@@ -30,8 +53,40 @@ const SLUG_TO_CATEGORY: Record<string, StrengthCategory | 'Full body'> = {
   'full-body': 'Full body',
 };
 
-function label(eq: Equipment) {
-  return EQUIPMENT_LABELS[eq];
+const EQUIPMENT_OPTIONS: Equipment[] = [
+  'none',
+  'dumbbells',
+  'barbell',
+  'bench',
+  'machines',
+  'cable',
+  'pullup-bar',
+  'kettlebell',
+  'medicine-ball',
+  'bands',
+  'full-gym',
+];
+
+function label(equipment: Equipment) {
+  return EQUIPMENT_LABELS[equipment];
+}
+
+/** "Last time 3 × 8 @ 60 kg · 4 days ago" from sets the athlete actually logged. */
+function lastLiftLine(sessions: SessionRecord[], exerciseId: string): string | null {
+  const last = lastExerciseSession(sessions, exerciseId);
+  if (!last) return null;
+  const done = last.sets.filter((set) => !set.skipped);
+  const reference = done[done.length - 1];
+  if (!reference) return null;
+  const work =
+    reference.reps !== undefined
+      ? `${reference.reps}`
+      : reference.seconds !== undefined
+        ? `${reference.seconds}s`
+        : '';
+  if (!work) return null;
+  const load = reference.weight ? ` @ ${reference.weight} ${reference.unit}` : ' · bodyweight';
+  return `Last time ${done.length} × ${work}${load} · ${relativeDate(last.session.startedAt)}`;
 }
 
 export default function Strength({
@@ -53,6 +108,10 @@ export default function Strength({
     buildStrengthWorkout(state.profile.experience, state.profile.equipment, 'Full body', 5),
   );
   const [detail, setDetail] = useState<Exercise | null>(null);
+  const [equipmentOpen, setEquipmentOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [libraryCategory, setLibraryCategory] = useState<StrengthCategory | 'All'>('All');
+  const [view, setView] = useState<'Build' | 'Library'>('Build');
 
   const regenerate = (nextLevel = level, nextEquipment = equipment, nextCategory = category) => {
     setExercises(buildStrengthWorkout(nextLevel, nextEquipment, nextCategory, 5));
@@ -83,12 +142,43 @@ export default function Strength({
     return { sets, minutes: planMinutes(plan) };
   }, [exercises, level]);
 
+  const availableCount = useMemo(
+    () => EXERCISES.filter((exercise) => available(equipment, exercise)).length,
+    [equipment],
+  );
+
+  const lastLines = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const exercise of exercises) map.set(exercise.id, lastLiftLine(state.sessions, exercise.id));
+    return map;
+  }, [exercises, state.sessions]);
+
+  const detailLast = detail ? lastLiftLine(state.sessions, detail.id) : null;
+
+  const equipmentSummary =
+    !equipment.length || equipment.includes('none')
+      ? 'Bodyweight only'
+      : equipment.filter((item) => item !== 'none').map(label).join(' + ');
+
+  const library = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return EXERCISES.filter((exercise) => available(equipment, exercise))
+      .filter((exercise) => libraryCategory === 'All' || exercise.category === libraryCategory)
+      .filter((exercise) => {
+        if (!needle) return true;
+        return (
+          exercise.name.toLowerCase().includes(needle) ||
+          exercise.muscles.some((muscle) => muscle.toLowerCase().includes(needle)) ||
+          exerciseAliases(exercise).some((alias) => alias.includes(needle))
+        );
+      })
+      .slice(0, 80);
+  }, [equipment, libraryCategory, query]);
+
   const start = () => {
     const plan = makeStrengthPlan(exercises, level, category === 'Full body' ? 'Full body strength' : `${category} strength`);
     launch(plan, navigate);
   };
-
-  const equipmentOptions: Equipment[] = ['none', 'dumbbells', 'barbell', 'pullup-bar', 'kettlebell', 'medicine-ball', 'bands', 'full-gym'];
 
   return (
     <div className="screen">
@@ -99,8 +189,12 @@ export default function Strength({
         onBack={back}
       />
 
+      <Segmented options={['Build', 'Library'] as const} value={view} onChange={setView} />
+
+      {view === 'Build' && (
+        <>
       <div className="card">
-        <span className="eyebrow">Focus</span>
+        <span className="eyebrow">Session setup</span>
         <div className="chip-wrap mt-12">
           {CATEGORIES.map((c) => (
             <Chip
@@ -115,30 +209,30 @@ export default function Strength({
             </Chip>
           ))}
         </div>
-        <div className="mt-16">
-          <span className="eyebrow">Level</span>
-          <div className="mt-8">
-            <Segmented
-              options={LEVELS}
-              value={level}
-              onChange={(l) => {
-                setLevel(l);
-                regenerate(l, equipment, category);
-              }}
-            />
-          </div>
-        </div>
-      </div>
 
-      <div className="card">
-        <span className="eyebrow">What you have</span>
-        <div className="chip-wrap mt-12">
-          {equipmentOptions.map((eq) => (
-            <Chip key={eq} active={equipment.includes(eq)} onClick={() => toggleEquipment(eq)}>
-              {label(eq)}
-            </Chip>
-          ))}
-        </div>
+        <div className="setup-divider" />
+
+        <Segmented
+          options={LEVELS}
+          value={level}
+          onChange={(l) => {
+            setLevel(l);
+            regenerate(l, equipment, category);
+          }}
+        />
+
+        <div className="setup-divider" />
+
+        <button type="button" className="setup-equipment" onClick={() => setEquipmentOpen(true)}>
+          <IconDumbbell size={18} />
+          <span className="list-main">
+            <span className="mini-title">Equipment</span>
+            <span className="tiny muted block">
+              {equipmentSummary} · {availableCount} movements
+            </span>
+          </span>
+          <IconChevronRight size={16} />
+        </button>
       </div>
 
       <section>
@@ -160,6 +254,9 @@ export default function Strength({
                   <span className="tiny muted block">
                     {ex.sets} × {ex.reps} · {ex.restSec}s rest · {ex.equipment.map(label).join(' + ')}
                   </span>
+                  {lastLines.get(ex.id) && (
+                    <span className="tiny last-lift block">{lastLines.get(ex.id)}</span>
+                  )}
                 </span>
               </button>
               <button type="button" className="icon-btn" aria-label={`Swap ${ex.name}`} onClick={() => swap(i)}>
@@ -173,7 +270,7 @@ export default function Strength({
         </div>
       </section>
 
-      <div className="session-summary card">
+      <div className="session-summary strength-summary card">
         <div className="summary-row">
           <div>
             <span className="eyebrow">Ready to lift</span>
@@ -198,25 +295,76 @@ export default function Strength({
           The timer gives each set a window. Finish your reps with clean form, then use the rest.
         </p>
       </div>
+        </>
+      )}
 
+      {view === 'Library' && (
       <section>
-        <span className="eyebrow">Exercise library · {EXERCISES.length} movements</span>
+        <div className="row-between">
+          <span className="eyebrow">Exercise library · {availableCount}</span>
+          {library.length !== availableCount && <span className="tiny muted">{library.length} shown</span>}
+        </div>
+        <div className="library-search mt-12">
+          <IconSearch size={16} />
+          <input
+            type="search"
+            value={query}
+            placeholder="Search bench, cable, hamstrings…"
+            aria-label="Search the exercise library"
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
+        <div className="chip-wrap mt-8">
+          <Chip active={libraryCategory === 'All'} onClick={() => setLibraryCategory('All')}>
+            All
+          </Chip>
+          {STRENGTH_CATEGORIES.map((c) => (
+            <Chip key={c} active={libraryCategory === c} onClick={() => setLibraryCategory(c)}>
+              {c}
+            </Chip>
+          ))}
+        </div>
         <div className="stack mt-12">
-          {EXERCISES.filter((e) => available(equipment, e) && e.level === 'Beginner')
-            .slice(0, 4)
-            .map((e) => (
-              <button key={e.id} type="button" className="list-card" onClick={() => setDetail(e)}>
-                <span className="list-main">
-                  <span className="mini-title">{e.name}</span>
-                  <span className="tiny muted block">
-                    {e.category} · {e.muscles.slice(0, 3).join(', ')}
-                  </span>
+          {library.map((ex) => (
+            <button key={ex.id} type="button" className="list-card" onClick={() => setDetail(ex)}>
+              <span className="list-main">
+                <span className="mini-title">{ex.name}</span>
+                <span className="tiny muted block">
+                  {ex.category} · {ex.equipment.map(label).join(' + ')} · {ex.muscles.slice(0, 3).join(', ')}
                 </span>
-                <IconArrowRight size={16} />
-              </button>
-            ))}
+              </span>
+              <IconArrowRight size={16} />
+            </button>
+          ))}
+          {!library.length && (
+            <p className="muted small">No movements match that search with your equipment.</p>
+          )}
         </div>
       </section>
+      )}
+
+      <Modal
+        open={equipmentOpen}
+        onClose={() => setEquipmentOpen(false)}
+        title="What do you have?"
+        footer={
+          <button type="button" className="btn btn-ghost btn-block" onClick={() => setEquipmentOpen(false)}>
+            Done
+          </button>
+        }
+      >
+        <p className="small muted">
+          The session and the library only use what you pick here. Bodyweight is always included.
+        </p>
+        <div className="chip-wrap mt-12">
+          {EQUIPMENT_OPTIONS.map((eq) => (
+            <Chip key={eq} active={equipment.includes(eq)} onClick={() => toggleEquipment(eq)}>
+              {label(eq)}
+            </Chip>
+          ))}
+        </div>
+        <p className="tiny muted mt-16">{availableCount} movements available with this setup.</p>
+      </Modal>
 
       <Modal
         open={Boolean(detail)}
@@ -255,6 +403,13 @@ export default function Strength({
                 <span className="eyebrow">Rest</span>
                 <p className="display detail-value">{detail.restSec}s</p>
               </div>
+            </div>
+            {detailLast && (
+              <p className="notice last-lift-note">{detailLast}. Your next set starts at that weight.</p>
+            )}
+            <div>
+              <span className="eyebrow">Your progress</span>
+              <LiftProgress sessions={state.sessions} exerciseId={detail.id} />
             </div>
             <div>
               <span className="eyebrow">How</span>

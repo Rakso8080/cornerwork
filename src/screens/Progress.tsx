@@ -1,10 +1,18 @@
 import { useMemo, useState } from 'react';
-import type { SessionType } from '../types';
-import { ACHIEVEMENTS, computeStats } from '../lib/stats';
+import type { LoggedSet, SessionRecord, SessionType } from '../types';
+import {
+  ACHIEVEMENTS,
+  bestLifts,
+  computeStats,
+  strengthVolume,
+  weeklySetsByCategory,
+  type BestLift,
+} from '../lib/stats';
 import { useStore } from '../lib/store';
-import { addDays, clock, relativeDate, shortDate } from '../lib/format';
-import { PageHead, ProgressBar, Ring, SectionHead, Stepper } from '../components/ui';
+import { addDays, clock, relativeDate, shortDate, startOfWeek } from '../lib/format';
+import { Chip, Modal, PageHead, ProgressBar, Ring, SectionHead, Stepper } from '../components/ui';
 import { IconBolt, IconDumbbell, IconGlove, IconMobility, IconTarget, IconTimer } from '../components/Icons';
+import LiftProgress from '../components/LiftProgress';
 
 const TYPE_META: Record<SessionType, { label: string; icon: typeof IconGlove }> = {
   boxing: { label: 'Boxing', icon: IconGlove },
@@ -15,10 +23,49 @@ const TYPE_META: Record<SessionType, { label: string; icon: typeof IconGlove }> 
   recovery: { label: 'Recovery', icon: IconMobility },
 };
 
+const MIX_TYPES: SessionType[] = ['boxing', 'shadowboxing', 'combinations', 'conditioning', 'strength', 'recovery'];
+
+function describeLoggedSet(set: LoggedSet): string {
+  if (set.skipped) return 'skipped';
+  const work = set.reps !== undefined ? `${set.reps}` : set.seconds !== undefined ? `${set.seconds}s` : '';
+  if (set.weight) return work ? `${set.weight} ${set.unit} × ${work}` : `${set.weight} ${set.unit}`;
+  if (!work) return 'bodyweight';
+  return set.reps !== undefined ? `${work} reps` : work;
+}
+
+function groupLoggedSets(sets: LoggedSet[]): { name: string; sets: LoggedSet[] }[] {
+  const groups: { name: string; sets: LoggedSet[] }[] = [];
+  for (const set of sets) {
+    const group = groups.find((item) => item.name === set.name);
+    if (group) group.sets.push(set);
+    else groups.push({ name: set.name, sets: [set] });
+  }
+  return groups;
+}
+
 export default function Progress({ navigate }: { navigate: (path: string) => void }) {
-  const { state, setGoals } = useStore();
+  const { state, setGoals, update } = useStore();
   const stats = useMemo(() => computeStats(state), [state]);
   const [showAll, setShowAll] = useState(false);
+  const [detail, setDetail] = useState<SessionRecord | null>(null);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [liftDetail, setLiftDetail] = useState<BestLift | null>(null);
+  const [showAllLifts, setShowAllLifts] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<'All' | SessionType>('All');
+
+  const openSession = (session: SessionRecord) => {
+    setDetail(session);
+    setNoteDraft(session.notes ?? '');
+  };
+
+  const saveNote = () => {
+    if (!detail) return;
+    const note = noteDraft.trim();
+    update({
+      sessions: state.sessions.map((s) => (s.id === detail.id ? { ...s, notes: note || undefined } : s)),
+    });
+    setDetail(null);
+  };
 
   const previous30 = useMemo(() => {
     const from = addDays(new Date(), -59);
@@ -41,7 +88,21 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
     const d = new Date(s.startedAt);
     return d >= addDays(new Date(), -29) && ['boxing', 'shadowboxing', 'combinations'].includes(s.type);
   }).length;
-  const visibleSessions = showAll ? stats.sessions : stats.sessions.slice(0, 8);
+  const volume = useMemo(() => strengthVolume(state.sessions, startOfWeek()), [state.sessions]);
+  const lifts = useMemo(() => bestLifts(state.sessions, 100), [state.sessions]);
+  const weeklySets = useMemo(() => weeklySetsByCategory(state.sessions, startOfWeek()), [state.sessions]);
+  const trainedTypes = MIX_TYPES.filter((type) => (stats.byType[type] ?? 0) > 0);
+  const filteredSessions =
+    historyFilter === 'All' ? stats.sessions : stats.sessions.filter((s) => s.type === historyFilter);
+  const visibleSessions = showAll ? filteredSessions : filteredSessions.slice(0, 8);
+  const visibleLifts = showAllLifts ? lifts : lifts.slice(0, 6);
+  const historyLabel = historyFilter === 'All' ? '' : ` ${TYPE_META[historyFilter].label}`;
+  const volumeLabel = [
+    volume.kg > 0 ? `${volume.kg.toLocaleString()} kg` : '',
+    volume.lb > 0 ? `${volume.lb.toLocaleString()} lb` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <div className="screen">
@@ -104,6 +165,36 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
           <span className="display stat-big">{stats.streak}</span>
         </div>
       </div>
+
+      <section className="card">
+        <SectionHead title="Training mix" />
+        {stats.count === 0 ? (
+          <p className="small muted">Your mix appears after your first session — every type you train shows its share here.</p>
+        ) : (
+          <div className="mix">
+            {MIX_TYPES.map((type) => {
+              const meta = TYPE_META[type];
+              const Icon = meta.icon;
+              const count = stats.byType[type] ?? 0;
+              const share = Math.round((count / stats.count) * 100);
+              return (
+                <div className="mix-row" key={type}>
+                  <span className="mix-icon" aria-hidden>
+                    <Icon size={15} />
+                  </span>
+                  <span className="mix-label">{meta.label}</span>
+                  <span className="mix-track" aria-hidden>
+                    <span className="mix-fill" style={{ width: `${count ? Math.max(4, share) : 0}%` }} />
+                  </span>
+                  <span className="mix-count tiny muted">
+                    {count} · {share}%
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <section className="card">
         <SectionHead title="Weekly load" />
@@ -220,22 +311,127 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
         </div>
       </section>
 
+      {(volumeLabel || lifts.length > 0) && (
+        <section className="card strength-card">
+          <SectionHead title="Strength" />
+          {volumeLabel ? (
+            <div className="strength-volume">
+              <span className="eyebrow">Lifted this week</span>
+              <p className="display strength-total">{volumeLabel}</p>
+            </div>
+          ) : weeklySets.length === 0 ? (
+            <p className="small muted">No sets logged this week yet.</p>
+          ) : null}
+          {weeklySets.length > 0 && (
+            <div className="strength-volume">
+              <span className="eyebrow">Sets this week · per muscle group</span>
+              <div className="mix mt-8">
+                {weeklySets.map((row) => (
+                  <div className="mix-row" key={row.category}>
+                    <span className="mix-label">{row.category}</span>
+                    <span className="mix-track" aria-hidden>
+                      <span
+                        className="mix-fill"
+                        style={{ width: `${Math.min(100, Math.round((row.sets / 20) * 100))}%` }}
+                      />
+                    </span>
+                    <span className="mix-count tiny muted">{row.sets} / 10–20</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          {lifts.length > 0 && (
+            <>
+              <span className="eyebrow block mt-16">Movements</span>
+              <div className="lift-list">
+                {visibleLifts.map((lift) => (
+                  <button
+                    type="button"
+                    className="lift-row"
+                    key={lift.exerciseId}
+                    onClick={() => setLiftDetail(lift)}
+                  >
+                    <span className="list-main">
+                      <span className="mini-title">{lift.name}</span>
+                      <span className="tiny muted block">{relativeDate(lift.at)}</span>
+                    </span>
+                    <span className="lift-best">
+                      <span className="lift-weight">
+                        {lift.set.weight ? `${lift.set.weight} ${lift.set.unit}` : 'BW'}
+                      </span>
+                      <span className="tiny muted block">
+                        {lift.set.reps
+                          ? `${lift.set.reps} reps`
+                          : lift.set.seconds
+                            ? `${lift.set.seconds}s`
+                            : 'best set'}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              {!showAllLifts && lifts.length > 6 && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-block mt-12"
+                  onClick={() => setShowAllLifts(true)}
+                >
+                  Show all {lifts.length} movements
+                </button>
+              )}
+            </>
+          )}
+          <p className="tiny muted mt-12">Best sets you logged. Tap one to see its trend.</p>
+        </section>
+      )}
+
       <section>
         <SectionHead title="Training history" />
+        {trainedTypes.length > 1 && (
+          <div className="chip-wrap mt-8">
+            <Chip
+              active={historyFilter === 'All'}
+              onClick={() => {
+                setHistoryFilter('All');
+                setShowAll(false);
+              }}
+            >
+              All
+            </Chip>
+            {trainedTypes.map((type) => (
+              <Chip
+                key={type}
+                active={historyFilter === type}
+                onClick={() => {
+                  setHistoryFilter(type);
+                  setShowAll(false);
+                }}
+              >
+                {TYPE_META[type].label}
+              </Chip>
+            ))}
+          </div>
+        )}
         <div className="stack">
           {visibleSessions.map((s) => {
             const meta = TYPE_META[s.type] ?? TYPE_META.boxing;
             const Icon = meta.icon;
             return (
-              <div key={s.id} className="history-row">
+              <button
+                key={s.id}
+                type="button"
+                className="history-row"
+                onClick={() => openSession(s)}
+              >
                 <span className="train-icon sm">
                   <Icon size={18} />
                 </span>
-                <div className="history-main">
-                  <div className="history-top">
+                <span className="history-main">
+                  <span className="history-top">
                     <span className="mini-title">{s.title}</span>
                     <span className="tiny muted">{relativeDate(s.startedAt)}</span>
-                  </div>
+                  </span>
                   <span className="tiny muted block">
                     {meta.label} · {clock(s.durationSec)}
                     {s.rounds > 0 ? ` · ${s.rounds} ${s.rounds === 1 ? 'round' : 'rounds'}` : ''}
@@ -256,10 +452,13 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
                   ) : s.notes ? (
                     <span className="tiny history-note block">“{s.notes}”</span>
                   ) : null}
-                </div>
-              </div>
+                </span>
+              </button>
             );
           })}
+          {stats.sessions.length > 0 && !filteredSessions.length && (
+            <p className="small muted">No{historyLabel} sessions yet.</p>
+          )}
           {!stats.sessions.length && (
             <div className="empty">
               <p className="display">No rounds logged yet.</p>
@@ -270,9 +469,9 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
             </div>
           )}
         </div>
-        {stats.sessions.length > 8 && (
+        {filteredSessions.length > 8 && (
           <button type="button" className="btn btn-ghost btn-block mt-12" onClick={() => setShowAll((v) => !v)}>
-            {showAll ? 'Show less' : `Show all ${stats.sessions.length} sessions`}
+            {showAll ? 'Show less' : `Show all ${filteredSessions.length} sessions`}
           </button>
         )}
       </section>
@@ -287,6 +486,120 @@ export default function Progress({ navigate }: { navigate: (path: string) => voi
           Open recovery flow →
         </button>
       </section>
+
+      <Modal
+        open={detail !== null}
+        onClose={() => setDetail(null)}
+        title={detail ? detail.title : 'Session'}
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setDetail(null)}>
+              Close
+            </button>
+            <button type="button" className="btn btn-primary" onClick={saveNote} disabled={!detail}>
+              Save note
+            </button>
+          </div>
+        }
+      >
+        {detail && (
+          <>
+            <div className="goal-rows">
+              <div className="goal-row">
+                <span className="tiny muted">When</span>
+                <span className="small">
+                  {new Date(detail.startedAt).toLocaleString(undefined, {
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'short',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+              </div>
+              <div className="goal-row">
+                <span className="tiny muted">Type</span>
+                <span className="small">{(TYPE_META[detail.type] ?? TYPE_META.boxing).label}</span>
+              </div>
+              <div className="goal-row">
+                <span className="tiny muted">Duration</span>
+                <span className="small">{clock(detail.durationSec)}</span>
+              </div>
+              {detail.rounds > 0 && (
+                <div className="goal-row">
+                  <span className="tiny muted">Rounds</span>
+                  <span className="small">{detail.rounds}</span>
+                </div>
+              )}
+              <div className="goal-row">
+                <span className="tiny muted">Level</span>
+                <span className="small">
+                  {detail.level}
+                  {detail.focus ? ` · ${detail.focus}` : ''}
+                </span>
+              </div>
+              {detail.source === 'camera' && (
+                <div className="goal-row">
+                  <span className="tiny muted">Camera counted</span>
+                  <span className="small">
+                    {[detail.reps ? `${detail.reps} reps` : '', detail.punches ? `${detail.punches} punches` : '', detail.skipped ? `${detail.skipped} skipped` : '']
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {detail.sets?.length ? (
+              <div>
+                <span className="eyebrow">Sets logged</span>
+                <div className="logged-sets">
+                  {groupLoggedSets(detail.sets).map((group) => (
+                    <div className="logged-set-row" key={group.name}>
+                      <span className="small">{group.name}</span>
+                      <span className="tiny muted">{group.sets.map(describeLoggedSet).join(' · ')}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : detail.exercises.length > 0 ? (
+              <div>
+                <span className="eyebrow">Work</span>
+                <ul className="detail-list">
+                  {detail.exercises.map((exercise) => (
+                    <li key={exercise}>{exercise}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            <label className="field">
+              <span className="eyebrow">Session note</span>
+              <textarea
+                className="input textarea"
+                rows={4}
+                placeholder="What worked? What felt off? What will you fix next time?"
+                value={noteDraft}
+                onChange={(event) => setNoteDraft(event.target.value)}
+              />
+            </label>
+            <p className="tiny muted">Saving an empty note clears the one stored with this session.</p>
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        open={liftDetail !== null}
+        onClose={() => setLiftDetail(null)}
+        title={liftDetail?.name ?? 'Movement'}
+        footer={
+          <button type="button" className="btn btn-ghost btn-block" onClick={() => setLiftDetail(null)}>
+            Close
+          </button>
+        }
+      >
+        {liftDetail && <LiftProgress sessions={state.sessions} exerciseId={liftDetail.exerciseId} />}
+      </Modal>
     </div>
   );
 }

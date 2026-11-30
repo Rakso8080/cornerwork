@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Equipment, Level, NotificationPrefs, Profile as ProfileType, Stance } from '../types';
+import type { AppState, Equipment, Level, NotificationPrefs, Profile as ProfileType, Stance } from '../types';
 import { EQUIPMENT_LABELS } from '../data/strength';
 import { programById } from '../data/programs';
-import { useStore } from '../lib/store';
+import { parseBackup, useStore } from '../lib/store';
 import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
 import { useInstallPrompt } from '../lib/install';
+import { coachAudio } from '../lib/audio';
 import { fileToAvatar } from '../lib/image';
 import { Chip, Modal, PageHead, Segmented, SectionHead, Stepper, Switch } from '../components/ui';
-import { IconArrowRight, IconCamera, IconCheck, IconEdit, IconSound, IconTimer, IconTrash, IconUsers } from '../components/Icons';
+import { IconArrowRight, IconCamera, IconCheck, IconEdit, IconSound, IconSparkle, IconTimer, IconTrash, IconUsers } from '../components/Icons';
+import { AI_DEFAULT_BASE, AI_DEFAULT_MODEL, clearAiSettings, getAiSettings, saveAiSettings, testAi } from '../lib/ai';
 
 const GOALS = [
   'Get fit through boxing',
@@ -27,6 +29,8 @@ const EQUIPMENT: Equipment[] = [
   'kettlebell',
   'medicine-ball',
   'bands',
+  'machines',
+  'cable',
   'full-gym',
 ];
 
@@ -44,7 +48,7 @@ function initials(name: string) {
 }
 
 export default function Profile({ navigate }: { navigate: (path: string) => void }) {
-  const { state, saveProfile, saveAthlete, setSettings, stopProgram, exportData, reset } = useStore();
+  const { state, saveProfile, saveAthlete, setSettings, stopProgram, exportData, reset, restoreState } = useStore();
   const social = useSocial();
   const { friends, incoming } = social;
   const [draft, setDraft] = useState<ProfileType>({ ...state.profile });
@@ -59,11 +63,40 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
   const [accountMessage, setAccountMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [prefsBusy, setPrefsBusy] = useState(false);
+  const [restorePreview, setRestorePreview] = useState<AppState | null>(null);
+  const [restoreError, setRestoreError] = useState('');
+  const [restoreNotice, setRestoreNotice] = useState('');
+  const [aiBase, setAiBase] = useState(() => getAiSettings()?.baseUrl ?? AI_DEFAULT_BASE);
+  const [aiModel, setAiModel] = useState(() => getAiSettings()?.model ?? AI_DEFAULT_MODEL);
+  const [aiKey, setAiKey] = useState(() => getAiSettings()?.key ?? '');
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiMessage, setAiMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [installCopied, setInstallCopied] = useState(false);
+  const installTimer = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const backupRef = useRef<HTMLInputElement>(null);
   const stats = computeStats(state);
   const program = state.program ? programById(state.program.id) : undefined;
-  const { canInstall, installed, ios, install } = useInstallPrompt();
+  const { canInstall, installed, ios, iosSafari, install } = useInstallPrompt();
   const dirty = JSON.stringify(draft) !== JSON.stringify(state.profile);
+
+  useEffect(
+    () => () => {
+      if (installTimer.current) window.clearTimeout(installTimer.current);
+    },
+    [],
+  );
+
+  const copyInstallLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setInstallCopied(true);
+      if (installTimer.current) window.clearTimeout(installTimer.current);
+      installTimer.current = window.setTimeout(() => setInstallCopied(false), 2600);
+    } catch {
+      setInstallCopied(false);
+    }
+  };
 
   const openEdit = () => {
     setAthleteDraft({ ...state.athlete });
@@ -168,6 +201,38 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
     if (result.ok) setAccountPassword('');
   };
 
+  const saveAiKey = () => {
+    if (!aiKey.trim()) {
+      setAiMessage({ tone: 'error', text: 'Paste a key first.' });
+      return;
+    }
+    saveAiSettings({ baseUrl: aiBase, model: aiModel, key: aiKey });
+    setAiMessage({ tone: 'ok', text: 'Saved on this device.' });
+  };
+
+  const testAiKey = async () => {
+    if (!aiKey.trim()) {
+      setAiMessage({ tone: 'error', text: 'Paste a key first.' });
+      return;
+    }
+    setAiBusy(true);
+    setAiMessage(null);
+    try {
+      const result = await testAi({ baseUrl: aiBase, model: aiModel, key: aiKey });
+      setAiMessage({ tone: 'ok', text: result });
+    } catch (err) {
+      setAiMessage({ tone: 'error', text: err instanceof Error ? err.message : 'The AI request failed.' });
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const forgetAiKey = () => {
+    clearAiSettings();
+    setAiKey('');
+    setAiMessage({ tone: 'ok', text: 'Key removed from this device.' });
+  };
+
   const download = () => {
     const blob = new Blob([exportData()], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -178,6 +243,33 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const pickBackup = async (file: File | undefined) => {
+    if (!file) return;
+    setRestoreError('');
+    setRestoreNotice('');
+    try {
+      const result = parseBackup(await file.text());
+      if (!result.ok) {
+        setRestorePreview(null);
+        setRestoreError(result.error);
+        return;
+      }
+      setRestorePreview(result.state);
+    } catch {
+      setRestorePreview(null);
+      setRestoreError('That file could not be read.');
+    }
+  };
+
+  const confirmRestore = () => {
+    if (!restorePreview) return;
+    restoreState(restorePreview);
+    setRestorePreview(null);
+    setRestoreNotice(
+      `Backup restored: ${restorePreview.sessions.length} sessions, ${restorePreview.customWorkouts.length} custom workouts.`,
+    );
   };
 
   return (
@@ -248,6 +340,9 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
             <IconTimer size={15} /> My workouts
           </button>
         </div>
+        <p className="tiny muted athlete-share-note">
+          This card, your level and shared totals are what friends see. Sessions and notes stay on your device.
+        </p>
       </section>
 
       <section className="card install-card">
@@ -270,13 +365,34 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
                 Install app
               </button>
             ) : ios ? (
-              <ol className="install-steps">
-                <li>Open this page in Safari.</li>
-                <li>Tap the Share button.</li>
-                <li>
-                  Choose <strong>Add to Home Screen</strong>, then Add.
-                </li>
-              </ol>
+              <>
+                {!iosSafari && (
+                  <p className="small install-warning">
+                    On iPhone and iPad, only Safari can add CORNERWORK to the Home Screen. Open this page in Safari
+                    first.
+                  </p>
+                )}
+                <ol className="install-steps">
+                  {!iosSafari && <li>Copy this link and open it in Safari.</li>}
+                  <li>
+                    Tap the <strong>Share</strong> button — the square with an arrow pointing up.
+                  </li>
+                  <li>
+                    Scroll down and choose <strong>Add to Home Screen</strong>.
+                  </li>
+                  <li>
+                    Tap <strong>Add</strong>. CORNERWORK appears on your Home Screen and opens full-screen.
+                  </li>
+                </ol>
+                <p className="tiny muted mt-12">
+                  Use a normal Safari tab — private browsing cannot install web apps.
+                </p>
+                {!iosSafari && (
+                  <button type="button" className="btn btn-ghost mt-12" onClick={() => void copyInstallLink()}>
+                    {installCopied ? 'Link copied' : 'Copy this link'}
+                  </button>
+                )}
+              </>
             ) : (
               <ol className="install-steps">
                 <li>Open this page in Chrome, Edge or Samsung Internet.</li>
@@ -286,12 +402,15 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
                 </li>
               </ol>
             )}
-            <p className="tiny muted mt-12">On a phone that is not connected to the internet, open the installed app anyway — the last version is cached.</p>
+            <p className="tiny muted mt-12">
+              The first visit saves the app on your phone. After that, open it from the Home Screen and train without
+              internet — your training data stays on the device.
+            </p>
           </>
         )}
       </section>
 
-      <section className="card">
+      <section className="card" id="circle-account">
         <SectionHead title="Your Circle account" />
         {social.passwordRecovery && (
           <div className="recovery-box">
@@ -482,8 +601,23 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
               During quiet hours alerts are held back entirely; the chat still shows everything when you open it.
             </p>
           </>
-        ) : (
+        ) : social.session ? (
           <p className="small muted">Loading your alert settings…</p>
+        ) : (
+          <>
+            <p className="small muted">
+              Sign in to your Circle to choose which alerts reach you. Preferences follow the account, not the phone.
+            </p>
+            <button
+              type="button"
+              className="text-link mt-12"
+              onClick={() =>
+                document.getElementById('circle-account')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+            >
+              Go to sign in →
+            </button>
+          </>
         )}
       </section>
 
@@ -625,8 +759,103 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
             className="range"
           />
         </label>
+        <div className="field">
+          <span className="eyebrow">Weight unit</span>
+          <Segmented
+            options={['kg', 'lb'] as const}
+            value={state.settings.weightUnit}
+            onChange={(v) => setSettings({ weightUnit: v })}
+          />
+          <p className="tiny muted">Used when you log sets and when you read your records.</p>
+        </div>
+        <div className="field">
+          <span className="eyebrow">Sound check</span>
+          <button type="button" className="btn btn-ghost" onClick={() => coachAudio.audition()}>
+            <IconSound size={15} /> Play test bell
+          </button>
+          <p className="tiny muted">
+            On iPhone, check the Ring/Silent switch and the volume buttons if this is silent. iOS 16.4 and newer
+            plays bells through the media session, so they can ring in Silent Mode.
+          </p>
+        </div>
         <p className="tiny muted">
           Voice uses your device&apos;s speech engine. Nothing is sent anywhere. Sound is never required to train.
+        </p>
+      </section>
+
+      <section className="card">
+        <SectionHead title="AI plan writer" />
+        <p className="small muted">
+          Use <strong className="text">Paste a workout</strong> in Train to turn text from a coach, a notes app or an AI
+          answer into blocks on this timer. The key below is stored only in this browser — it is not part of your
+          exported data and is sent nowhere except the address you enter.
+        </p>
+        <label className="field mt-12">
+          <span className="eyebrow">API key</span>
+          <input
+            className="input"
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Paste the key from your AI provider"
+            value={aiKey}
+            onChange={(event) => {
+              setAiKey(event.target.value);
+              setAiMessage(null);
+            }}
+          />
+        </label>
+        <div className="field-row">
+          <label className="field">
+            <span className="eyebrow">Base URL</span>
+            <input
+              className="input"
+              spellCheck={false}
+              value={aiBase}
+              onChange={(event) => {
+                setAiBase(event.target.value);
+                setAiMessage(null);
+              }}
+            />
+          </label>
+          <label className="field">
+            <span className="eyebrow">Model</span>
+            <input
+              className="input"
+              spellCheck={false}
+              value={aiModel}
+              onChange={(event) => {
+                setAiModel(event.target.value);
+                setAiMessage(null);
+              }}
+            />
+          </label>
+        </div>
+        {aiMessage && (
+          <p className={aiMessage.tone === 'ok' ? 'notice' : 'form-error'} role="status">
+            {aiMessage.text}
+          </p>
+        )}
+        <div className="combo-actions">
+          <button type="button" className="btn btn-primary" onClick={saveAiKey} disabled={!aiKey.trim()}>
+            <IconSparkle size={15} /> Save key
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => void testAiKey()}
+            disabled={aiBusy || !aiKey.trim()}
+          >
+            {aiBusy ? 'Testing…' : 'Test connection'}
+          </button>
+          <button type="button" className="text-link" onClick={forgetAiKey}>
+            Forget key
+          </button>
+        </div>
+        <p className="tiny muted mt-12">
+          Defaults to Z.ai, which speaks the same request shape as OpenAI. Any compatible provider works. If the
+          provider blocks requests from a browser, Test connection says so plainly — reading pasted text still works
+          without a key.
         </p>
       </section>
 
@@ -640,10 +869,34 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
           <button type="button" className="btn btn-ghost" onClick={download}>
             Export my data
           </button>
+          <button type="button" className="btn btn-ghost" onClick={() => backupRef.current?.click()}>
+            Restore from file
+          </button>
           <button type="button" className="btn btn-danger" onClick={() => setConfirmReset(true)}>
             Delete everything
           </button>
         </div>
+        <input
+          ref={backupRef}
+          type="file"
+          accept="application/json,.json"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            void pickBackup(file);
+          }}
+        />
+        {restoreError && (
+          <p className="form-error mt-12" role="status">
+            {restoreError}
+          </p>
+        )}
+        {restoreNotice && (
+          <p className="notice mt-12" role="status">
+            {restoreNotice}
+          </p>
+        )}
       </section>
 
       <section className="card about-card">
@@ -673,6 +926,28 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
           </div>
         }
       >
+        <div className="athlete-preview">
+          <span className="eyebrow">Preview · how friends see you</span>
+          <div className="athlete-preview-top">
+            {athleteDraft.avatar ? (
+              <img className="avatar avatar-img avatar-lg" src={athleteDraft.avatar} alt="" width={78} height={78} />
+            ) : (
+              <span className="avatar avatar-lg">{initials(draft.name || 'You') || '?'}</span>
+            )}
+            <div className="list-main">
+              <p className="display athlete-name">{(draft.name || 'Unnamed athlete').trim()}</p>
+              <p className="tiny muted">
+                {[athleteDraft.gym, athleteDraft.location].filter(Boolean).join(' · ') || 'Gym · City'}
+              </p>
+              <div className="chip-wrap">
+                <span className="chip chip-static is-accent">{athleteDraft.stance}</span>
+                {athleteDraft.weightClass && <span className="chip chip-static">{athleteDraft.weightClass}</span>}
+              </div>
+            </div>
+          </div>
+          {athleteDraft.tagline && <p className="athlete-tagline">“{athleteDraft.tagline}”</p>}
+        </div>
+
         <div className="avatar-editor">
           {athleteDraft.avatar ? (
             <img className="avatar avatar-img avatar-lg" src={athleteDraft.avatar} alt="Your profile" width={78} height={78} />
@@ -703,7 +978,8 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
         </div>
         {photoError && <p className="form-error">{photoError}</p>}
         <p className="tiny muted">
-          The photo is cropped square, resized on this device and stored locally. It is never uploaded.
+          The photo is cropped square and resized on this device. It appears on your Circle card for accepted
+          friends only.
         </p>
 
         <label className="field">
@@ -788,6 +1064,38 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
           This removes your profile, training history, goals and settings from this browser. Export first if you want a
           copy. This cannot be undone.
         </p>
+      </Modal>
+
+      <Modal
+        open={restorePreview !== null}
+        onClose={() => setRestorePreview(null)}
+        title="Restore this backup?"
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setRestorePreview(null)}>
+              Keep current data
+            </button>
+            <button type="button" className="btn btn-primary" onClick={confirmRestore}>
+              Restore backup
+            </button>
+          </div>
+        }
+      >
+        {restorePreview && (
+          <>
+            <p className="small">
+              The file holds <strong className="text">{restorePreview.sessions.length} sessions</strong>,{' '}
+              <strong className="text">{restorePreview.customWorkouts.length} custom workouts</strong> and{' '}
+              <strong className="text">{restorePreview.checkins.length} check-ins</strong>
+              {restorePreview.profile.name ? ` for ${restorePreview.profile.name}` : ''}.
+            </p>
+            <p className="small muted">
+              Restoring replaces everything currently in this browser: {state.sessions.length} sessions and{' '}
+              {state.customWorkouts.length} custom workouts. Export first if you want to keep what is here. This cannot
+              be undone.
+            </p>
+          </>
+        )}
       </Modal>
     </div>
   );

@@ -18,10 +18,11 @@ import ProgramDetail from './screens/ProgramDetail';
 import Progress from './screens/Progress';
 import Profile from './screens/Profile';
 import Session from './screens/Session';
-import Circle from './screens/Circle';
+import Circle, { isCircleTab } from './screens/Circle';
 import Chat from './screens/Chat';
 import Crew from './screens/Crew';
 import CustomWorkouts from './screens/CustomWorkouts';
+import ImportPlan from './screens/ImportPlan';
 import Basics from './screens/Basics';
 import Footwork from './screens/Footwork';
 import Week from './screens/Week';
@@ -91,14 +92,27 @@ export default function App() {
         return <Progress navigate={navigate} />;
       case 'profile':
         return <Profile navigate={navigate} />;
-      case 'circle':
-        return <Circle navigate={navigate} back={back} initialCode={location.param} />;
+      case 'circle': {
+        // #/circle/chats | #/circle/crews select a tab; anything else in that
+        // slot is a friend or crew code from an invite link.
+        const tab = isCircleTab(location.param) ? location.param : 'friends';
+        return (
+          <Circle
+            navigate={navigate}
+            tab={tab}
+            onTab={(next) => navigate(`circle/${next}`)}
+            initialCode={isCircleTab(location.param) ? undefined : location.param}
+          />
+        );
+      }
       case 'chat':
         return <Chat key={location.param} id={location.param ?? ''} navigate={navigate} back={back} />;
       case 'crew':
         return <Crew key={location.param} id={location.param ?? ''} navigate={navigate} back={back} />;
       case 'custom':
         return <CustomWorkouts navigate={navigate} back={back} initialId={location.param} />;
+      case 'import':
+        return <ImportPlan navigate={navigate} back={back} />;
       case 'home':
       default:
         return <Home navigate={navigate} />;

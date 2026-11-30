@@ -1,4 +1,5 @@
-import type { AppState, SessionRecord, SessionType } from '../types';
+import type { AppState, LoggedSet, SessionRecord, SessionType } from '../types';
+import { exerciseById, type StrengthCategory } from '../data/strength';
 import { addDays, dayKey, daysBetween, levelFor, sessionMinutes, startOfWeek, xpFor } from './format';
 
 export interface WeekPoint {
@@ -163,6 +164,236 @@ export function computeStats(state: AppState): Stats {
     programDaysDone,
     uniqueDays,
   };
+}
+
+export interface LoggedSetEntry {
+  session: SessionRecord;
+  set: LoggedSet;
+}
+
+/** Every logged set, newest session first. Skipped sets are kept; callers decide. */
+export function allLoggedSets(sessions: SessionRecord[]): LoggedSetEntry[] {
+  return [...sessions]
+    .filter((session) => Array.isArray(session.sets) && session.sets.length > 0)
+    .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
+    .flatMap((session) => (session.sets ?? []).map((set) => ({ session, set })));
+}
+
+/** The most recent sets logged for one movement, newest session first. */
+export function exerciseHistory(
+  sessions: SessionRecord[],
+  exerciseId: string,
+  limit = 20,
+): LoggedSetEntry[] {
+  return allLoggedSets(sessions)
+    .filter((entry) => entry.set.exerciseId === exerciseId)
+    .slice(0, limit);
+}
+
+/** The last session that logged this movement, with just those sets. */
+export function lastExerciseSession(
+  sessions: SessionRecord[],
+  exerciseId: string,
+): { session: SessionRecord; sets: LoggedSet[] } | null {
+  const session = [...sessions]
+    .filter((item) => item.sets?.some((set) => set.exerciseId === exerciseId))
+    .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())[0];
+  if (!session) return null;
+  return { session, sets: (session.sets ?? []).filter((set) => set.exerciseId === exerciseId) };
+}
+
+/** Heaviest logged set for a movement; reps break a tie. Bodyweight defaults to most reps. */
+export function bestSet(sessions: SessionRecord[], exerciseId: string): LoggedSetEntry | null {
+  const entries = exerciseHistory(sessions, exerciseId, 1000).filter((entry) => !entry.set.skipped);
+  if (!entries.length) return null;
+  return entries.reduce((best, entry) => {
+    const bestWeight = best.set.weight ?? 0;
+    const weight = entry.set.weight ?? 0;
+    if (weight !== bestWeight) return weight > bestWeight ? entry : best;
+    const bestWork = best.set.reps ?? best.set.seconds ?? 0;
+    const work = entry.set.reps ?? entry.set.seconds ?? 0;
+    return work > bestWork ? entry : best;
+  });
+}
+
+/**
+ * Epley estimate of a one-rep max from a single set, rounded to the nearest 0.5.
+ * Bodyweight and timed sets carry no load to estimate from, so they return null.
+ */
+export function estimatedMax(set: LoggedSet): number | null {
+  if (set.skipped || !set.weight || !set.reps) return null;
+  return Math.round(set.weight * (1 + set.reps / 30) * 2) / 2;
+}
+
+export interface EstimatedMaxEntry {
+  exerciseId: string;
+  name: string;
+  value: number;
+  unit: 'kg' | 'lb';
+  set: LoggedSet;
+  at: string;
+}
+
+/**
+ * Best estimated one-rep max for a movement. Only sets in the unit of the most
+ * recent weighted set are compared, so kg and lb are never ranked against each
+ * other.
+ */
+export function bestEstimatedMax(sessions: SessionRecord[], exerciseId: string): EstimatedMaxEntry | null {
+  const entries = exerciseHistory(sessions, exerciseId, 1000).filter((entry) => estimatedMax(entry.set) !== null);
+  if (!entries.length) return null;
+  const unit = entries[0].set.unit;
+  let best: EstimatedMaxEntry | null = null;
+  for (const { session, set } of entries) {
+    if (set.unit !== unit) continue;
+    const value = estimatedMax(set);
+    if (value === null) continue;
+    if (!best || value > best.value) {
+      best = { exerciseId, name: set.name, value, unit, set, at: session.startedAt };
+    }
+  }
+  return best;
+}
+
+export interface NewPr {
+  exerciseId: string;
+  name: string;
+  value: number;
+  unit: 'kg' | 'lb';
+}
+
+/**
+ * Movements where the session that was just logged has a higher estimated max
+ * than every earlier session. A first-ever log is not counted: there is no
+ * earlier mark to beat.
+ */
+export function newPrExercises(
+  before: SessionRecord[],
+  after: SessionRecord[],
+  sessionId: string,
+): NewPr[] {
+  const session = after.find((item) => item.id === sessionId);
+  if (!session?.sets?.length) return [];
+  const exerciseIds = [
+    ...new Set(session.sets.map((set) => set.exerciseId).filter((id): id is string => Boolean(id))),
+  ];
+  const prs: NewPr[] = [];
+  for (const exerciseId of exerciseIds) {
+    const previous = bestEstimatedMax(before, exerciseId);
+    if (!previous) continue;
+    const current = bestEstimatedMax(after, exerciseId);
+    if (!current || current.unit !== previous.unit) continue;
+    if (current.value > previous.value) {
+      prs.push({ exerciseId, name: current.name, value: current.value, unit: current.unit });
+    }
+  }
+  return prs;
+}
+
+/** Weight × reps of every weighted set since a date, split by unit so kg and lb are never mixed. */
+export function strengthVolume(sessions: SessionRecord[], since: Date | string): { kg: number; lb: number } {
+  const from = new Date(since).getTime();
+  const volume = { kg: 0, lb: 0 };
+  for (const { session, set } of allLoggedSets(sessions)) {
+    if (set.skipped || !set.weight || !set.reps) continue;
+    if (new Date(session.startedAt).getTime() < from) continue;
+    volume[set.unit] += set.weight * set.reps;
+  }
+  return volume;
+}
+
+export interface WeeklyCategorySets {
+  category: StrengthCategory | 'Other';
+  sets: number;
+}
+
+/** Non-skipped sets since a week start, counted per muscle group. */
+export function weeklySetsByCategory(
+  sessions: SessionRecord[],
+  weekStart: Date | string,
+): WeeklyCategorySets[] {
+  const from = new Date(weekStart).getTime();
+  const counts = new Map<StrengthCategory | 'Other', number>();
+  for (const { session, set } of allLoggedSets(sessions)) {
+    if (set.skipped) continue;
+    if (new Date(session.startedAt).getTime() < from) continue;
+    const category: StrengthCategory | 'Other' =
+      (set.exerciseId ? exerciseById(set.exerciseId)?.category : undefined) ?? 'Other';
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([category, sets]) => ({ category, sets }))
+    .sort((a, b) => b.sets - a.sets || a.category.localeCompare(b.category));
+}
+
+export interface BestLift {
+  exerciseId: string;
+  name: string;
+  set: LoggedSet;
+  at: string;
+}
+
+/** The heaviest set per trained movement, most recently trained first. */
+export function bestLifts(sessions: SessionRecord[], limit = 4): BestLift[] {
+  const names = new Map<string, string>();
+  for (const { set } of allLoggedSets(sessions)) {
+    if (set.exerciseId && !set.skipped && !names.has(set.exerciseId)) names.set(set.exerciseId, set.name);
+  }
+  const lifts: BestLift[] = [];
+  for (const [exerciseId, name] of names) {
+    const best = bestSet(sessions, exerciseId);
+    if (best) lifts.push({ exerciseId, name, set: best.set, at: best.session.startedAt });
+  }
+  return lifts.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()).slice(0, limit);
+}
+
+export interface ExercisePoint {
+  sessionId: string;
+  at: string;
+  volume: number;
+  totalReps: number;
+  unit: 'kg' | 'lb';
+  bestWeight: number;
+  bestReps?: number;
+  sets: number;
+}
+
+/** One point per session that logged this movement, newest first. */
+export function exerciseProgress(
+  sessions: SessionRecord[],
+  exerciseId: string,
+  limit = 8,
+): ExercisePoint[] {
+  const groups = new Map<string, { at: string; sets: LoggedSet[] }>();
+  for (const { session, set } of allLoggedSets(sessions)) {
+    if (set.exerciseId !== exerciseId || set.skipped) continue;
+    const group = groups.get(session.id) ?? { at: session.startedAt, sets: [] };
+    group.sets.push(set);
+    groups.set(session.id, group);
+  }
+  const points = [...groups.entries()].map(([sessionId, group]) => {
+    const reference = group.sets.reduce((a, b) => {
+      const aWeight = a.weight ?? 0;
+      const bWeight = b.weight ?? 0;
+      if (bWeight !== aWeight) return bWeight > aWeight ? b : a;
+      return (b.reps ?? 0) > (a.reps ?? 0) ? b : a;
+    });
+    const unit = reference.unit;
+    const weighted = group.sets.filter((set) => set.unit === unit && set.weight && set.reps);
+    return {
+      sessionId,
+      at: group.at,
+      unit,
+      volume: weighted.reduce((n, set) => n + (set.weight ?? 0) * (set.reps ?? 0), 0),
+      totalReps: group.sets.reduce((n, set) => n + (set.reps ?? 0), 0),
+      bestWeight: reference.weight ?? 0,
+      bestReps: reference.reps,
+      sets: group.sets.length,
+    };
+  });
+  return points
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+    .slice(0, limit);
 }
 
 export interface Achievement {

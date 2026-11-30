@@ -1,22 +1,85 @@
 /* CORNERWORK service worker — app shell offline support. No analytics; pose assets are cached only after the camera is used. */
-const CACHE = 'cornerwork-v8';
+const CACHE = 'cornerwork-v13';
+// Cache API stores the decoded body but keeps the original headers. Leaving
+// Content-Encoding/Content-Length on the stored copy makes the browser try to
+// decode an already-decoded module script, which fails with ERR_FAILED.
+const STRIP_HEADERS = ['content-encoding', 'content-length', 'transfer-encoding', 'vary'];
 const SHELL = [
   './',
   './index.html',
   './manifest.webmanifest',
   './icon.svg',
+  './icons/icon-32.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
   './icons/icon-maskable-512.png',
+  './fonts/barlow-condensed-600.woff2',
+  './fonts/barlow-condensed-700.woff2',
+  './fonts/barlow-condensed-800.woff2',
+  './fonts/inter-400.woff2',
+  './fonts/inter-500.woff2',
+  './fonts/inter-600.woff2',
+  './fonts/inter-700.woff2',
 ];
+
+async function putFresh(cache, url) {
+  const response = await fetch(url, { cache: 'reload' });
+  if (!response.ok) throw new Error(`${url} -> ${response.status}`);
+  const headers = new Headers(response.headers);
+  STRIP_HEADERS.forEach((header) => headers.delete(header));
+  const body = await response.arrayBuffer();
+  await cache.put(url, new Response(body, { status: response.status, statusText: response.statusText, headers }));
+}
+
+async function store(cache, request, response) {
+  if (response.type === 'opaque') {
+    await cache.put(request, response);
+    return;
+  }
+  if (!response.ok) return;
+  const headers = new Headers(response.headers);
+  STRIP_HEADERS.forEach((header) => headers.delete(header));
+  const body = await response.clone().arrayBuffer();
+  await cache.put(request, new Response(body, { status: response.status, statusText: response.statusText, headers }));
+}
+
+// The hashed JS/CSS is only referenced from the built index.html. Cache it at
+// install time so the very first visit is enough for an offline launch —
+// otherwise iOS installs a shell whose app code only appears on a second visit.
+async function precacheBuild(cache) {
+  try {
+    const response = await fetch('./index.html', { cache: 'reload' });
+    if (!response.ok) return;
+    const html = await response.text();
+    const urls = new Set();
+    for (const match of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
+      const value = match[1];
+      if (!value || /^(?:data:|https?:|#|mailto:)/i.test(value)) continue;
+      let url;
+      try {
+        url = new URL(value, new URL('./index.html', self.registration.scope));
+      } catch {
+        continue;
+      }
+      if (url.origin !== self.location.origin) continue;
+      if (!/\.(?:js|css|woff2?|png|svg|webp)$/i.test(url.pathname)) continue;
+      urls.add(url.href);
+    }
+    await Promise.allSettled([...urls].map((url) => putFresh(cache, url)));
+  } catch {
+    // A failed precache still leaves the shell usable; runtime caching retries.
+  }
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
-      .then(() => self.skipWaiting()),
+    (async () => {
+      const cache = await caches.open(CACHE);
+      await Promise.allSettled(SHELL.map((url) => putFresh(cache, url)));
+      await precacheBuild(cache);
+      await self.skipWaiting();
+    })(),
   );
 });
 
@@ -82,13 +145,12 @@ self.addEventListener('fetch', (event) => {
   if (poseAsset) {
     // The pose runtime and model are fetched once, then kept for offline camera sessions.
     event.respondWith(
-      caches.match(request).then(
+      caches.match(request, { ignoreVary: true }).then(
         (cached) =>
           cached ||
           fetch(request).then((response) => {
             if (response.ok || response.type === 'opaque') {
-              const copy = response.clone();
-              caches.open(CACHE).then((cache) => cache.put(request, copy));
+              caches.open(CACHE).then((cache) => store(cache, request, response));
             }
             return response;
           }),
@@ -102,28 +164,35 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
+          caches.open(CACHE).then((cache) => store(cache, request, response));
           return response;
         })
-        .catch(() =>
-          caches.match(request).then((cached) => cached || caches.match('./index.html') || caches.match('./')),
-        ),
+        .catch(async () => {
+          const cache = await caches.open(CACHE);
+          return (
+            (await cache.match(request)) ||
+            (await cache.match('./index.html')) ||
+            (await cache.match('./')) ||
+            new Response('CORNERWORK is offline. Reconnect once to finish installing the app.', {
+              status: 503,
+              headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+            })
+          );
+        }),
     );
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then(
+    event.respondWith(
+    caches.match(request, { ignoreVary: true }).then(
       (cached) =>
         cached ||
-        fetch(request).then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        }),
+          fetch(request).then((response) => {
+            if (response.ok) {
+              caches.open(CACHE).then((cache) => store(cache, request, response));
+            }
+            return response;
+          }),
     ),
   );
 });

@@ -29,7 +29,13 @@ import {
   IconUsers,
 } from '../components/Icons';
 
-type Tab = 'friends' | 'chats' | 'crews';
+export type CircleTab = 'friends' | 'chats' | 'crews';
+
+const CIRCLE_TABS: CircleTab[] = ['friends', 'chats', 'crews'];
+
+export function isCircleTab(value?: string): value is CircleTab {
+  return !!value && (CIRCLE_TABS as string[]).includes(value);
+}
 
 function initials(name: string) {
   return name
@@ -109,16 +115,17 @@ function conversationPreview(conversation: ConversationSummary) {
 
 export default function Circle({
   navigate,
-  back,
+  tab,
+  onTab,
   initialCode,
 }: {
   navigate: (path: string) => void;
-  back: () => void;
+  tab: CircleTab;
+  onTab: (tab: CircleTab) => void;
   initialCode?: string;
 }) {
   const { state, addRival, removeRival } = useStore();
   const social = useSocial();
-  const [tab, setTab] = useState<Tab>('friends');
   const [codeInput, setCodeInput] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [selected, setSelected] = useState<CircleProfile | null>(null);
@@ -350,7 +357,6 @@ export default function Circle({
           eyebrow="Circle"
           title="Your people."
           sub="A shared Circle so friend requests arrive on both phones."
-          onBack={back}
         />
         <section className="card circle-empty">
           <span className="empty-icon">
@@ -374,7 +380,6 @@ export default function Circle({
         eyebrow="Circle"
         title="Your people."
         sub="Private chats, small crews and shared training. No feed, no discovery, no rankings."
-        onBack={back}
       />
 
       <div className="seg circle-tabs" role="tablist" aria-label="Circle sections">
@@ -383,7 +388,7 @@ export default function Circle({
           role="tab"
           aria-selected={tab === 'friends'}
           className={`seg-item${tab === 'friends' ? ' is-on' : ''}`}
-          onClick={() => setTab('friends')}
+          onClick={() => onTab('friends')}
         >
           Friends
         </button>
@@ -392,7 +397,7 @@ export default function Circle({
           role="tab"
           aria-selected={tab === 'chats'}
           className={`seg-item${tab === 'chats' ? ' is-on' : ''}`}
-          onClick={() => setTab('chats')}
+          onClick={() => onTab('chats')}
         >
           Chats {messageUnread > 0 ? `· ${messageUnread}` : ''}
         </button>
@@ -401,7 +406,7 @@ export default function Circle({
           role="tab"
           aria-selected={tab === 'crews'}
           className={`seg-item${tab === 'crews' ? ' is-on' : ''}`}
-          onClick={() => setTab('crews')}
+          onClick={() => onTab('crews')}
         >
           Crews {social.crewInvites.length > 0 ? `· ${social.crewInvites.length}` : ''}
         </button>
@@ -479,7 +484,7 @@ export default function Circle({
           showLegacy={showLegacy}
           setShowLegacy={setShowLegacy}
           removeLegacy={removeLegacy}
-          onOpenChats={() => setTab('chats')}
+          onOpenChats={() => onTab('chats')}
         />
       )}
 
@@ -549,7 +554,7 @@ export default function Circle({
           onOpen={(id) => navigate(`chat/${id}`)}
           friends={social.friends}
           onMessageFriend={(peerId) => void openChat(peerId)}
-          onOpenCrews={() => setTab('crews')}
+          onOpenCrews={() => onTab('crews')}
         />
       )}
 
@@ -603,6 +608,7 @@ export default function Circle({
         {selected && (
           <FriendDetail
             friend={selected}
+            me={me}
             onMessage={() => {
               setSelected(null);
               void openChat(selected.id);
@@ -1073,30 +1079,43 @@ function FriendsTab({
           <div className="circle-friend-grid">
             {social.friends.map((friend) => (
               <div key={friend.id} className="card friend-card friend-card-wrap">
-                <button type="button" className="friend-card-main" onClick={() => onSelectFriend(friend)}>
+                <button
+                  type="button"
+                  className="friend-card-main"
+                  aria-label={`Open ${friend.name}'s profile and stats`}
+                  onClick={() => onSelectFriend(friend)}
+                >
                   <span className="friend-card-top">
                     <Avatar name={friend.name} avatar={friend.avatar} size={44} />
                     <span className="list-main">
                       <span className="mini-title">{friend.name}</span>
-                      <span className="tiny muted block">{subtitle(friend)}</span>
+                      <span className="tiny muted block">
+                        {friend.statsShared === false ? friend.gym || 'No gym listed' : subtitle(friend)}
+                      </span>
                     </span>
                     <IconArrowRight size={16} />
                   </span>
-                  <span className="friend-stats">
-                    <span>
-                      <span className="display">{friend.weekMinutes}</span>
-                      <span className="tiny muted">min this week</span>
-                    </span>
-                    <span>
-                      <span className="display">{friend.streak}</span>
-                      <span className="tiny muted">day streak</span>
-                    </span>
-                    <span>
-                      <span className="display">{friend.sessions}</span>
-                      <span className="tiny muted">sessions</span>
-                    </span>
-                  </span>
-                  <Heat minutes={friend.last30} />
+                  {friend.statsShared === false ? (
+                    <p className="tiny muted friend-card-empty">No training totals shared yet.</p>
+                  ) : (
+                    <>
+                      <span className="friend-stats">
+                        <span>
+                          <span className="display">{friend.weekMinutes}</span>
+                          <span className="tiny muted">min this week</span>
+                        </span>
+                        <span>
+                          <span className="display">{friend.streak}</span>
+                          <span className="tiny muted">day streak</span>
+                        </span>
+                        <span>
+                          <span className="display">{friend.sessions}</span>
+                          <span className="tiny muted">sessions</span>
+                        </span>
+                      </span>
+                      <Heat minutes={friend.last30} />
+                    </>
+                  )}
                   <span className="friend-updated">Updated {relativeDate(friend.updatedAt)}</span>
                 </button>
                 <button
@@ -1463,58 +1482,123 @@ function CrewsTab({
   );
 }
 
-function FriendDetail({ friend, onMessage }: { friend: CircleProfile; onMessage: () => void }) {
+function FriendDetail({
+  friend,
+  me,
+  onMessage,
+}: {
+  friend: CircleProfile;
+  me?: CircleProfile | null;
+  onMessage: () => void;
+}) {
+  const firstName = friend.name.split(/\s+/)[0] || friend.name;
+  const statsShared = friend.statsShared !== false;
+  const detailLine =
+    [friend.stance, friend.weightClass].filter(Boolean).join(' · ') ||
+    (statsShared ? `Level ${friend.level} · ${friend.levelName}` : '');
+  const rows =
+    statsShared && me && me.statsShared !== false
+      ? [
+          { label: 'Minutes this week', mine: `${me.weekMinutes}`, theirs: `${friend.weekMinutes}` },
+          { label: 'Days this week', mine: `${me.weekDays}`, theirs: `${friend.weekDays}` },
+          { label: 'Day streak', mine: `${me.streak}`, theirs: `${friend.streak}` },
+          { label: 'Sessions', mine: `${me.sessions}`, theirs: `${friend.sessions}` },
+          { label: 'Level', mine: `${me.level}`, theirs: `${friend.level}` },
+        ]
+      : [];
+
   return (
     <div className="friend-detail">
       <div className="friend-detail-head">
-        <Avatar name={friend.name} avatar={friend.avatar} size={68} />
-        <div>
+        <Avatar name={friend.name} avatar={friend.avatar} size={72} />
+        <div className="friend-detail-id">
           <p className="display circle-name">{friend.name}</p>
+          {detailLine && <p className="tiny muted">{detailLine}</p>}
           <p className="tiny muted">
-            {[friend.stance, friend.weightClass].filter(Boolean).join(' · ') || `Level ${friend.level} · ${friend.levelName}`}
+            {[friend.gym, friend.location].filter(Boolean).join(' · ') || 'No gym listed'}
           </p>
-          {friend.gym && <p className="tiny muted">{friend.gym}</p>}
         </div>
+        {statsShared && <span className="level-badge">LVL {friend.level}</span>}
       </div>
-      {friend.tagline && <p className="footwork-cue">{friend.tagline}</p>}
+      {friend.tagline && <p className="footwork-cue">“{friend.tagline}”</p>}
       <button type="button" className="btn btn-primary friend-message-btn" onClick={onMessage}>
-        <IconSend size={15} /> Message
+        <IconSend size={15} /> Message {firstName}
       </button>
-      <div className="friend-detail-stats">
-        <div>
-          <span className="display">{friend.weekMinutes}</span>
-          <span className="tiny muted">min this week</span>
-        </div>
-        <div>
-          <span className="display">{friend.streak}</span>
-          <span className="tiny muted">day streak</span>
-        </div>
-        <div>
-          <span className="display">{friend.sessions}</span>
-          <span className="tiny muted">sessions</span>
-        </div>
-        <div>
-          <span className="display">{friend.totalRounds}</span>
-          <span className="tiny muted">rounds</span>
-        </div>
-      </div>
-      <div className="friend-detail-totals">
-        <span>
-          <span className="display">{friend.totalMinutes}</span>
-          <span className="tiny muted">total minutes</span>
-        </span>
-        <span>
-          <span className="display">{friend.xp}</span>
-          <span className="tiny muted">XP</span>
-        </span>
-        <span>
-          <span className="display">{friend.longestStreak}</span>
-          <span className="tiny muted">best streak</span>
-        </span>
-      </div>
-      <span className="eyebrow">Last 30 days</span>
-      <Heat minutes={friend.last30} />
-      <p className="tiny muted">Updated {relativeDate(friend.updatedAt)}. Only shared totals are visible.</p>
+
+      {statsShared ? (
+        <>
+          <div className="friend-detail-stats">
+            <div>
+              <span className="display">{friend.weekMinutes}</span>
+              <span className="tiny muted">min this week</span>
+            </div>
+            <div>
+              <span className="display">{friend.weekDays}</span>
+              <span className="tiny muted">{friend.weekDays === 1 ? 'day this week' : 'days this week'}</span>
+            </div>
+            <div>
+              <span className="display">{friend.streak}</span>
+              <span className="tiny muted">day streak</span>
+            </div>
+            <div>
+              <span className="display">{friend.sessions}</span>
+              <span className="tiny muted">sessions</span>
+            </div>
+          </div>
+
+          {rows.length > 0 && (
+            <div className="friend-compare">
+              <span className="eyebrow">You vs {firstName}</span>
+              <div className="compare-row compare-head" aria-hidden>
+                <span />
+                <span>You</span>
+                <span>{firstName}</span>
+              </div>
+              {rows.map((row) => (
+                <div className="compare-row" key={row.label}>
+                  <span className="tiny muted">{row.label}</span>
+                  <span className="compare-value">{row.mine}</span>
+                  <span className="compare-value">{row.theirs}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="friend-detail-totals">
+            <span>
+              <span className="display">{friend.totalMinutes}</span>
+              <span className="tiny muted">total minutes</span>
+            </span>
+            <span>
+              <span className="display">{friend.totalRounds}</span>
+              <span className="tiny muted">total rounds</span>
+            </span>
+            <span>
+              <span className="display">{friend.xp}</span>
+              <span className="tiny muted">XP</span>
+            </span>
+            <span>
+              <span className="display">{friend.longestStreak}</span>
+              <span className="tiny muted">best streak</span>
+            </span>
+          </div>
+
+          <span className="eyebrow">Last 30 days</span>
+          <Heat minutes={friend.last30} />
+          {friend.sessions === 0 && (
+            <p className="small muted">No sessions shared yet — their totals appear here after their next workout.</p>
+          )}
+          <p className="tiny muted">
+            Updated {relativeDate(friend.updatedAt)}. Only these shared totals are visible — their sessions, notes and
+            camera data stay on their device.
+          </p>
+        </>
+      ) : (
+        <p className="friend-detail-empty small muted">
+          No training totals shared yet. {firstName} has not published a synced training summary, so nothing here is
+          guessed or filled in with zeroes.
+        </p>
+      )}
     </div>
   );
 }

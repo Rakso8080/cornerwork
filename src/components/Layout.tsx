@@ -5,15 +5,20 @@ import { useStore } from '../lib/store';
 import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
 import { buildStamp, remoteBuild } from '../lib/version';
-import { IconBell, IconCalendar, IconChart, IconFlame, IconGlove, IconHome, IconUser } from './Icons';
+import { IconBell, IconCalendar, IconChart, IconFlame, IconGlove, IconHome, IconUser, IconUsers } from './Icons';
 
+// Programs stays in the sidebar but not the phone tab bar: five tabs is the
+// limit that still reads at a glance, and Programs is one tap from Home/Train.
 const NAV = [
   { key: 'home', label: 'Home', icon: IconHome },
   { key: 'train', label: 'Train', icon: IconGlove },
-  { key: 'programs', label: 'Programs', icon: IconCalendar },
+  { key: 'circle', label: 'Circle', icon: IconUsers },
+  { key: 'programs', label: 'Programs', icon: IconCalendar, desktopOnly: true },
   { key: 'progress', label: 'Progress', icon: IconChart },
   { key: 'profile', label: 'Profile', icon: IconUser },
 ];
+
+const TAB_NAV = NAV.filter((item) => !item.desktopOnly);
 
 interface InAppNotice {
   key: string;
@@ -213,6 +218,7 @@ export default function Layout({
           {NAV.map((item) => {
             const Icon = item.icon;
             const active = isActive(location, item.key);
+            const count = item.key === 'circle' ? badge : 0;
             return (
               <button
                 key={item.key}
@@ -220,9 +226,11 @@ export default function Layout({
                 className={`nav-item${active ? ' is-on' : ''}`}
                 onClick={() => navigate(item.key)}
                 aria-current={active ? 'page' : undefined}
+                aria-label={count ? `${item.label}, ${count} unread` : undefined}
               >
                 <Icon size={20} />
                 <span>{item.label}</span>
+                {count > 0 && <span className="nav-badge">{count > 9 ? '9+' : count}</span>}
               </button>
             );
           })}
@@ -272,20 +280,6 @@ export default function Layout({
               <IconFlame size={15} />
               {stats.streak}
             </span>
-            {configured && session && (
-              <button
-                type="button"
-                className="icon-btn topbar-notify"
-                aria-label={badge ? `Circle, ${badge} unread` : 'Circle'}
-                onClick={() => navigate('circle')}
-              >
-                <IconBell size={19} />
-                {badge > 0 && <span className="notify-dot">{badge > 9 ? '9+' : badge}</span>}
-              </button>
-            )}
-            <button type="button" className="icon-btn" aria-label="Profile" onClick={() => navigate('profile')}>
-              <IconUser size={19} />
-            </button>
           </div>
         </header>
 
@@ -319,9 +313,10 @@ export default function Layout({
         )}
 
         <nav className="bottomnav" aria-label="Primary">
-          {NAV.map((item) => {
+          {TAB_NAV.map((item) => {
             const Icon = item.icon;
             const active = isActive(location, item.key);
+            const count = item.key === 'circle' ? badge : 0;
             return (
               <button
                 key={item.key}
@@ -329,8 +324,12 @@ export default function Layout({
                 className={`bottomnav-item${active ? ' is-on' : ''}`}
                 onClick={() => navigate(item.key)}
                 aria-current={active ? 'page' : undefined}
+                aria-label={count ? `${item.label}, ${count} unread` : undefined}
               >
-                <Icon size={21} />
+                <span className="bottomnav-icon">
+                  <Icon size={21} />
+                  {count > 0 && <span className="bottomnav-badge">{count > 9 ? '9+' : count}</span>}
+                </span>
                 <span>{item.label}</span>
               </button>
             );

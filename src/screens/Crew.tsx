@@ -13,7 +13,7 @@ import type {
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { launch } from '../lib/start';
-import { customPlan, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
+import { customPlan, customWorkoutType, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
 import { Chip, Modal, PageHead, SectionHead } from '../components/ui';
 import { downloadEventIcs } from '../lib/ics';
 import { IconArrowRight, IconCheck, IconPlay, IconPlus, IconQr, IconShield, IconTrash, IconUsers } from '../components/Icons';
@@ -469,13 +469,13 @@ export default function Crew({
     if (!planWorkout) return;
     saveCustomWorkout(planWorkout);
     setMessage({ tone: 'ok', text: 'Plan saved to My Workouts.' });
-    if (start) launch(customPlan(planWorkout), navigate);
+    if (start) launch(customPlan(planWorkout, customWorkoutType(planWorkout)), navigate);
   };
 
   const useDayPlan = (workout: CustomWorkout, start: boolean) => {
     saveCustomWorkout(workout);
     setMessage({ tone: 'ok', text: 'Plan saved to My Workouts.' });
-    if (start) launch(customPlan(workout), navigate);
+    if (start) launch(customPlan(workout, customWorkoutType(workout)), navigate);
   };
 
   const addEvent = async () => {
@@ -520,7 +520,7 @@ export default function Crew({
   const leave = async () => {
     if (!window.confirm(isOwner ? 'Leave and hand the crew to another member?' : 'Leave this crew?')) return;
     const ok = await act(social.leaveCrew(id));
-    if (ok) navigate('circle');
+    if (ok) navigate('circle/crews');
   };
 
   if (loading) {
@@ -540,7 +540,7 @@ export default function Crew({
         <PageHead eyebrow="Crew" title="Crew unavailable" onBack={back} />
         <section className="card circle-error">
           <p className="small">{error || 'You are not a member of this crew.'}</p>
-          <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('circle')}>
+          <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('circle/crews')}>
             Back to Circle
           </button>
         </section>

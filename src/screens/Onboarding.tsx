@@ -26,6 +26,8 @@ const EQUIPMENT: { value: Equipment; label: string }[] = [
   { value: 'kettlebell', label: 'Kettlebell' },
   { value: 'medicine-ball', label: 'Medicine ball' },
   { value: 'bands', label: 'Bands' },
+  { value: 'machines', label: 'Machines' },
+  { value: 'cable', label: 'Cable station' },
   { value: 'full-gym', label: 'Full gym' },
 ];
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Achievement } from '../lib/stats';
-import { computeStats, earnedAchievements } from '../lib/stats';
-import type { SessionRecord, SessionPlan } from '../types';
+import type { Achievement, NewPr } from '../lib/stats';
+import { computeStats, earnedAchievements, lastExerciseSession, newPrExercises } from '../lib/stats';
+import type { LoggedSet, SessionRecord, SessionPlan } from '../types';
 import { clockMs, sessionMinutes, uid, xpFor } from '../lib/format';
 import { useSessionEngine } from '../lib/engine';
 import { coachAudio } from '../lib/audio';
@@ -9,7 +9,16 @@ import { getActivePlan, clearActivePlan } from '../lib/plan';
 import { useStore } from '../lib/store';
 import { Modal } from '../components/ui';
 import Confetti from '../components/Confetti';
-import { IconCheck, IconClose, IconPause, IconPlay, IconSkip, IconSound } from '../components/Icons';
+import {
+  IconCheck,
+  IconClose,
+  IconMinus,
+  IconPause,
+  IconPlay,
+  IconPlus,
+  IconSkip,
+  IconSound,
+} from '../components/Icons';
 
 const BOXING_TYPES = new Set(['boxing', 'shadowboxing', 'combinations']);
 
@@ -18,6 +27,7 @@ interface SummaryData {
   xp: number;
   streak: number;
   newAchievements: Achievement[];
+  prs: NewPr[];
   early: boolean;
 }
 
@@ -26,6 +36,36 @@ function statusLabel(plan: SessionPlan, kind: string, round?: number) {
   if (kind === 'rest') return 'REST';
   if (BOXING_TYPES.has(plan.type)) return round ? `ROUND ${round} OF ${plan.rounds}` : 'WORK';
   return 'WORK';
+}
+
+interface SetDraft {
+  weight: number;
+  reps: number;
+  seconds: number;
+  timed: boolean;
+  unit: 'kg' | 'lb';
+}
+
+function repsFromSub(sub?: string): number {
+  const match = /(\d+)/.exec(sub ?? '');
+  return match ? Number(match[1]) : 0;
+}
+
+function setNumberFromSub(sub?: string): number {
+  const match = /Set (\d+) of/.exec(sub ?? '');
+  return match ? Number(match[1]) : 1;
+}
+
+function describeSet(set: LoggedSet): string {
+  if (set.skipped) return 'Skipped';
+  const work = set.reps !== undefined ? `${set.reps}` : set.seconds !== undefined ? `${set.seconds}s` : '';
+  if (set.weight) return work ? `${set.weight} ${set.unit} × ${work}` : `${set.weight} ${set.unit}`;
+  if (!work) return 'Bodyweight';
+  return set.reps !== undefined ? `${work} reps` : work;
+}
+
+function roundWeight(value: number): number {
+  return Math.round(value * 100) / 100;
 }
 
 export default function Session({ navigate }: { navigate: (path: string) => void }) {
@@ -59,8 +99,13 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
   const warned = useRef<number>(-1);
   const counted = useRef<Set<string>>(new Set());
   const lastBlock = useRef<number>(-1);
+  const drafts = useRef<Map<number, SetDraft>>(new Map());
+  const loggedRef = useRef<Map<number, LoggedSet>>(new Map());
+  const [draft, setDraft] = useState<SetDraft | null>(null);
+  const [loggedMap, setLoggedMap] = useState<Map<number, LoggedSet>>(new Map());
 
   const boxingish = BOXING_TYPES.has(plan.type);
+  const isStrength = plan.type === 'strength';
   const remainingSec = Math.max(0, Math.ceil(engine.remainingMs / 1000));
   const blockElapsed = Math.max(0, blk.seconds * 1000 - engine.remainingMs);
   const cueEvery = blk.cueEvery ?? blk.seconds;
@@ -73,6 +118,42 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
   const totalProgress = engine.totalMs > 0 ? Math.min(1, engine.elapsedMs / engine.totalMs) : 0;
   const nextBlock = plan.blocks[engine.index + 1];
 
+  const patchDraft = (patch: Partial<SetDraft>) => {
+    setDraft((current) => {
+      if (!current) return current;
+      const next = { ...current, ...patch };
+      drafts.current.set(engine.index, next);
+      return next;
+    });
+  };
+
+  const logCurrentSet = (skipped: boolean) => {
+    const block = plan.blocks[engine.index];
+    if (!block || block.kind !== 'work' || !draft) return;
+    const loggedSet: LoggedSet = {
+      exerciseId: block.exerciseId,
+      name: block.label,
+      setIndex: setNumberFromSub(block.sub),
+      unit: draft.unit,
+      ...(skipped
+        ? { skipped: true }
+        : draft.timed
+          ? { ...(draft.weight > 0 ? { weight: draft.weight } : {}), seconds: draft.seconds }
+          : { ...(draft.weight > 0 ? { weight: draft.weight } : {}), reps: draft.reps }),
+    };
+    const next = new Map(loggedRef.current);
+    next.set(engine.index, loggedSet);
+    loggedRef.current = next;
+    setLoggedMap(next);
+  };
+
+  const clearCurrentSet = () => {
+    const next = new Map(loggedRef.current);
+    next.delete(engine.index);
+    loggedRef.current = next;
+    setLoggedMap(next);
+  };
+
   const finish = (early: boolean) => {
     if (logged.current) return;
     logged.current = true;
@@ -81,6 +162,7 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
       .slice(0, early ? engine.index : plan.blocks.length)
       .filter((b) => b.kind === 'work');
     const exercises = [...new Set(plan.blocks.filter((b) => b.kind === 'work').map((b) => b.label))];
+    const setLog = [...loggedRef.current.entries()].sort((a, b) => a[0] - b[0]).map(([, set]) => set);
     const record: SessionRecord = {
       id: uid('session'),
       planId: plan.id,
@@ -92,6 +174,7 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
       rounds: boxingish ? (early ? Math.max(0, finishedWork.length) : plan.rounds) : 0,
       workSec: plan.workSec,
       exercises,
+      ...(setLog.length ? { sets: setLog } : {}),
       level: plan.level,
       focus: plan.focus,
       programId: plan.programId,
@@ -108,6 +191,7 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
       xp: xpFor(sessionMinutes(durationSec), record.rounds, 1),
       streak: statsAfter.streak,
       newAchievements,
+      prs: newPrExercises(state.sessions, [record, ...state.sessions], record.id),
       early,
     });
   };
@@ -170,6 +254,40 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
       coachAudio.haptic(30);
     }
   }, [remainingSec, engine.index, engine.paused, engine.done, blk.kind]);
+
+  // Prepare the set logger for each strength work block. Values live in a ref
+  // keyed by block, so pausing, skipping and coming back keeps what was typed.
+  useEffect(() => {
+    if (!isStrength) return;
+    const block = plan.blocks[engine.index];
+    if (!block || block.kind !== 'work') {
+      setDraft(null);
+      return;
+    }
+    const existing = drafts.current.get(engine.index);
+    if (existing) {
+      setDraft(existing);
+      return;
+    }
+    const last = block.exerciseId ? lastExerciseSession(state.sessions, block.exerciseId) : null;
+    const lastSet = last ? [...last.sets].reverse().find((set) => !set.skipped) : undefined;
+    // An earlier set of the same movement in this session wins over history, so
+    // set two starts where set one finished.
+    const earlier = [...drafts.current.entries()]
+      .filter(([index]) => index !== engine.index && plan.blocks[index]?.exerciseId === block.exerciseId)
+      .sort((a, b) => b[0] - a[0])[0]?.[1];
+    const timed = !block.reps && /\bsec\b/i.test(block.sub ?? '');
+    const prescription = repsFromSub(block.reps) || repsFromSub(block.sub);
+    const next: SetDraft = {
+      weight: earlier?.weight ?? lastSet?.weight ?? 0,
+      unit: earlier?.unit ?? lastSet?.unit ?? state.settings.weightUnit,
+      reps: timed ? 0 : (earlier?.reps ?? prescription),
+      seconds: timed ? (earlier?.seconds ?? prescription) : 0,
+      timed,
+    };
+    drafts.current.set(engine.index, next);
+    setDraft(next);
+  }, [engine.index, isStrength, plan.blocks, state.sessions, state.settings.weightUnit]);
 
   // Keep the screen awake when the platform allows it.
   useEffect(() => {
@@ -286,6 +404,15 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
             </div>
           )}
 
+          {summary.prs.length > 0 && (
+            <p className="notice">
+              <span>
+                <strong>New PR · </strong>
+                {summary.prs.map((pr) => `${pr.name} ${pr.value} ${pr.unit} est.`).join(' · ')}
+              </span>
+            </p>
+          )}
+
           <div className="notes-block">
             <label className="eyebrow" htmlFor="session-notes">
               Session notes
@@ -331,7 +458,7 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
   }
 
   return (
-    <div className={`player is-${blk.kind}${engine.paused ? ' is-paused' : ''}`}>
+    <div className={`player is-${blk.kind}${isStrength ? ' is-strength' : ''}${engine.paused ? ' is-paused' : ''}`}>
       <div className="player-glow" aria-hidden />
       <header className="player-top">
         <button
@@ -392,6 +519,141 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
         )}
 
         {!boxingish && blk.kind === 'work' && <p className="player-sub">{blk.sub}</p>}
+
+        {isStrength && blk.kind === 'work' && draft && (() => {
+          const loggedHere = loggedMap.get(engine.index);
+          if (loggedHere) {
+            return (
+              <div className="setlog is-logged">
+                <span className="setlog-mark">Logged</span>
+                <span className="setlog-summary">{describeSet(loggedHere)}</span>
+                <button type="button" className="text-link" onClick={clearCurrentSet}>
+                  Change
+                </button>
+              </div>
+            );
+          }
+          const step = draft.unit === 'kg' ? 2.5 : 5;
+          const target = blk.sub ? blk.sub.split(' · ')[0] : '';
+          return (
+            <div className="setlog">
+              <div className="setlog-head">
+                <span className="setlog-target">
+                  Set {setNumberFromSub(blk.sub)}
+                  {target ? ` · target ${target}` : ''}
+                </span>
+                <div className="setlog-units" role="group" aria-label="Weight unit">
+                  {(['kg', 'lb'] as const).map((unit) => (
+                    <button
+                      key={unit}
+                      type="button"
+                      className={`setlog-unit${draft.unit === unit ? ' is-on' : ''}`}
+                      aria-pressed={draft.unit === unit}
+                      onClick={() => {
+                        patchDraft({ unit });
+                        setSettings({ weightUnit: unit });
+                      }}
+                    >
+                      {unit}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="setlog-row">
+                <span className="setlog-label">Weight</span>
+                <div className="setlog-step">
+                  <button
+                    type="button"
+                    className="setlog-btn"
+                    aria-label="Decrease weight"
+                    onClick={() => patchDraft({ weight: Math.max(0, roundWeight(draft.weight - step)) })}
+                  >
+                    <IconMinus size={16} />
+                  </button>
+                  <span className="setlog-weight">
+                    <input
+                      className="setlog-input"
+                      type="number"
+                      inputMode="decimal"
+                      min={0}
+                      max={500}
+                      step={step}
+                      value={draft.weight || ''}
+                      placeholder="BW"
+                      aria-label={`Weight in ${draft.unit}`}
+                      onChange={(event) => {
+                        const value = Number(event.target.value);
+                        patchDraft({
+                          weight: Number.isFinite(value) ? Math.min(500, Math.max(0, value)) : 0,
+                        });
+                      }}
+                    />
+                    <span className="setlog-unit-suffix">{draft.unit}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="setlog-btn"
+                    aria-label="Increase weight"
+                    onClick={() => patchDraft({ weight: Math.min(500, roundWeight(draft.weight + step)) })}
+                  >
+                    <IconPlus size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="setlog-bw"
+                    aria-label="Log this set as bodyweight"
+                    onClick={() => patchDraft({ weight: 0 })}
+                  >
+                    BW
+                  </button>
+                </div>
+              </div>
+              <div className="setlog-row">
+                <span className="setlog-label">{draft.timed ? 'Seconds' : 'Reps'}</span>
+                <div className="setlog-step">
+                  <button
+                    type="button"
+                    className="setlog-btn"
+                    aria-label={draft.timed ? 'Decrease seconds' : 'Decrease reps'}
+                    onClick={() =>
+                      patchDraft(
+                        draft.timed
+                          ? { seconds: Math.max(0, draft.seconds - 5) }
+                          : { reps: Math.max(0, draft.reps - 1) },
+                      )
+                    }
+                  >
+                    <IconMinus size={16} />
+                  </button>
+                  <span className="setlog-value display">{draft.timed ? draft.seconds : draft.reps}</span>
+                  <button
+                    type="button"
+                    className="setlog-btn"
+                    aria-label={draft.timed ? 'Increase seconds' : 'Increase reps'}
+                    onClick={() =>
+                      patchDraft(
+                        draft.timed
+                          ? { seconds: Math.min(600, draft.seconds + 5) }
+                          : { reps: Math.min(200, draft.reps + 1) },
+                      )
+                    }
+                  >
+                    <IconPlus size={16} />
+                  </button>
+                </div>
+              </div>
+              <div className="setlog-actions">
+                <button type="button" className="btn btn-primary btn-sm" onClick={() => logCurrentSet(false)}>
+                  Log set
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => logCurrentSet(true)}>
+                  Skip
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+
         {blk.kind === 'rest' && <p className="player-sub">Breathe through your nose. Stay loose.</p>}
         {blk.kind === 'prepare' && <p className="player-sub">{blk.sub}</p>}
 

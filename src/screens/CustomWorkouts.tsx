@@ -15,11 +15,12 @@ import {
   blankWorkout,
   customPlan,
   customWorkoutTemplates,
+  customWorkoutType,
   workoutSeconds,
 } from '../lib/custom';
 import { workoutLink, decodeWorkout } from '../lib/share';
 import { Modal, PageHead, SectionHead } from '../components/ui';
-import { IconArrowRight, IconGlove, IconPlay, IconPlus, IconQr, IconTimer, IconTrash } from '../components/Icons';
+import { IconArrowRight, IconGlove, IconPlay, IconPlus, IconQr, IconSparkle, IconTimer, IconTrash } from '../components/Icons';
 
 function duration(workout: CustomWorkout) {
   const total = workoutSeconds(workout);
@@ -102,7 +103,7 @@ export default function CustomWorkouts({
     saveCustomWorkout(workout);
     setDraft(workout);
     setSaved(true);
-    if (start) launch(customPlan(workout), navigate);
+    if (start) launch(customPlan(workout, customWorkoutType(workout)), navigate);
   };
 
   const copyShareLink = async () => {
@@ -136,7 +137,7 @@ export default function CustomWorkouts({
         <PageHead
           eyebrow="Builder"
           title={state.customWorkouts.some((w) => w.id === draft.id) ? 'Edit workout.' : 'New workout.'}
-          sub="Your blocks, your clock. Build a session once and it is always one tap away."
+          sub="Your blocks, your clock. Add reps for strength work, or leave them blank for timed rounds."
           onBack={() => setDraft(null)}
         />
 
@@ -275,6 +276,36 @@ export default function CustomWorkouts({
                 </div>
 
                 <div className="builder-control-block">
+                  <span className="eyebrow">Reps per set</span>
+                  <input
+                    className="input builder-reps"
+                    value={block.reps ?? ''}
+                    maxLength={16}
+                    placeholder="Timed — no reps"
+                    aria-label={`Reps per set for ${block.label || 'block'}`}
+                    onChange={(event) => patchBlock(block.id, { reps: event.target.value || undefined })}
+                    onBlur={(event) => patchBlock(block.id, { reps: event.target.value.trim() || undefined })}
+                  />
+                  <div className="builder-presets">
+                    {['5', '8', '10', '12'].map((reps) => (
+                      <button
+                        key={reps}
+                        type="button"
+                        className={`chip${block.reps === reps ? ' is-on' : ''}`}
+                        onClick={() => patchBlock(block.id, { reps })}
+                      >
+                        {reps} reps
+                      </button>
+                    ))}
+                    {block.reps && (
+                      <button type="button" className="chip" onClick={() => patchBlock(block.id, { reps: undefined })}>
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="builder-control-block">
                   <span className="eyebrow">Rest after each round</span>
                   <div className="builder-seconds">
                     <button
@@ -329,7 +360,7 @@ export default function CustomWorkouts({
             {!draft.blocks.length && (
               <div className="empty">
                 <p className="display">No blocks yet.</p>
-                <p className="small muted">Add an exercise, set its rounds, work time and rest, then add the next one.</p>
+                <p className="small muted">Add an exercise, set its rounds, work time, reps and rest, then add the next one.</p>
               </div>
             )}
           </div>
@@ -456,9 +487,14 @@ export default function CustomWorkouts({
         onBack={back}
       />
 
-      <button type="button" className="btn btn-primary btn-lg btn-block" onClick={() => setDraft(blankWorkout())}>
-        <IconPlus size={16} /> New workout
-      </button>
+      <div className="builder-actions">
+        <button type="button" className="btn btn-primary btn-lg" onClick={() => setDraft(blankWorkout())}>
+          <IconPlus size={16} /> New workout
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={() => navigate('import')}>
+          <IconSparkle size={15} /> Paste a workout
+        </button>
+      </div>
 
       {state.customWorkouts.length > 0 ? (
         <section>
@@ -471,7 +507,11 @@ export default function CustomWorkouts({
                   <span className="list-main">
                     <span className="mini-title">{w.name}</span>
                     <span className="tiny muted block">
-                      {duration(w)} · {w.blocks.map((b) => `${b.label} ×${blockRounds(b)}`).slice(0, 3).join(' · ')}
+                      {duration(w)} ·{' '}
+                      {w.blocks
+                        .map((b) => `${b.label} ×${blockRounds(b)}${b.reps ? ` · ${b.reps} reps` : ''}`)
+                        .slice(0, 3)
+                        .join(' · ')}
                       {w.blocks.length > 3 ? ' …' : ''}
                     </span>
                   </span>
@@ -479,7 +519,7 @@ export default function CustomWorkouts({
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => launch(customPlan(w), navigate)}
+                  onClick={() => launch(customPlan(w, customWorkoutType(w)), navigate)}
                   aria-label={`Start ${w.name}`}
                 >
                   <IconPlay size={14} /> Start
@@ -495,8 +535,8 @@ export default function CustomWorkouts({
           </span>
           <p className="display">Build your first session.</p>
           <p className="small muted">
-            Add each exercise once with its rounds, work time and rest. The timer expands the whole session for you.
-            Name it, save it, and it stays here.
+            Add each exercise once with its rounds, work time, reps and rest. The timer expands the whole session for
+            you. Name it, save it, and it stays here.
           </p>
         </section>
       )}
