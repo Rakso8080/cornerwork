@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 const buildStamp = new Date().toISOString();
 
@@ -15,6 +15,13 @@ export default defineConfig({
       name: 'cornerwork-version',
       apply: 'build',
       closeBundle() {
+        // The worker script itself must change on every build: a browser only
+        // installs a new service worker when its bytes differ, and that
+        // install is what updates an already-open app.
+        if (existsSync('dist/sw.js')) {
+          const sw = readFileSync('dist/sw.js', 'utf8');
+          writeFileSync('dist/sw.js', sw.replace('__CW_BUILD__', buildStamp));
+        }
         writeFileSync('dist/version.json', JSON.stringify({ build: buildStamp }));
       },
     },
