@@ -1,5 +1,5 @@
 /* CORNERWORK service worker — app shell offline support. No analytics; pose assets are cached only after the camera is used. */
-const CACHE = 'cornerwork-v13';
+const CACHE = 'cornerwork-v14';
 // Cache API stores the decoded body but keeps the original headers. Leaving
 // Content-Encoding/Content-Length on the stored copy makes the browser try to
 // decode an already-decoded module script, which fails with ERR_FAILED.
@@ -92,6 +92,12 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// The page asks a waiting worker to take over, so an already-installed app
+// updates itself instead of sitting one build behind until every tab closes.
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
+});
+
 self.addEventListener('push', (event) => {
   let data = {};
   try {
@@ -162,7 +168,9 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      // no-store: the document must come from the network even while Pages
+      // still sends it with a short max-age, or a new build stays invisible.
+      fetch(request, { cache: 'no-store' })
         .then((response) => {
           caches.open(CACHE).then((cache) => store(cache, request, response));
           return response;
