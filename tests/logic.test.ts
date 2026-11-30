@@ -3,15 +3,26 @@ import { test } from 'node:test';
 import { lightenPlan, readiness } from '../src/lib/readiness.ts';
 import { parseResumeSnapshot } from '../src/lib/resume.ts';
 import {
+  attendanceInsight,
   classMinutes,
   classSessionRecord,
   classWhenLabel,
   dueClassReminder,
   friendsAt,
   nextClassEvent,
+  pendingClassCheckin,
   xpForClass,
 } from '../src/lib/classes.ts';
-import type { AppState, CalendarEvent, Checkin, FriendClassPlan, SessionPlan } from '../src/types.ts';
+import { mergeScheduleCalendar, scheduleDates } from '../src/lib/schedule.ts';
+import { parseTimetable } from '../src/lib/timetable.ts';
+import type {
+  AppState,
+  CalendarEvent,
+  Checkin,
+  ClassSchedule,
+  FriendClassPlan,
+  SessionPlan,
+} from '../src/types.ts';
 
 function plan(rounds: number): SessionPlan {
   const blocks = [{ kind: 'prepare' as const, seconds: 10, label: 'Get ready' }];
@@ -170,4 +181,82 @@ test('friends at the same session are matched by start and kind', () => {
 test('class labels read as today and tomorrow', () => {
   assert.match(classWhenLabel(classEvent({ date: '2026-12-04' }), new Date('2026-12-04T09:00:00')), /Today/);
   assert.match(classWhenLabel(classEvent({ date: '2026-12-05' }), new Date('2026-12-04T09:00:00')), /Tomorrow/);
+});
+
+function weeklySchedule(patch: Partial<ClassSchedule> = {}): ClassSchedule {
+  return {
+    id: 'schedule-1',
+    title: 'Boxing class',
+    type: 'class',
+    weekdays: [1, 3],
+    start: '18:00',
+    duration: 60,
+    reminderMin: 60,
+    shared: true,
+    createdAt: '2026-11-01T10:00:00.000Z',
+    ...patch,
+  };
+}
+
+test('a Monday and Wednesday habit fills only those days', () => {
+  const dates = scheduleDates(weeklySchedule(), new Date(2026, 10, 30), 14);
+  assert.deepEqual(dates, ['2026-11-30', '2026-12-02', '2026-12-07', '2026-12-09']);
+});
+
+test('generating the calendar from a weekly habit is idempotent', () => {
+  const from = new Date(2026, 10, 30);
+  const once = mergeScheduleCalendar([weeklySchedule()], [], from);
+  assert.equal(once.length, 16);
+  const twice = mergeScheduleCalendar([weeklySchedule()], once, from);
+  assert.equal(twice.length, 16);
+  assert.equal(twice, once);
+  const skipped = mergeScheduleCalendar([weeklySchedule({ skipped: ['2026-12-02'] })], [], from);
+  assert.equal(skipped.length, 15);
+  assert.equal(skipped.some((event) => event.date === '2026-12-02'), false);
+});
+
+test('a pasted timetable becomes weekly habits', () => {
+  const parsed = parseTimetable(
+    'Monday & Wednesday\n18:00 Boxing class - The Ring\n\nTuesday and Friday\n07:00 Gym - Iron House 60 min',
+  );
+  assert.equal(parsed.length, 2);
+  assert.deepEqual(parsed[0].weekdays, [1, 3]);
+  assert.equal(parsed[0].start, '18:00');
+  assert.equal(parsed[0].title, 'Boxing class');
+  assert.equal(parsed[0].location, 'The Ring');
+  assert.equal(parsed[1].type, 'gym');
+  assert.equal(parsed[1].duration, 60);
+  assert.equal(parsed[1].location, 'Iron House');
+});
+
+test('a class that just ended asks for a check-in once', () => {
+  const now = new Date('2026-12-04T19:30:00');
+  const event = classEvent({ date: '2026-12-04', start: '18:00', rsvp: 'going' });
+  assert.equal(pendingClassCheckin([event], now)?.id, 'class-1');
+  assert.equal(pendingClassCheckin([{ ...event, rsvp: 'not-going' }], now), null);
+  assert.equal(pendingClassCheckin([{ ...event, attendedAt: '2026-12-04T19:00:00Z' }], now), null);
+  assert.equal(pendingClassCheckin([{ ...event, checkinDismissed: true }], now), null);
+  assert.equal(pendingClassCheckin([event], new Date('2026-12-06T19:30:00')), null);
+});
+
+test('attendance insight reports shows, rate and the weekly streak', () => {
+  const now = new Date('2026-12-04T20:00:00');
+  const events = [
+    classEvent({
+      id: 'a',
+      date: '2026-12-02',
+      rsvp: 'going',
+      attendedAt: '2026-12-02T19:00:00Z',
+      location: 'The Ring',
+      coach: 'Mia',
+    }),
+    classEvent({ id: 'b', date: '2026-11-25', rsvp: 'going', attendedAt: '2026-11-25T19:00:00Z' }),
+    classEvent({ id: 'c', date: '2026-12-03', rsvp: 'going' }),
+  ];
+  const insight = attendanceInsight(events, now);
+  assert.equal(insight.attended, 2);
+  assert.equal(insight.showRate, 67);
+  assert.equal(insight.streakWeeks, 2);
+  assert.equal(insight.topPlace, 'The Ring');
+  assert.equal(insight.topCoach, 'Mia');
 });

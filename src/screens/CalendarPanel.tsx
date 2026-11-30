@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { CalendarEvent, CalendarEventType, ClassRsvp, FriendClassPlan } from '../types';
+import type {
+  CalendarEvent,
+  CalendarEventType,
+  ClassRsvp,
+  ClassSchedule,
+  FriendClassPlan,
+} from '../types';
 import { useSocial } from '../lib/social';
 import {
   EVENT_TYPE_LABEL,
@@ -15,6 +21,8 @@ import {
   isClassEvent,
   nextClassEvent,
 } from '../lib/classes';
+import { timeFromIso, WEEKDAY_NAMES } from '../lib/schedule';
+import { parseTimetableReport } from '../lib/timetable';
 import { downloadEventIcs } from '../lib/ics';
 import { addDays, dayKey, startOfWeek, uid } from '../lib/format';
 import { Chip, Modal, SectionHead } from '../components/ui';
@@ -27,11 +35,12 @@ const REMINDER_CHOICES = [
   { value: 120, label: '2 hours' },
 ];
 
-const REPEAT_CHOICES = [
-  { value: 1, label: 'Once' },
-  { value: 4, label: '4 weeks' },
-  { value: 8, label: '8 weeks' },
-];
+const IMPORT_PLACEHOLDER = `Monday & Wednesday
+18:00 Boxing class - The Ring
+
+Tuesday and Friday
+07:00 Gym - Iron House
+60 min`;
 
 interface EventDraft {
   date: string;
@@ -43,7 +52,8 @@ interface EventDraft {
   location: string;
   coach: string;
   reminderMin: number;
-  repeatWeeks: number;
+  weekdays: number[];
+  shared: boolean;
 }
 
 function dateFromKey(key: string): Date {
@@ -61,30 +71,9 @@ function friendStatusLabel(plan: FriendClassPlan): string {
   return plan.status === 'not-going' ? 'Not coming' : 'Going';
 }
 
-export default function CalendarPanel({
-  events,
-  selectedDate: initialSelected,
-  onAdd,
-  onUpdate,
-  onRemove,
-  onAttend,
-  onUpcoming,
-}: {
-  events: CalendarEvent[];
-  selectedDate: string;
-  onAdd: (event: CalendarEvent) => void;
-  onUpdate: (id: string, patch: Partial<CalendarEvent>) => void;
-  onRemove: (id: string) => void;
-  onAttend: (event: CalendarEvent) => { xp: number; levelUp: string | null };
-  onUpcoming: () => void;
-}) {
-  const social = useSocial();
-  const now = new Date();
-  const [month, setMonth] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
-  const [selected, setSelected] = useState(initialSelected);
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<EventDraft>(() => ({
-    date: initialSelected,
+function blankDraft(date: string): EventDraft {
+  return {
+    date,
     title: '',
     type: 'class',
     start: '18:00',
@@ -93,12 +82,48 @@ export default function CalendarPanel({
     location: '',
     coach: '',
     reminderMin: 60,
-    repeatWeeks: 1,
-  }));
+    weekdays: [],
+    shared: true,
+  };
+}
+
+export default function CalendarPanel({
+  events,
+  schedules,
+  selectedDate: initialSelected,
+  onAdd,
+  onUpdate,
+  onRemove,
+  onAttend,
+  onAddSchedule,
+  onRemoveSchedule,
+  onUpcoming,
+}: {
+  events: CalendarEvent[];
+  schedules: ClassSchedule[];
+  selectedDate: string;
+  onAdd: (event: CalendarEvent) => void;
+  onUpdate: (id: string, patch: Partial<CalendarEvent>) => void;
+  onRemove: (id: string) => void;
+  onAttend: (event: CalendarEvent) => { xp: number; levelUp: string | null };
+  onAddSchedule: (schedule: ClassSchedule) => void;
+  onRemoveSchedule: (id: string) => void;
+  onUpcoming: () => void;
+}) {
+  const social = useSocial();
+  const now = new Date();
+  const [month, setMonth] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
+  const [selected, setSelected] = useState(initialSelected);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingScheduleId, setEditingScheduleId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<EventDraft>(() => blankDraft(initialSelected));
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const [shareWarning, setShareWarning] = useState('');
   const [friends, setFriends] = useState<FriendClassPlan[]>([]);
   const [friendsLoading, setFriendsLoading] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState('');
+  const [importError, setImportError] = useState('');
   const [notifyPermission, setNotifyPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
   );
@@ -147,6 +172,17 @@ export default function CalendarPanel({
         .slice(0, 8),
     [friends],
   );
+  const importReport = useMemo(() => parseTimetableReport(importText), [importText]);
+  const sortedSchedules = useMemo(
+    () =>
+      [...schedules].sort(
+        (a, b) =>
+          (a.weekdays[0] ?? 8) - (b.weekdays[0] ?? 8) ||
+          (a.start ?? '').localeCompare(b.start ?? '') ||
+          a.title.localeCompare(b.title),
+      ),
+    [schedules],
+  );
 
   const loadFriends = async () => {
     setFriendsLoading(true);
@@ -180,74 +216,139 @@ export default function CalendarPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [social.session?.user.id]);
 
-  const openAdd = () => {
-    setDraft({
-      date: selected,
-      title: '',
-      type: 'class',
-      start: '18:00',
-      duration: 60,
-      note: '',
-      location: '',
-      coach: '',
-      reminderMin: 60,
-      repeatWeeks: 1,
-    });
+  const openAdd = (date = selected) => {
+    setEditingScheduleId(null);
+    setDraft(blankDraft(date));
     setNotice(null);
-    setOpen(true);
+    setEditorOpen(true);
+  };
+
+  const openSchedule = (schedule?: ClassSchedule) => {
+    setNotice(null);
+    if (schedule) {
+      const date = dayKey();
+      setEditingScheduleId(schedule.id);
+      setDraft({
+        date,
+        title: schedule.title,
+        type: schedule.type,
+        start: schedule.start ?? '18:00',
+        duration: schedule.duration ?? 60,
+        note: schedule.note ?? '',
+        location: schedule.location ?? '',
+        coach: schedule.coach ?? '',
+        reminderMin: schedule.reminderMin ?? 60,
+        weekdays: [...schedule.weekdays],
+        shared: schedule.shared !== false,
+      });
+    } else {
+      const date = dateFromKey(selected);
+      setEditingScheduleId(null);
+      setDraft({
+        ...blankDraft(dayKey()),
+        date: dayKey(date),
+        weekdays: [(date.getDay() + 6) % 7 + 1],
+      });
+    }
+    setEditorOpen(true);
+  };
+
+  const toggleWeekday = (day: number) => {
+    setDraft((current) => ({
+      ...current,
+      weekdays: current.weekdays.includes(day)
+        ? current.weekdays.filter((entry) => entry !== day)
+        : [...current.weekdays, day].sort((a, b) => a - b),
+    }));
   };
 
   const save = () => {
     if (!draft.date) return;
     const label = EVENT_TYPE_OPTIONS.find((option) => option.value === draft.type)?.label ?? 'Training';
     const title = draft.title.trim() || label;
-    const weeks = Math.max(1, Math.min(12, draft.repeatWeeks));
-    for (let week = 0; week < weeks; week += 1) {
-      const date = dayKey(addDays(dateFromKey(draft.date), week * 7));
-      onAdd({
-        id: uid('event'),
-        date,
+    const weekly = isClassEvent({ type: draft.type }) && draft.weekdays.length > 0;
+    if (weekly) {
+      const existing = editingScheduleId ? schedules.find((entry) => entry.id === editingScheduleId) : undefined;
+      onAddSchedule({
+        id: existing?.id ?? uid('schedule'),
         title,
-        type: draft.type,
+        type: classKindOf({ type: draft.type }),
+        weekdays: [...draft.weekdays].sort((a, b) => a - b),
         start: draft.start || undefined,
-        duration: Number(draft.duration) || undefined,
-        note: draft.note.trim() || undefined,
+        duration: Number(draft.duration) || 60,
         location: draft.location.trim() || undefined,
         coach: draft.type === 'class' ? draft.coach.trim() || undefined : undefined,
+        note: draft.note.trim() || undefined,
         reminderMin: draft.reminderMin || undefined,
+        shared: draft.shared,
+        skipped: existing?.skipped,
+        createdAt: existing?.createdAt ?? new Date().toISOString(),
       });
+      setEditorOpen(false);
+      setNotice({
+        tone: 'ok',
+        text: `${title} repeats every ${draft.weekdays
+          .map((day) => WEEKDAY_NAMES[day - 1])
+          .join(', ')}. The calendar is filled in for the next 8 weeks.`,
+      });
+      return;
     }
+    onAdd({
+      id: uid('event'),
+      date: draft.date,
+      title,
+      type: draft.type,
+      start: draft.start || undefined,
+      duration: Number(draft.duration) || undefined,
+      note: draft.note.trim() || undefined,
+      location: draft.location.trim() || undefined,
+      coach: draft.type === 'class' ? draft.coach.trim() || undefined : undefined,
+      reminderMin: draft.reminderMin || undefined,
+      shared: draft.shared,
+    });
     setSelected(draft.date);
     const savedDate = dateFromKey(draft.date);
     setMonth(new Date(savedDate.getFullYear(), savedDate.getMonth(), 1));
-    setOpen(false);
-    setNotice({
-      tone: 'ok',
-      text:
-        weeks > 1
-          ? `Added ${weeks} weeks of ${title}. Tap “I’m going” to tell your friends.`
-          : 'Added. Tap “I’m going” to tell your friends.',
-    });
+    setEditorOpen(false);
+    setNotice({ tone: 'ok', text: 'Added. Tap “I’m going” to tell your friends.' });
   };
 
-  const share = async (event: CalendarEvent, status: ClassRsvp, attended: boolean) => {
-    if (!social.configured || !social.session) return;
-    const start = eventStartsAt(event) ?? new Date();
-    const result = await social.setClassPlan({
-      key: event.id,
-      title: calendarEventTitle(event),
-      kind: classKindOf(event),
-      startsAt: start.toISOString(),
-      location: event.location,
-      status,
-      attended,
-    });
-    if (!result.ok) {
-      setShareWarning(result.message);
+  const applyImport = () => {
+    const { drafts: parsed, skipped } = parseTimetableReport(importText);
+    if (!parsed.length) {
+      setImportError(
+        skipped.length
+          ? `No classes found. Could not read “${skipped[0].slice(0, 60)}”. Add a day heading and a time, for example “Monday” then “18:00 Boxing class”.`
+          : 'No classes found. Add a day heading and a time, for example “Monday” then “18:00 Boxing class”.',
+      );
       return;
     }
-    setShareWarning('');
-    void loadFriends();
+    const createdAt = new Date().toISOString();
+    parsed.forEach((entry) => {
+      onAddSchedule({
+        id: uid('schedule'),
+        title: entry.title,
+        type: entry.type,
+        weekdays: entry.weekdays,
+        start: entry.start,
+        duration: entry.duration ?? 60,
+        location: entry.location,
+        reminderMin: 60,
+        shared: true,
+        createdAt,
+      });
+    });
+    setImportOpen(false);
+    setImportText('');
+    setImportError('');
+    setNotice({
+      tone: 'ok',
+      text: `${parsed.length} weekly habit${parsed.length === 1 ? '' : 's'} added.${
+        skipped.length
+          ? ` ${skipped.length} line${skipped.length === 1 ? '' : 's'} could not be read: “${skipped[0].slice(0, 60)}”.`
+          : ''
+      } Edit or remove them under Weekly schedule.`,
+    });
   };
 
   const askForNotifications = async () => {
@@ -257,6 +358,31 @@ export default function CalendarPanel({
     } catch {
       setNotifyPermission(Notification.permission);
     }
+  };
+
+  const share = async (event: CalendarEvent, status: ClassRsvp, attended: boolean) => {
+    if (!social.configured || !social.session) return;
+    if (event.shared === false) {
+      if (social.session) void social.clearClassPlan(event.id);
+      return;
+    }
+    const start = eventStartsAt(event) ?? new Date();
+    const result = await social.setClassPlan({
+      key: event.id,
+      title: calendarEventTitle(event),
+      kind: classKindOf(event),
+      startsAt: start.toISOString(),
+      location: event.location,
+      status,
+      attended,
+      reminderMin: event.reminderMin,
+    });
+    if (!result.ok) {
+      setShareWarning(result.message);
+      return;
+    }
+    setShareWarning('');
+    void loadFriends();
   };
 
   const choose = (event: CalendarEvent, status: ClassRsvp) => {
@@ -274,6 +400,28 @@ export default function CalendarPanel({
         : `Checked in · +${xp} XP. It counts as a session now.`,
     });
     void share(event, 'going', true);
+  };
+
+  const joinFriend = (plan: FriendClassPlan) => {
+    const date = new Date(plan.startsAt);
+    if (Number.isNaN(date.getTime())) return;
+    const event: CalendarEvent = {
+      id: uid('event'),
+      date: dayKey(date),
+      title: plan.title,
+      type: plan.kind,
+      start: timeFromIso(plan.startsAt),
+      duration: 60,
+      location: plan.location,
+      rsvp: 'going',
+      reminderMin: 60,
+      shared: true,
+    };
+    onAdd(event);
+    setSelected(event.date);
+    setMonth(new Date(date.getFullYear(), date.getMonth(), 1));
+    setNotice({ tone: 'ok', text: `Added ${plan.name}’s ${plan.title}. You are marked going.` });
+    void share(event, 'going', false);
   };
 
   return (
@@ -351,6 +499,72 @@ export default function CalendarPanel({
         </section>
       )}
 
+      <section className="card class-schedule-card">
+        <SectionHead
+          title="Weekly schedule"
+          action="Add weekly"
+          onAction={() => openSchedule()}
+        />
+        {sortedSchedules.length === 0 ? (
+          <p className="small muted">
+            Boxing every Monday, gym every Tuesday — set it once and the calendar fills itself in. You can still
+            add a one-off class from any day.
+          </p>
+        ) : (
+          <div className="class-schedule-list">
+            {sortedSchedules.map((schedule) => (
+              <div className="class-schedule-row" key={schedule.id}>
+                <span className="class-schedule-days">
+                  {schedule.weekdays.map((day) => (
+                    <span className="class-day-pill" key={day}>
+                      {WEEKDAY_NAMES[day - 1]}
+                    </span>
+                  ))}
+                </span>
+                <span className="list-main">
+                  <span className="mini-title">{schedule.title}</span>
+                  <span className="tiny muted block">
+                    {[schedule.start ? classTimeLabel(schedule.start) : 'All day', schedule.location, schedule.coach]
+                      .filter(Boolean)
+                      .join(' · ')}
+                    {schedule.shared === false ? ' · private' : ''}
+                  </span>
+                </span>
+                <span className="class-schedule-actions">
+                  <button type="button" className="text-link" onClick={() => openSchedule(schedule)}>
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label={`Remove ${schedule.title} schedule`}
+                    onClick={() => {
+                      onRemoveSchedule(schedule.id);
+                      setNotice({ tone: 'ok', text: `${schedule.title} removed from the weekly schedule.` });
+                    }}
+                  >
+                    <IconTrash size={14} />
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="class-schedule-foot">
+          <button
+            type="button"
+            className="text-link"
+            onClick={() => {
+              setImportError('');
+              setImportOpen(true);
+            }}
+          >
+            <IconPlus size={13} /> Import a timetable
+          </button>
+          <span className="tiny muted">Fills the next 8 weeks. Past check-ins stay put.</span>
+        </div>
+      </section>
+
       {notice && (
         <p className={notice.tone === 'ok' ? 'notice' : 'form-error'} role="status">
           {notice.text}
@@ -389,7 +603,7 @@ export default function CalendarPanel({
         </div>
 
         <div className="calendar-weekdays" aria-hidden>
-          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label) => (
+          {WEEKDAY_NAMES.map((label) => (
             <span key={label}>{label.slice(0, 1)}</span>
           ))}
         </div>
@@ -428,7 +642,7 @@ export default function CalendarPanel({
           >
             Today
           </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={openAdd}>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => openAdd()}>
             <IconPlus size={14} /> Add class or gym
           </button>
         </div>
@@ -442,7 +656,7 @@ export default function CalendarPanel({
               {dateFromKey(selected).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}
             </h3>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={openAdd}>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => openAdd()}>
             <IconPlus size={14} /> Add
           </button>
         </div>
@@ -453,12 +667,18 @@ export default function CalendarPanel({
               const start = eventStartsAt(event);
               const started = !start || start.getTime() <= Date.now();
               const going = friendsAt(event, friends);
+              const schedule = event.scheduleId
+                ? schedules.find((entry) => entry.id === event.scheduleId)
+                : undefined;
               return (
                 <div key={event.id} className={`calendar-event is-${event.type}`}>
                   <div className="calendar-event-row">
                     <span className="calendar-event-time">{classTimeLabel(event.start)}</span>
                     <span className="calendar-event-main">
-                      <span className="mini-title">{calendarEventTitle(event)}</span>
+                      <span className="mini-title">
+                        {calendarEventTitle(event)}
+                        {schedule && <span className="calendar-repeat-tag">weekly</span>}
+                      </span>
                       <span className="tiny muted block">
                         {[
                           EVENT_TYPE_LABEL[event.type],
@@ -473,6 +693,7 @@ export default function CalendarPanel({
                       {event.reminderMin ? (
                         <span className="tiny muted block">Reminder {event.reminderMin} min before</span>
                       ) : null}
+                      {event.shared === false && <span className="tiny muted block">Private — not shared with friends</span>}
                       {going.length > 0 && (
                         <span className="tiny muted block">{going.map((friend) => friend.name).join(', ')} going</span>
                       )}
@@ -483,7 +704,9 @@ export default function CalendarPanel({
                       aria-label={`Remove ${calendarEventTitle(event)}`}
                       onClick={() => {
                         onRemove(event.id);
-                        if (social.configured && social.session) void social.clearClassPlan(event.id);
+                        if (social.configured && social.session && event.shared !== false) {
+                          void social.clearClassPlan(event.id);
+                        }
                       }}
                     >
                       <IconTrash size={15} />
@@ -584,12 +807,17 @@ export default function CalendarPanel({
                 <span className={`chip chip-static${plan.attended ? ' is-accent' : ''}`}>
                   {friendStatusLabel(plan)}
                 </span>
+                {plan.status === 'going' && !plan.attended && (
+                  <button type="button" className="text-link friend-class-join" onClick={() => joinFriend(plan)}>
+                    Join
+                  </button>
+                )}
               </div>
             ))}
           </div>
         )}
         <p className="tiny muted">
-          Only accepted friends see your answer, and only for the classes and gym sessions you open in this calendar.
+          Only accepted friends see your answer, and only for the classes and gym sessions you choose to share.
         </p>
       </section>
 
@@ -647,12 +875,12 @@ export default function CalendarPanel({
       </button>
 
       <Modal
-        open={open}
-        onClose={() => setOpen(false)}
-        title="Add to calendar"
+        open={editorOpen}
+        onClose={() => setEditorOpen(false)}
+        title={draft.weekdays.length ? 'Weekly class or gym' : 'Add to calendar'}
         footer={
           <button type="button" className="btn btn-primary btn-block" onClick={save}>
-            Save event
+            {draft.weekdays.length ? 'Save weekly schedule' : 'Save event'}
           </button>
         }
       >
@@ -679,9 +907,32 @@ export default function CalendarPanel({
               onChange={(event) => setDraft({ ...draft, title: event.target.value })}
             />
           </label>
+
+          {isClassEvent({ type: draft.type }) ? (
+            <>
+              <span className="field-label">Repeat every week on</span>
+              <div className="chip-wrap class-weekday-picker">
+                {WEEKDAY_NAMES.map((label, index) => (
+                  <Chip
+                    key={label}
+                    active={draft.weekdays.includes(index + 1)}
+                    onClick={() => toggleWeekday(index + 1)}
+                  >
+                    {label}
+                  </Chip>
+                ))}
+              </div>
+              <p className="tiny muted">
+                {draft.weekdays.length
+                  ? 'Saved as a weekly habit: every matching day is filled in automatically.'
+                  : 'Leave the days empty for a one-off entry.'}
+              </p>
+            </>
+          ) : null}
+
           <div className="calendar-form-row">
             <label className="field">
-              <span className="eyebrow">Date</span>
+              <span className="eyebrow">{draft.weekdays.length ? 'Starts' : 'Date'}</span>
               <input
                 className="input"
                 type="date"
@@ -756,23 +1007,69 @@ export default function CalendarPanel({
               </Chip>
             ))}
           </div>
-          <span className="field-label">Repeat</span>
-          <div className="chip-wrap">
-            {REPEAT_CHOICES.map((choice) => (
-              <Chip
-                key={choice.value}
-                active={draft.repeatWeeks === choice.value}
-                onClick={() => setDraft({ ...draft, repeatWeeks: choice.value })}
-              >
-                {choice.label}
-              </Chip>
-            ))}
-          </div>
+          {isClassEvent({ type: draft.type }) && (
+            <label className="crew-toggle">
+              <input
+                type="checkbox"
+                checked={draft.shared}
+                onChange={(event) => setDraft({ ...draft, shared: event.target.checked })}
+              />
+              <span>Share my answer with friends</span>
+            </label>
+          )}
           <p className="tiny muted">
-            Classes and gym sessions can be answered with “I&apos;m going” or “I&apos;m not coming”. Your answer is
-            shared with accepted friends, and checking in after the class adds it to your sessions and XP.
+            {draft.weekdays.length
+              ? 'Changing this later updates the days it generates; check-ins you already logged stay in Progress.'
+              : 'A one-off entry. Pick weekdays above if this happens every week.'}
           </p>
         </div>
+      </Modal>
+
+      <Modal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Import a timetable"
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setImportOpen(false)}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn-primary" onClick={applyImport}>
+              Add weekly habits
+            </button>
+          </div>
+        }
+      >
+        <p className="small muted">
+          Paste your gym&apos;s weekly timetable. A day heading followed by times becomes a weekly habit, so a Monday
+          and Wednesday boxing class only needs typing once.
+        </p>
+        <label className="field mt-12">
+          <span className="eyebrow">Timetable</span>
+          <textarea
+            className="input class-import"
+            rows={10}
+            value={importText}
+            placeholder={IMPORT_PLACEHOLDER}
+            onChange={(event) => {
+              setImportText(event.target.value);
+              setImportError('');
+            }}
+          />
+        </label>
+        {importText.trim() && !importError && (
+          <p className={importReport.skipped.length ? 'form-warning' : 'tiny muted'} role="status">
+            {importReport.drafts.length
+              ? `${importReport.drafts.length} habit${importReport.drafts.length === 1 ? '' : 's'} ready.`
+              : 'No timed lines yet.'}
+            {importReport.skipped.length > 0 &&
+              ` ${importReport.skipped.length} line${importReport.skipped.length === 1 ? '' : 's'} skipped: “${importReport.skipped[0].slice(0, 60)}”`}
+          </p>
+        )}
+        {importError && <p className="form-error">{importError}</p>}
+        <p className="tiny muted">
+          Times without am/pm are read as 24-hour. “Boxing” becomes a class, “gym” or “strength” becomes a gym session.
+        </p>
       </Modal>
     </>
   );

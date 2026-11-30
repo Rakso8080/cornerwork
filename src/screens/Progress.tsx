@@ -9,6 +9,7 @@ import {
   type BestLift,
 } from '../lib/stats';
 import { useStore } from '../lib/store';
+import { attendanceInsight } from '../lib/classes';
 import { addDays, clock, relativeDate, shortDate, startOfWeek } from '../lib/format';
 import { Chip, Modal, PageHead, ProgressBar, Ring, SectionHead, Segmented, Stepper } from '../components/ui';
 import { IconBolt, IconDumbbell, IconGlove, IconMobility, IconTarget, IconTimer } from '../components/Icons';
@@ -65,6 +66,8 @@ export default function Progress({
       rounds: week.reduce((sum, session) => sum + session.rounds, 0),
     };
   }, [state.sessions]);
+
+  const classInsight = useMemo(() => attendanceInsight(state.calendar), [state.calendar]);
 
   const recapText = [
     `Last 7 days: ${weekRecap.sessions} sessions · ${weekRecap.minutes} min · ${weekRecap.rounds} rounds`,
@@ -237,6 +240,39 @@ export default function Progress({
               onFocus={(event) => event.currentTarget.select()}
             />
           </div>
+        )}
+      </section>
+
+      <section className="card">
+        <SectionHead title="Classes & gym" action="Open calendar" onAction={() => navigate('week/calendar')} />
+        {classInsight.attended === 0 ? (
+          <p className="small muted">
+            No classes checked in yet. Add your weekly class in the calendar and tap “I was there” after it — it
+            counts as a session, keeps the streak and earns XP.
+          </p>
+        ) : (
+          <>
+            <div className="insight-row">
+              <span>
+                <strong>{classInsight.last30}</strong> in the last 30 days
+              </span>
+              <span>
+                <strong>{classInsight.minutes}</strong> class minutes
+              </span>
+              <span>
+                <strong>{classInsight.streakWeeks}</strong>{' '}
+                {classInsight.streakWeeks === 1 ? 'week' : 'weeks'} in a row
+              </span>
+            </div>
+            <p className="tiny muted">
+              {classInsight.showRate !== null
+                ? `You showed up to ${classInsight.showRate}% of the classes you said you would attend.`
+                : 'Answer “I’m going” on a class to see your show-up rate.'}
+              {classInsight.topPlace ? ` Most often at ${classInsight.topPlace}.` : ''}
+              {classInsight.topCoach ? ` Coach ${classInsight.topCoach} sees you a lot.` : ''}
+              {classInsight.upcoming > 0 ? ` ${classInsight.upcoming} coming up.` : ''}
+            </p>
+          </>
         )}
       </section>
 

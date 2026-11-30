@@ -34,7 +34,17 @@ export default function Week({
   back: () => void;
   initialTab?: string;
 }) {
-  const { state, saveWeekPlan, clearWeekPlan, addCalendarEvent, updateCalendarEvent, removeCalendarEvent, logSession } = useStore();
+  const {
+    state,
+    saveWeekPlan,
+    clearWeekPlan,
+    addCalendarEvent,
+    updateCalendarEvent,
+    removeCalendarEvent,
+    saveClassSchedule,
+    removeClassSchedule,
+    logSession,
+  } = useStore();
   const plan = state.weekPlan;
   const [tab, setTab] = useState<'plan' | 'calendar'>(initialTab === 'calendar' ? 'calendar' : 'plan');
   const [editing, setEditing] = useState(!plan);
@@ -300,11 +310,14 @@ export default function Week({
       ) : (
         <CalendarPanel
           events={state.calendar}
+          schedules={state.classSchedules}
           selectedDate={dayKey()}
           onAdd={addCalendarEvent}
           onUpdate={updateCalendarEvent}
           onRemove={removeCalendarEvent}
           onAttend={attendClass}
+          onAddSchedule={saveClassSchedule}
+          onRemoveSchedule={removeClassSchedule}
           onUpcoming={() => setTab('plan')}
         />
       )}

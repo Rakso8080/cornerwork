@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useStore } from '../lib/store';
 import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
@@ -6,7 +6,18 @@ import { makeRecoveryPlan, planMinutes, recommendedPlan } from '../lib/build';
 import { lightenPlan, readiness } from '../lib/readiness';
 import { launch } from '../lib/start';
 import { dayKey, todayLabel } from '../lib/format';
-import { ProgressBar, Ring, SectionHead } from '../components/ui';
+import type { CalendarEvent } from '../types';
+import {
+  calendarEventTitle,
+  classMinutes,
+  classSessionRecord,
+  classWhenLabel,
+  eventStartsAt,
+  nextClassEvent,
+  pendingClassCheckin,
+  xpForClass,
+} from '../lib/classes';
+import { Chip, ProgressBar, Ring, SectionHead } from '../components/ui';
 import {
   IconArrowRight,
   IconBag,
@@ -34,8 +45,9 @@ function greeting() {
 }
 
 export default function Home({ navigate }: { navigate: (path: string) => void }) {
-  const { state, addCheckin } = useStore();
-  const { conversations } = useSocial();
+  const { state, addCheckin, logSession, updateCalendarEvent } = useStore();
+  const social = useSocial();
+  const { conversations } = social;
   const stats = useMemo(() => computeStats(state), [state]);
   const pick = useMemo(() => recommendedPlan(state), [state]);
   const today = dayKey();
@@ -51,6 +63,62 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
 
   const check = (energy: number, soreness: number, stress: number) => {
     addCheckin({ date: today, energy, soreness, stress });
+  };
+
+  const pending = useMemo(() => pendingClassCheckin(state.calendar), [state.calendar]);
+  const next = useMemo(() => nextClassEvent(state.calendar), [state.calendar]);
+  const [classNotice, setClassNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  const shareClass = (event: CalendarEvent, status: 'going' | 'not-going', attended: boolean) => {
+    if (!social.configured || !social.session || event.shared === false) {
+      if (social.configured && social.session && event.shared === false) void social.clearClassPlan(event.id);
+      return;
+    }
+    const start = eventStartsAt(event) ?? new Date();
+    void social.setClassPlan({
+      key: event.id,
+      title: calendarEventTitle(event),
+      kind: event.type === 'gym' ? 'gym' : 'class',
+      startsAt: start.toISOString(),
+      location: event.location,
+      status,
+      attended,
+      reminderMin: event.reminderMin,
+    });
+  };
+
+  const markAttended = (event: CalendarEvent) => {
+    if (event.attendedAt) return;
+    const record = classSessionRecord(event, state.profile.experience);
+    const xp = xpForClass(classMinutes(event));
+    const attendedAt = new Date().toISOString();
+    const calendar = state.calendar.map((entry) =>
+      entry.id === event.id
+        ? { ...entry, attendedAt, rsvp: 'going' as const, xpEarned: xp, sessionId: record.id }
+        : entry,
+    );
+    const before = computeStats(state);
+    const after = computeStats({ ...state, sessions: [record, ...state.sessions], calendar });
+    logSession(record);
+    updateCalendarEvent(event.id, { attendedAt, rsvp: 'going', xpEarned: xp, sessionId: record.id });
+    setClassNotice({
+      tone: 'ok',
+      text:
+        after.level.index > before.level.index
+          ? `Checked in · +${xp} XP · Level up: ${after.level.name}`
+          : `Checked in · +${xp} XP. It counts as a session now.`,
+    });
+    shareClass(event, 'going', true);
+  };
+
+  const dismissClass = (event: CalendarEvent) => {
+    updateCalendarEvent(event.id, { checkinDismissed: true });
+    setClassNotice({ tone: 'ok', text: 'No problem. It stays on the calendar, just without a check-in.' });
+  };
+
+  const answerClass = (event: CalendarEvent, status: 'going' | 'not-going') => {
+    updateCalendarEvent(event.id, { rsvp: status });
+    shareClass(event, status, Boolean(event.attendedAt));
   };
 
   return (
@@ -111,6 +179,60 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
           {ready.label} · {ready.note}
         </p>
       </section>
+
+      {pending ? (
+        <section className="card home-class-card">
+          <span className="eyebrow accent-text">Did you make it?</span>
+          <p className="display home-class-title">{calendarEventTitle(pending)}</p>
+          <p className="small muted">
+            {classWhenLabel(pending)}
+            {pending.location ? ` · ${pending.location}` : ''}
+          </p>
+          <div className="home-class-actions">
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => markAttended(pending)}>
+              I was there · +{xpForClass(classMinutes(pending))} XP
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => dismissClass(pending)}>
+              Not this time
+            </button>
+            <button type="button" className="text-link" onClick={() => navigate('week/calendar')}>
+              My calendar
+            </button>
+          </div>
+          <p className="tiny muted">Checking in adds it to your sessions, streak and XP.</p>
+        </section>
+      ) : next ? (
+        <section className="card home-class-card">
+          <div className="home-class-top">
+            <div>
+              <span className="eyebrow accent-text">
+                {next.type === 'gym' ? 'Next gym' : 'Next class'} · {classWhenLabel(next)}
+              </span>
+              <p className="display home-class-title">{calendarEventTitle(next)}</p>
+              <p className="tiny muted">
+                {[next.location, next.coach ? `Coach ${next.coach}` : ''].filter(Boolean).join(' · ') || 'No place set'}
+              </p>
+            </div>
+            <button type="button" className="text-link" onClick={() => navigate('week/calendar')}>
+              Calendar
+            </button>
+          </div>
+          <div className="chip-wrap mt-12">
+            <Chip active={next.rsvp === 'going'} onClick={() => answerClass(next, 'going')}>
+              I&apos;m going
+            </Chip>
+            <Chip active={next.rsvp === 'not-going'} onClick={() => answerClass(next, 'not-going')}>
+              I&apos;m not coming
+            </Chip>
+          </div>
+        </section>
+      ) : null}
+
+      {classNotice && (
+        <p className={classNotice.tone === 'ok' ? 'notice' : 'form-error'} role="status">
+          {classNotice.text}
+        </p>
+      )}
 
       {latestChat && (
         <section>

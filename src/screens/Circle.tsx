@@ -105,6 +105,8 @@ function notificationText(notification: CircleNotification) {
       return 'Your crew has a session coming up.';
     case 'class_rsvp':
       return `${notification.actorName || 'A friend'} updated a class or gym plan.`;
+    case 'class_reminder':
+      return 'A class you are going to starts soon.';
     default:
       return `${notification.actorName || 'Someone'} sent you a Circle request.`;
   }
@@ -1325,6 +1327,7 @@ function ChatsTab({
         <label className="field chat-search">
           <span>Search messages</span>
           <input
+            className="input"
             value={query}
             maxLength={60}
             placeholder="Search your private chats"

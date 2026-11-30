@@ -13,6 +13,7 @@ import type {
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { launch } from '../lib/start';
+import { dayKey, uid } from '../lib/format';
 import { customPlan, customWorkoutType, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
 import { Chip, Modal, PageHead, SectionHead } from '../components/ui';
 import { downloadEventIcs } from '../lib/ics';
@@ -59,7 +60,7 @@ export default function Crew({
   back: () => void;
 }) {
   const social = useSocial();
-  const { state, saveCustomWorkout } = useStore();
+  const { state, saveCustomWorkout, addCalendarEvent } = useStore();
   const [data, setData] = useState<ConversationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -859,6 +860,28 @@ export default function Crew({
                           onClick={() => downloadEventIcs(event)}
                         >
                           Add to calendar
+                        </button>
+                        <button
+                          type="button"
+                          className="text-link"
+                          onClick={() => {
+                            const start = new Date(event.startsAt);
+                            if (Number.isNaN(start.getTime())) return;
+                            addCalendarEvent({
+                              id: uid('event'),
+                              date: dayKey(start),
+                              title: event.title,
+                              type: 'class',
+                              start: `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`,
+                              duration: 90,
+                              location: event.location,
+                              reminderMin: 60,
+                              shared: true,
+                            });
+                            setMessage({ tone: 'ok', text: 'Added to your calendar. RSVP there to share it with friends.' });
+                          }}
+                        >
+                          My calendar
                         </button>
                         <button
                           type="button"

@@ -72,6 +72,13 @@ function notificationNotice(notification: CircleNotification): InAppNotice | nul
         body: `${notification.actorName || 'A friend'} updated a class or gym plan.`,
         path: 'week/calendar',
       };
+    case 'class_reminder':
+      return {
+        key: notification.id,
+        title: 'Class soon',
+        body: 'A class you said you are going to starts soon. Open the calendar for the time and place.',
+        path: 'week/calendar',
+      };
     case 'digest':
       return {
         key: notification.id,

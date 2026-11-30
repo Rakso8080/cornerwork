@@ -1,5 +1,5 @@
 import type { CalendarEvent, CalendarEventType, ClassKind, FriendClassPlan, Level, SessionRecord } from '../types';
-import { uid } from './format.ts';
+import { addDays, dayKey, startOfWeek, uid } from './format.ts';
 
 export const EVENT_TYPE_LABEL: Record<CalendarEventType, string> = {
   boxing: 'Boxing',
@@ -79,7 +79,7 @@ export function countdownLabel(ms: number): string {
   if (minutes < 60) return `In ${Math.max(1, minutes)} min`;
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  if (hours < 24) return rest ? `In ${hours} h ${rest} min` : `In ${hours} h`;
+  if (hours < 24) return rest ? `In ${hours}h ${rest}m` : `In ${hours}h`;
   const days = Math.round(hours / 24);
   return days === 1 ? 'Tomorrow' : `In ${days} days`;
 }
@@ -124,6 +124,92 @@ export function friendsAt(event: CalendarEvent, friends: FriendClassPlan[]): Fri
     if (Number.isNaN(theirs)) return false;
     return Math.abs(theirs - start.getTime()) <= 20 * 60000;
   });
+}
+
+export function sharesWithFriends(event: Pick<CalendarEvent, 'shared'>): boolean {
+  return event.shared !== false;
+}
+
+/**
+ * The first class you probably went to but never checked in. Only recent ones
+ * are prompted, so an old calendar does not nag.
+ */
+export function pendingClassCheckin(
+  events: CalendarEvent[],
+  now: Date = new Date(),
+  withinHours = 36,
+): CalendarEvent | null {
+  const oldest = now.getTime() - withinHours * 3600 * 1000;
+  const candidates = events
+    .filter((event) => isClassEvent(event) && !event.attendedAt && !event.checkinDismissed && event.rsvp !== 'not-going')
+    .map((event) => ({ event, start: eventStartsAt(event) }))
+    .filter(
+      (entry): entry is { event: CalendarEvent; start: Date } =>
+        entry.start !== null && entry.start.getTime() <= now.getTime() && entry.start.getTime() >= oldest,
+    )
+    .sort((a, b) => b.start.getTime() - a.start.getTime());
+  return candidates[0]?.event ?? null;
+}
+
+export interface AttendanceInsight {
+  attended: number;
+  last30: number;
+  minutes: number;
+  upcoming: number;
+  /** Share of past "I'm going" answers that were checked in, 0–100. */
+  showRate: number | null;
+  topPlace?: string;
+  topCoach?: string;
+  /** Consecutive weeks ending this week (or last week) with at least one class. */
+  streakWeeks: number;
+}
+
+export function attendanceInsight(events: CalendarEvent[], now: Date = new Date()): AttendanceInsight {
+  const classes = events.filter(isClassEvent);
+  const done = classes.filter((event) => {
+    if (!event.attendedAt) return false;
+    const start = eventStartsAt(event);
+    return Boolean(start && start.getTime() <= now.getTime());
+  });
+  const answered = classes.filter((event) => {
+    if (event.rsvp !== 'going') return false;
+    const start = eventStartsAt(event);
+    return Boolean(start && start.getTime() <= now.getTime());
+  });
+  const shownForAnswer = answered.filter((event) => event.attendedAt).length;
+  const monthAgo = now.getTime() - 30 * 86400000;
+  const weeks = new Set(
+    done.map((event) => dayKey(startOfWeek(new Date(`${event.date}T12:00:00`)))),
+  );
+  let cursor = startOfWeek(now);
+  if (!weeks.has(dayKey(cursor))) cursor = addDays(cursor, -7);
+  let streakWeeks = 0;
+  while (weeks.has(dayKey(cursor))) {
+    streakWeeks += 1;
+    cursor = addDays(cursor, -7);
+  }
+  const top = (values: (string | undefined)[]): string | undefined => {
+    const counts = new Map<string, number>();
+    for (const value of values) {
+      const key = value?.trim();
+      if (!key) continue;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0];
+  };
+  return {
+    attended: done.length,
+    last30: done.filter((event) => (eventStartsAt(event)?.getTime() ?? 0) >= monthAgo).length,
+    minutes: done.reduce((total, event) => total + classMinutes(event), 0),
+    upcoming: classes.filter((event) => {
+      const start = eventStartsAt(event);
+      return Boolean(start && start.getTime() > now.getTime()) && event.rsvp === 'going';
+    }).length,
+    showRate: answered.length ? Math.round((shownForAnswer / answered.length) * 100) : null,
+    topPlace: top(done.map((event) => event.location)),
+    topCoach: top(done.map((event) => event.coach)),
+    streakWeeks,
+  };
 }
 
 /**

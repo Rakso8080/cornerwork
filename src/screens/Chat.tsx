@@ -352,6 +352,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const [olderLoading, setOlderLoading] = useState(false);
   const [hasOlder, setHasOlder] = useState(true);
   const [atBottom, setAtBottom] = useState(true);
+  const [unreadAnchorId, setUnreadAnchorId] = useState('');
   const [pactOpen, setPactOpen] = useState(false);
   const [pact, setPact] = useState<WeeklyPact | null>(null);
   const [pactDays, setPactDays] = useState(3);
@@ -436,6 +437,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     setError('');
     setSendError('');
     setHasOlder(true);
+    setUnreadAnchorId('');
     setPact(null);
     setActivityMessage('');
     void load(true);
@@ -525,12 +527,27 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     );
   }, [data, myId]);
 
+  // The divider has to survive the read marker being written: after the next
+  // poll the member's lastReadAt is "now", but this visit should still show
+  // where the new messages began.
+  useEffect(() => {
+    if (!firstUnreadId || unreadAnchorId) return;
+    setUnreadAnchorId(firstUnreadId);
+  }, [firstUnreadId, unreadAnchorId]);
+
+  const unreadCount = useMemo(() => {
+    if (!unreadAnchorId) return 0;
+    const start = messages.findIndex((message) => message.id === unreadAnchorId);
+    if (start < 0) return 0;
+    return messages.slice(start).filter((message) => message.senderId !== myId).length;
+  }, [messages, unreadAnchorId, myId]);
+
   // Open at the first unread message (or the one a search hit asked for) once.
   const jumpedRef = useRef(false);
   useEffect(() => {
     if (jumpedRef.current || !data || !messages.length) return;
     const fromSearch = sessionStorage.getItem('cw.jump');
-    const targetId = fromSearch || firstUnreadId;
+    const targetId = fromSearch || unreadAnchorId || firstUnreadId;
     if (!targetId) {
       jumpedRef.current = true;
       return;
@@ -549,7 +566,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       node.classList.add('chat-mid-flash');
       window.setTimeout(() => node.classList.remove('chat-mid-flash'), 1600);
     }
-  }, [data, messages.length, firstUnreadId]);
+  }, [data, messages.length, firstUnreadId, unreadAnchorId]);
 
   const onScroll = () => {
     const node = scrollRef.current;
@@ -956,7 +973,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         {data?.conversation.myStatus === 'active' && (
           <button
             type="button"
-            className={`icon-btn${pinned ? ' is-muted' : ''}`}
+            className={`icon-btn${pinned ? ' is-active' : ''}`}
             aria-label={pinned ? 'Unpin this chat' : 'Pin this chat'}
             aria-pressed={pinned}
             title={pinned ? 'Unpin chat' : 'Pin chat'}
@@ -1010,6 +1027,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           <label className="field chat-search">
             <span>Search messages</span>
             <input
+              className="input"
               type="search"
               value={searchQuery}
               maxLength={60}
@@ -1136,7 +1154,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                         <span>{dayLabel(message.createdAt)}</span>
                       </div>
                     )}
-                    {message.id === firstUnreadId && (
+                    {message.id === (unreadAnchorId || firstUnreadId) && (
                       <div className="chat-unread">
                         <span>New messages</span>
                       </div>
@@ -1188,8 +1206,13 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
               );
             })}
             {messages.length > 0 && !atBottom && (
-              <button type="button" className="chat-jump" onClick={jumpToLatest}>
-                <IconArrowDown size={14} /> Latest
+              <button
+                type="button"
+                className="chat-jump"
+                aria-label={unreadCount ? `Jump to the latest message, ${unreadCount} new` : 'Jump to the latest message'}
+                onClick={jumpToLatest}
+              >
+                <IconArrowDown size={14} /> Latest{unreadCount ? ` · ${unreadCount} new` : ''}
               </button>
             )}
           </div>

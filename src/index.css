@@ -6797,7 +6797,7 @@ button.history-row:active {
 }
 /* Chat appearance preferences (Profile → Appearance & sound) */
 [data-chat-text="small"] .chat-text {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 [data-chat-text="large"] .chat-text {
   font-size: 16px;
@@ -6913,8 +6913,8 @@ button.history-row:active {
 }
 .conversation-row-wrap .conversation-mute {
   flex: none;
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   border: 0;
 }
 .conversation-markers {
@@ -6949,6 +6949,10 @@ mark {
   }
   .conversation-row {
     min-height: 56px;
+  }
+  .conversation-row-wrap .conversation-mute {
+    min-width: 44px;
+    min-height: 44px;
   }
   .chat-quick-replies button {
     min-height: 32px;
@@ -8159,4 +8163,252 @@ button.lift-row:hover {
   gap: 10px;
   flex-wrap: wrap;
   margin-top: 8px;
+}
+
+/* ── Weekly class schedule and timetable import ───────────────────────────── */
+
+.class-schedule-card {
+  border-color: var(--line-2);
+}
+.class-schedule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.class-schedule-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.class-schedule-days {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.class-day-pill {
+  min-width: 26px;
+  padding: 3px 4px;
+  border-radius: 6px;
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: center;
+  text-transform: uppercase;
+}
+.class-schedule-row .list-main {
+  flex: 1;
+  min-width: 0;
+}
+.class-schedule-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.class-schedule-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.class-weekday-picker {
+  gap: 4px;
+}
+textarea.class-import {
+  min-height: 170px;
+  resize: vertical;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.calendar-repeat-tag {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: middle;
+}
+.friend-class-join {
+  flex-shrink: 0;
+}
+
+/* ── Home: the next class and its check-in ────────────────────────────────── */
+
+.home-class-card {
+  border-color: var(--accent-line);
+}
+.home-class-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.home-class-title {
+  font-size: 24px;
+  line-height: 1.1;
+  margin: 2px 0 4px;
+}
+.home-class-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+/* ── Calendar on a phone ──────────────────────────────────────────────────── */
+
+/* The remove button is an icon-btn (40px min), so its grid track has to match
+   or it spills 12px past the card on every screen. */
+.calendar-event-row {
+  grid-template-columns: 60px minmax(0, 1fr) 40px;
+}
+.calendar-event-remove {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+}
+.calendar-event-main .mini-title {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 430px) {
+  .calendar-event-row {
+    grid-template-columns: 50px minmax(0, 1fr) 40px;
+    gap: 6px;
+  }
+  .calendar-event-time {
+    font-size: 9.5px;
+    letter-spacing: 0;
+  }
+  .calendar-repeat-tag {
+    margin-left: 4px;
+  }
+  .class-schedule-actions {
+    gap: 4px;
+  }
+  .class-day-pill {
+    min-width: 24px;
+    font-size: 8.5px;
+  }
+}
+
+@media (pointer: coarse) {
+  .calendar-event-row {
+    grid-template-columns: 50px minmax(0, 1fr) 44px;
+    gap: 6px;
+  }
+  .calendar-event-remove {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+
+/* Seven weekday pills belong on one row, not six plus an orphan. */
+.class-weekday-picker {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+.class-weekday-picker .chip {
+  min-width: 0;
+  padding: 0 2px;
+  justify-content: center;
+  font-size: 10.5px;
+}
+
+/* Partial timetable imports: readable, wrapped, and quieter than an error. */
+.form-warning {
+  color: #e8a15c;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  margin: -2px 0 8px;
+}
+
+/* Pinned chats read as active, not disabled. */
+.icon-btn.is-active {
+  color: var(--accent);
+  border-color: var(--accent-line);
+}
+
+/* Shared workout/plan cards follow the chat text size too. */
+[data-chat-text="small"] .chat-share-card .mini-title {
+  font-size: 12px;
+}
+[data-chat-text="large"] .chat-share-card .mini-title {
+  font-size: 15px;
+}
+[data-chat-text="small"] .chat-share-card .tiny {
+  font-size: 10.5px;
+}
+[data-chat-text="large"] .chat-share-card .tiny {
+  font-size: 12.5px;
+}
+
+/* Long class names break instead of pushing the row or card sideways. */
+.class-schedule-row .list-main,
+.home-class-title,
+.class-next-title {
+  overflow-wrap: anywhere;
+}
+.home-class-top > div {
+  min-width: 0;
+}
+
+/* Mobile chat: the composer sits in the flex column instead of floating over
+   the message list, so the last bubble and the "Latest" pill are never covered
+   and the composer stays directly above the bottom nav. */
+@media (max-width: 899px) {
+  .page:has(.chat-screen) {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    height: calc(100dvh - 65px - var(--safe-top) - var(--safe-bottom));
+    min-height: 0;
+    padding-bottom: 62px;
+    overflow: hidden;
+  }
+  .page:has(.chat-screen) .chat-screen {
+    flex: 1;
+    height: auto;
+    min-height: 0;
+    overflow: hidden;
+    /* The entrance shift would briefly push the composer under the nav. */
+    animation: none;
+  }
+  .chat-scroll {
+    max-height: none;
+    min-height: 0;
+    padding-bottom: 10px;
+  }
+  .chat-composer-wrap {
+    position: static;
+  }
+}
+
+/* Short viewports (on-screen keyboard): keep the composer and some messages
+   visible by dropping the optional quick links and privacy note. */
+@media (max-width: 899px) and (max-height: 620px) {
+  .chat-screen {
+    gap: 6px;
+  }
+  .chat-quick-links,
+  .chat-privacy {
+    display: none;
+  }
+  .chat-composer-wrap {
+    padding-top: 4px;
+  }
 }

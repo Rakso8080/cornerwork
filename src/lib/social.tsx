@@ -33,6 +33,7 @@ import { readChat, saveChat } from './chatCache';
 import { useStore } from './store';
 import { snapshotForState } from './share';
 import { getOrCreatePushSubscription } from './push';
+import { enqueueClassPlan, readClassOutbox, removeClassPlan } from './classOutbox';
 
 const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim();
 const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim();
@@ -203,6 +204,7 @@ function mapNotification(raw: Record<string, unknown>): CircleNotification {
     'pact',
     'crew_reminder',
     'class_rsvp',
+    'class_reminder',
     'digest',
   ];
   const type = types.includes(raw.type as CircleNotification['type'])
@@ -485,6 +487,7 @@ interface SocialValue {
     location?: string;
     status: ClassRsvp;
     attended: boolean;
+    reminderMin?: number;
   }) => Promise<{ ok: boolean; message: string }>;
   clearClassPlan: (key: string) => Promise<{ ok: boolean; message: string }>;
   loadOwnerReports: () => Promise<OwnerInbox>;
@@ -1565,6 +1568,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       location?: string;
       status: ClassRsvp;
       attended: boolean;
+      reminderMin?: number;
     }) => {
       if (!client || !session) {
         return { ok: false, message: 'Sign in to your Circle to share this with friends.' };
@@ -1577,21 +1581,47 @@ export function SocialProvider({ children }: { children: ReactNode }) {
         p_location: plan.location?.trim() || null,
         p_status: plan.status,
         p_attended: plan.attended,
+        p_reminder_min: plan.reminderMin || null,
       });
       if (rpcError) {
+        if (NETWORK_ERROR.test(rpcError.message)) {
+          enqueueClassPlan({ ...plan, location: plan.location?.trim() || undefined });
+          return { ok: true, message: 'Saved. It shares when you are back online.' };
+        }
         if (/could not find the function|schema cache|does not exist/i.test(rpcError.message)) {
           return { ok: false, message: 'Class sharing needs the latest Circle update on the server.' };
         }
         return { ok: false, message: friendlyError(rpcError) };
       }
+      removeClassPlan(plan.key);
       return { ok: true, message: '' };
     },
     [session],
   );
 
+  // Answers given offline are sent as soon as the connection and session allow.
+  useEffect(() => {
+    if (!client || !session) return;
+    let cancelled = false;
+    const flush = async () => {
+      for (const item of readClassOutbox()) {
+        if (cancelled) return;
+        const result = await setClassPlan(item);
+        if (!result.ok) return;
+      }
+    };
+    void flush();
+    window.addEventListener('online', flush);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', flush);
+    };
+  }, [session, setClassPlan]);
+
   const clearClassPlan = useCallback(
     async (key: string) => {
       if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      removeClassPlan(key);
       const { error: rpcError } = await client.rpc('cw_clear_class_plan', { p_key: key });
       if (rpcError) return { ok: false, message: friendlyError(rpcError) };
       return { ok: true, message: '' };

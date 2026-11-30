@@ -1,6 +1,7 @@
 import type { AppState, LoggedSet, SessionRecord, SessionType } from '../types';
 import { exerciseById, type StrengthCategory } from '../data/strength';
 import { addDays, dayKey, daysBetween, levelFor, sessionMinutes, startOfWeek, xpFor } from './format';
+import { isClassEvent } from './classes';
 
 export interface WeekPoint {
   label: string;
@@ -38,6 +39,11 @@ export interface Stats {
   last30: DayPoint[];
   programDaysDone: number;
   uniqueDays: string[];
+  /** Classes and gym sessions checked in from the calendar. */
+  classesAttended: number;
+  gymSessions: number;
+  /** Consecutive weeks with at least one attended class. */
+  classStreakWeeks: number;
 }
 
 const WEEK_LABEL = (d: Date) =>
@@ -131,6 +137,18 @@ export function computeStats(state: AppState): Stats {
   } as Record<SessionType, number>;
   for (const s of sessions) byType[s.type] = (byType[s.type] ?? 0) + 1;
 
+  const attendedClasses = (state.calendar ?? []).filter((event) => isClassEvent(event) && event.attendedAt);
+  const classWeeks = new Set(
+    attendedClasses.map((event) => dayKey(startOfWeek(new Date(`${event.date}T12:00:00`)))),
+  );
+  let classCursor = startOfWeek();
+  if (!classWeeks.has(dayKey(classCursor))) classCursor = addDays(classCursor, -7);
+  let classStreakWeeks = 0;
+  while (classWeeks.has(dayKey(classCursor))) {
+    classStreakWeeks += 1;
+    classCursor = addDays(classCursor, -7);
+  }
+
   const xp = xpFor(totalMinutes, totalRounds, sessions.length);
   const bestWeekMinutes = Math.max(0, ...weekly.map((w) => w.minutes));
   const prLongestMin = sessions.reduce((n, s) => Math.max(n, minutesOf(s)), 0);
@@ -163,6 +181,9 @@ export function computeStats(state: AppState): Stats {
     last30,
     programDaysDone,
     uniqueDays,
+    classesAttended: attendedClasses.length,
+    gymSessions: attendedClasses.filter((event) => event.type === 'gym').length,
+    classStreakWeeks,
   };
 }
 
@@ -428,6 +449,41 @@ export const ACHIEVEMENTS: Achievement[] = [
     description: 'Complete 10 strength sessions',
     tier: 'Silver',
     earned: (s) => s.byType.strength >= 10,
+  },
+  {
+    id: 'first-class',
+    name: 'First class',
+    description: 'Attend your first class or gym session',
+    tier: 'Bronze',
+    earned: (s) => s.classesAttended >= 1,
+  },
+  {
+    id: 'class-month',
+    name: 'Class month',
+    description: 'Attend a class four weeks in a row',
+    tier: 'Silver',
+    earned: (s) => s.classStreakWeeks >= 4,
+  },
+  {
+    id: 'class-regular',
+    name: 'Class regular',
+    description: 'Attend 12 classes or gym sessions',
+    tier: 'Silver',
+    earned: (s) => s.classesAttended >= 12,
+  },
+  {
+    id: 'gym-rat',
+    name: 'Gym local',
+    description: 'Check in to 12 gym sessions',
+    tier: 'Silver',
+    earned: (s) => s.gymSessions >= 12,
+  },
+  {
+    id: 'class-devoted',
+    name: 'Part of the furniture',
+    description: 'Attend 40 classes or gym sessions',
+    tier: 'Gold',
+    earned: (s) => s.classesAttended >= 40,
   },
   {
     id: 'combo-artist',
