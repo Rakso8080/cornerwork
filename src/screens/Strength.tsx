@@ -12,6 +12,7 @@ import {
 } from '../data/strength';
 import { useStore } from '../lib/store';
 import { lastExerciseSession } from '../lib/stats';
+import { acheAreas, exerciseFitsAches } from '../lib/aches';
 import { relativeDate } from '../lib/format';
 import { makeStrengthPlan, planMinutes } from '../lib/build';
 import { launch } from '../lib/start';
@@ -104,8 +105,22 @@ export default function Strength({
   const [category, setCategory] = useState<StrengthCategory | 'Full body'>(
     (initialCategory && SLUG_TO_CATEGORY[initialCategory]) || 'Full body',
   );
+  const areas = useMemo(() => acheAreas(state.aches), [state.aches]);
   const [exercises, setExercises] = useState<Exercise[]>(() =>
-    buildStrengthWorkout(state.profile.experience, state.profile.equipment, 'Full body', 5),
+    buildStrengthWorkout(
+      state.profile.experience,
+      state.profile.equipment,
+      'Full body',
+      5,
+      (exercise) => exerciseFitsAches(exercise.muscles, areas),
+    ),
+  );
+  const hiddenByAche = useMemo(
+    () =>
+      EXERCISES.filter((exercise) => available(state.profile.equipment, exercise)).filter(
+        (exercise) => !exerciseFitsAches(exercise.muscles, areas),
+      ).length,
+    [areas, state.profile.equipment],
   );
   const [detail, setDetail] = useState<Exercise | null>(null);
   const [equipmentOpen, setEquipmentOpen] = useState(false);
@@ -114,7 +129,11 @@ export default function Strength({
   const [view, setView] = useState<'Build' | 'Library'>('Build');
 
   const regenerate = (nextLevel = level, nextEquipment = equipment, nextCategory = category) => {
-    setExercises(buildStrengthWorkout(nextLevel, nextEquipment, nextCategory, 5));
+    setExercises(
+      buildStrengthWorkout(nextLevel, nextEquipment, nextCategory, 5, (exercise) =>
+        exerciseFitsAches(exercise.muscles, areas),
+      ),
+    );
   };
 
   const toggleEquipment = (eq: Equipment) => {
@@ -130,7 +149,9 @@ export default function Strength({
   };
 
   const swap = (index: number) => {
-    const pool = strengthPool(level, equipment).filter((e) => !exercises.some((x) => x.id === e.id));
+    const pool = strengthPool(level, equipment).filter(
+      (e) => !exercises.some((x) => x.id === e.id) && exerciseFitsAches(e.muscles, areas),
+    );
     if (!pool.length) return;
     const replacement = pool[Math.floor(Math.random() * pool.length)];
     setExercises((list) => list.map((e, i) => (i === index ? replacement : e)));
@@ -163,6 +184,7 @@ export default function Strength({
   const library = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return EXERCISES.filter((exercise) => available(equipment, exercise))
+      .filter((exercise) => exerciseFitsAches(exercise.muscles, areas))
       .filter((exercise) => libraryCategory === 'All' || exercise.category === libraryCategory)
       .filter((exercise) => {
         if (!needle) return true;
@@ -173,7 +195,7 @@ export default function Strength({
         );
       })
       .slice(0, 80);
-  }, [equipment, libraryCategory, query]);
+  }, [equipment, libraryCategory, query, areas]);
 
   const start = () => {
     const plan = makeStrengthPlan(exercises, level, category === 'Full body' ? 'Full body strength' : `${category} strength`);
@@ -190,6 +212,13 @@ export default function Strength({
       />
 
       <Segmented options={['Build', 'Library'] as const} value={view} onChange={setView} />
+
+      {areas.length > 0 && (
+        <p className="notice">
+          Sparing your {areas.join(' and ')} today — {hiddenByAche} exercises are hidden while the niggle settles.
+          Update it in Profile → Body.
+        </p>
+      )}
 
       {view === 'Build' && (
         <>

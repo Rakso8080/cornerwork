@@ -33,6 +33,20 @@ export const IconGlove = (p: IconProps) => (
   </svg>
 );
 
+export const IconPin = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M9 3.5h6l-1 5.4 3 3.1v1.5H7v-1.5l3-3.1L9 3.5Z" />
+    <path d="M12 13.5V20.5" />
+  </svg>
+);
+
+export const IconArrowDown = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M12 4.5v14.5" />
+    <path d="m5.5 12.5 6.5 6.5 6.5-6.5" />
+  </svg>
+);
+
 export const IconCalendar = (p: IconProps) => (
   <svg {...base(p)}>
     <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />

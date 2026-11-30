@@ -1,39 +1,17 @@
 import { useMemo, useState } from 'react';
-import type { CalendarEvent, CalendarEventType, Level, WeekGoal } from '../types';
+import type { CalendarEvent, Level, WeekGoal } from '../types';
 import { useStore } from '../lib/store';
 import { buildWeekSession, defaultTrainingDays, generateWeekPlan, goalFromProfile, todayWeekday, WEEKDAY_LABELS, WEEK_GOALS, weekTotals } from '../lib/week';
 import { launch } from '../lib/start';
+import { classMinutes, classSessionRecord, calendarEventTitle, xpForClass } from '../lib/classes';
+import { computeStats } from '../lib/stats';
 import { addDays, dayKey, startOfWeek, uid } from '../lib/format';
-import { Chip, Modal, PageHead, SectionHead } from '../components/ui';
-import { IconArrowRight, IconCalendar, IconCheck, IconPlay, IconPlus, IconTimer, IconTrash } from '../components/Icons';
+import { Chip, PageHead, SectionHead } from '../components/ui';
+import { IconArrowRight, IconCalendar, IconCheck, IconPlay, IconTimer } from '../components/Icons';
+import CalendarPanel from './CalendarPanel';
 
 const LEVELS: Level[] = ['Beginner', 'Intermediate', 'Advanced'];
 const LENGTHS = [20, 30, 45, 60];
-
-const TYPE_LABEL: Record<Exclude<CalendarEventType, 'other'> | 'other', string> = {
-  boxing: 'Boxing',
-  gym: 'Gym',
-  class: 'Class',
-  cardio: 'Cardio',
-  other: 'Other',
-};
-
-const EVENT_TYPES: { value: CalendarEventType; label: string; hint: string }[] = [
-  { value: 'class', label: 'Boxing class', hint: 'Coach-led session' },
-  { value: 'gym', label: 'Gym', hint: 'Strength or conditioning' },
-  { value: 'boxing', label: 'Boxing', hint: 'Bag, pads or sparring' },
-  { value: 'cardio', label: 'Run / cardio', hint: 'Roadwork or intervals' },
-  { value: 'other', label: 'Other', hint: 'Anything else' },
-];
-
-interface EventDraft {
-  date: string;
-  title: string;
-  type: CalendarEventType;
-  start: string;
-  duration: number;
-  note: string;
-}
 
 function timeLabel(start?: string): string {
   if (!start) return 'All day';
@@ -47,10 +25,6 @@ function dateFromKey(key: string): Date {
   return new Date(`${key}T12:00:00`);
 }
 
-function eventTitle(event: CalendarEvent): string {
-  return event.title || TYPE_LABEL[event.type];
-}
-
 export default function Week({
   navigate,
   back,
@@ -60,7 +34,7 @@ export default function Week({
   back: () => void;
   initialTab?: string;
 }) {
-  const { state, saveWeekPlan, clearWeekPlan, addCalendarEvent, removeCalendarEvent } = useStore();
+  const { state, saveWeekPlan, clearWeekPlan, addCalendarEvent, updateCalendarEvent, removeCalendarEvent, logSession } = useStore();
   const plan = state.weekPlan;
   const [tab, setTab] = useState<'plan' | 'calendar'>(initialTab === 'calendar' ? 'calendar' : 'plan');
   const [editing, setEditing] = useState(!plan);
@@ -82,6 +56,24 @@ export default function Week({
     });
     return map;
   }, [state.calendar]);
+
+  /** Checking in turns the class into a real session, so XP, streak and Progress all follow. */
+  const attendClass = (event: CalendarEvent): { xp: number; levelUp: string | null } => {
+    if (event.attendedAt) return { xp: event.xpEarned ?? 0, levelUp: null };
+    const record = classSessionRecord(event, state.profile.experience);
+    const xp = xpForClass(classMinutes(event));
+    const attendedAt = new Date().toISOString();
+    const calendar = state.calendar.map((entry) =>
+      entry.id === event.id
+        ? { ...entry, attendedAt, rsvp: 'going' as const, xpEarned: xp, sessionId: record.id }
+        : entry,
+    );
+    const before = computeStats(state);
+    const after = computeStats({ ...state, sessions: [record, ...state.sessions], calendar });
+    logSession(record);
+    updateCalendarEvent(event.id, { attendedAt, rsvp: 'going', xpEarned: xp, sessionId: record.id });
+    return { xp, levelUp: after.level.index > before.level.index ? after.level.name : null };
+  };
 
   const toggleDay = (day: number) => {
     setDays((current) =>
@@ -270,7 +262,7 @@ export default function Week({
                             <IconCalendar size={12} /> Also:{' '}
                             {events
                               .slice(0, 2)
-                              .map((event) => `${eventTitle(event)}${event.start ? ` ${timeLabel(event.start)}` : ''}`)
+                              .map((event) => `${calendarEventTitle(event)}${event.start ? ` ${timeLabel(event.start)}` : ''}`)
                               .join(' · ')}
                           </p>
                         )}
@@ -307,327 +299,15 @@ export default function Week({
         </>
       ) : (
         <CalendarPanel
+          events={state.calendar}
           selectedDate={dayKey()}
-          eventsByDate={eventsByDate}
-          onAdd={(event) => addCalendarEvent(event)}
-          onRemove={(id) => removeCalendarEvent(id)}
+          onAdd={addCalendarEvent}
+          onUpdate={updateCalendarEvent}
+          onRemove={removeCalendarEvent}
+          onAttend={attendClass}
           onUpcoming={() => setTab('plan')}
         />
       )}
     </div>
-  );
-}
-
-function CalendarPanel({
-  selectedDate: initialSelected,
-  eventsByDate,
-  onAdd,
-  onRemove,
-  onUpcoming,
-}: {
-  selectedDate: string;
-  eventsByDate: Map<string, CalendarEvent[]>;
-  onAdd: (event: CalendarEvent) => void;
-  onRemove: (id: string) => void;
-  onUpcoming: () => void;
-}) {
-  const now = new Date();
-  const [month, setMonth] = useState(() => new Date(now.getFullYear(), now.getMonth(), 1));
-  const [selected, setSelected] = useState(initialSelected);
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState<EventDraft>(() => ({
-    date: initialSelected,
-    title: '',
-    type: 'class',
-    start: '18:00',
-    duration: 60,
-    note: '',
-  }));
-
-  const gridStart = startOfWeek(new Date(month.getFullYear(), month.getMonth(), 1));
-  const cells = Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
-  const selectedEvents = [...(eventsByDate.get(selected) ?? [])].sort((a, b) =>
-    (a.start ?? '00:00').localeCompare(b.start ?? '00:00'),
-  );
-  const todayKey = dayKey();
-  const upcoming = useMemo(() => {
-    const start = dayKey();
-    return Array.from(eventsByDate.entries())
-      .filter(([date, events]) => date >= start && events.length)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .flatMap(([date, events]) => events.map((event) => ({ date, event })))
-      .slice(0, 6);
-  }, [eventsByDate]);
-
-  const openAdd = () => {
-    setDraft({
-      date: selected,
-      title: '',
-      type: 'class',
-      start: '18:00',
-      duration: 60,
-      note: '',
-    });
-    setOpen(true);
-  };
-
-  const save = () => {
-    if (!draft.date) return;
-    const label = EVENT_TYPES.find((t) => t.value === draft.type)?.label ?? 'Training';
-    const title = draft.title.trim() || label;
-    onAdd({
-      id: uid('event'),
-      date: draft.date,
-      title,
-      type: draft.type,
-      start: draft.start || undefined,
-      duration: Number(draft.duration) || undefined,
-      note: draft.note.trim() || undefined,
-    });
-    setSelected(draft.date);
-    const savedDate = dateFromKey(draft.date);
-    setMonth(new Date(savedDate.getFullYear(), savedDate.getMonth(), 1));
-    setOpen(false);
-  };
-
-  return (
-    <>
-      <section className="card calendar-card">
-        <div className="calendar-head">
-          <button
-            type="button"
-            className="calendar-nav"
-            aria-label="Previous month"
-            onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
-          >
-            ‹
-          </button>
-          <div>
-            <span className="eyebrow">Training calendar</span>
-            <h3 className="display calendar-month">
-              {month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
-            </h3>
-          </div>
-          <button
-            type="button"
-            className="calendar-nav"
-            aria-label="Next month"
-            onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
-          >
-            ›
-          </button>
-        </div>
-
-        <div className="calendar-weekdays" aria-hidden>
-          {WEEKDAY_LABELS.map((label) => (
-            <span key={label}>{label.slice(0, 1)}</span>
-          ))}
-        </div>
-        <div className="calendar-grid">
-          {cells.map((cell) => {
-            const key = dayKey(cell);
-            const events = eventsByDate.get(key) ?? [];
-            const outside = cell.getMonth() !== month.getMonth();
-            return (
-              <button
-                key={key}
-                type="button"
-                className={`calendar-cell${outside ? ' is-out' : ''}${key === selected ? ' is-selected' : ''}${key === todayKey ? ' is-today' : ''}`}
-                onClick={() => setSelected(key)}
-                aria-label={`${cell.toDateString()}${events.length ? `, ${events.length} events` : ''}`}
-              >
-                <span>{cell.getDate()}</span>
-                <span className="calendar-dots" aria-hidden>
-                  {events.slice(0, 3).map((event) => (
-                    <span key={event.id} className={`calendar-dot is-${event.type}`} />
-                  ))}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="calendar-actions">
-          <button
-            type="button"
-            className="text-link"
-            onClick={() => {
-              const current = new Date();
-              setMonth(new Date(current.getFullYear(), current.getMonth(), 1));
-              setSelected(dayKey(current));
-            }}
-          >
-            Today
-          </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={openAdd}>
-            <IconPlus size={14} /> Add event
-          </button>
-        </div>
-      </section>
-
-      <section className="card calendar-day-card">
-        <div className="calendar-day-head">
-          <div>
-            <span className="eyebrow">{dateFromKey(selected).toLocaleDateString(undefined, { weekday: 'long' })}</span>
-            <h3 className="display calendar-day-title">
-              {dateFromKey(selected).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}
-            </h3>
-          </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={openAdd}>
-            <IconPlus size={14} /> Add
-          </button>
-        </div>
-
-        {selectedEvents.length ? (
-          <div className="calendar-events">
-            {selectedEvents.map((event) => (
-              <div key={event.id} className={`calendar-event is-${event.type}`}>
-                <span className="calendar-event-time">{timeLabel(event.start)}</span>
-                <span className="calendar-event-main">
-                  <span className="mini-title">{eventTitle(event)}</span>
-                  <span className="tiny muted block">
-                    {TYPE_LABEL[event.type]}
-                    {event.duration ? ` · ${event.duration} min` : ''}
-                    {event.note ? ` · ${event.note}` : ''}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  className="icon-btn calendar-event-remove"
-                  aria-label={`Remove ${eventTitle(event)}`}
-                  onClick={() => onRemove(event.id)}
-                >
-                  <IconTrash size={15} />
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="small muted calendar-empty">
-            Nothing on this day. Add a class, a gym session, roadwork or anything else that shapes your week.
-          </p>
-        )}
-      </section>
-
-      {upcoming.length > 0 && (
-        <section className="card">
-          <SectionHead title="Coming up" />
-          <div className="stack">
-            {upcoming.map(({ date, event }) => (
-              <button
-                key={event.id}
-                type="button"
-                className="list-card calendar-upcoming"
-                onClick={() => {
-                  setSelected(date);
-                  setMonth(new Date(dateFromKey(date).getFullYear(), dateFromKey(date).getMonth(), 1));
-                }}
-              >
-                <span className="calendar-upcoming-date">
-                  <span className="display">{dateFromKey(date).getDate()}</span>
-                  <span className="tiny muted">{dateFromKey(date).toLocaleDateString(undefined, { month: 'short' })}</span>
-                </span>
-                <span className="list-main">
-                  <span className="mini-title">{eventTitle(event)}</span>
-                  <span className="tiny muted block">
-                    {timeLabel(event.start)}
-                    {event.duration ? ` · ${event.duration} min` : ''}
-                  </span>
-                </span>
-                <IconArrowRight size={15} />
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <button type="button" className="card week-calendar-link" onClick={onUpcoming}>
-        <span className="week-calendar-link-icon">
-          <IconCalendar size={18} />
-        </span>
-        <span className="list-main">
-          <span className="mini-title">Back to the week plan</span>
-          <span className="tiny muted block">Match your training days around the classes that are already fixed.</span>
-        </span>
-        <IconArrowRight size={16} />
-      </button>
-
-      <Modal
-        open={open}
-        onClose={() => setOpen(false)}
-        title="Add to calendar"
-        footer={
-          <button type="button" className="btn btn-primary btn-block" onClick={save}>
-            Save event
-          </button>
-        }
-      >
-        <div className="calendar-form">
-          <span className="field-label">What is it?</span>
-          <div className="chip-wrap">
-            {EVENT_TYPES.map((option) => (
-              <Chip key={option.value} active={draft.type === option.value} onClick={() => setDraft({ ...draft, type: option.value })}>
-                {option.label}
-              </Chip>
-            ))}
-          </div>
-          <p className="tiny muted">{EVENT_TYPES.find((option) => option.value === draft.type)?.hint}</p>
-          <label className="field">
-            <span className="eyebrow">Title</span>
-            <input
-              className="input"
-              value={draft.title}
-              placeholder={EVENT_TYPES.find((t) => t.value === draft.type)?.label}
-              onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-            />
-          </label>
-          <div className="calendar-form-row">
-            <label className="field">
-              <span className="eyebrow">Date</span>
-              <input
-                className="input"
-                type="date"
-                value={draft.date}
-                onChange={(e) => setDraft({ ...draft, date: e.target.value })}
-              />
-            </label>
-            <label className="field">
-              <span className="eyebrow">Start</span>
-              <input
-                className="input"
-                type="time"
-                value={draft.start}
-                onChange={(e) => setDraft({ ...draft, start: e.target.value })}
-              />
-            </label>
-          </div>
-          <div className="calendar-form-row">
-            <label className="field">
-              <span className="eyebrow">Minutes</span>
-              <input
-                className="input"
-                type="number"
-                min={0}
-                max={300}
-                value={draft.duration}
-                onChange={(e) => setDraft({ ...draft, duration: Number(e.target.value) })}
-              />
-            </label>
-            <label className="field">
-              <span className="eyebrow">Note</span>
-              <input
-                className="input"
-                value={draft.note}
-                placeholder="Coach, gym, location…"
-                onChange={(e) => setDraft({ ...draft, note: e.target.value })}
-              />
-            </label>
-          </div>
-          <p className="tiny muted">
-            Calendar entries stay on this device. They are for your planning only — they are not workouts until you
-            start one.
-          </p>
-        </div>
-      </Modal>
-    </>
   );
 }

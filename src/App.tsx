@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import Layout from './components/Layout';
 import { useRoute } from './lib/router';
 import { coachAudio } from './lib/audio';
@@ -7,29 +7,43 @@ import { getActivePlan } from './lib/plan';
 import Onboarding from './screens/Onboarding';
 import Home from './screens/Home';
 import Train from './screens/Train';
-import BoxingSetup from './screens/BoxingSetup';
-import Combos from './screens/Combos';
-import Strength from './screens/Strength';
-import Conditioning from './screens/Conditioning';
-import Techniques from './screens/Techniques';
-import TechniqueDetail from './screens/TechniqueDetail';
-import Programs from './screens/Programs';
-import ProgramDetail from './screens/ProgramDetail';
-import Progress from './screens/Progress';
-import Profile from './screens/Profile';
 import Session from './screens/Session';
-import Circle, { isCircleTab } from './screens/Circle';
-import Chat from './screens/Chat';
-import Crew from './screens/Crew';
-import CustomWorkouts from './screens/CustomWorkouts';
-import ImportPlan from './screens/ImportPlan';
-import Find from './screens/Find';
-import Basics from './screens/Basics';
-import Footwork from './screens/Footwork';
-import Week from './screens/Week';
+
+// Screens away from the first run are split so the start bundle stays small.
+const BoxingSetup = lazy(() => import('./screens/BoxingSetup'));
+const Combos = lazy(() => import('./screens/Combos'));
+const Strength = lazy(() => import('./screens/Strength'));
+const Conditioning = lazy(() => import('./screens/Conditioning'));
+const Techniques = lazy(() => import('./screens/Techniques'));
+const TechniqueDetail = lazy(() => import('./screens/TechniqueDetail'));
+const Programs = lazy(() => import('./screens/Programs'));
+const ProgramDetail = lazy(() => import('./screens/ProgramDetail'));
+const Progress = lazy(() => import('./screens/Progress'));
+const Profile = lazy(() => import('./screens/Profile'));
+const Circle = lazy(() => import('./screens/Circle'));
+const Chat = lazy(() => import('./screens/Chat'));
+const Crew = lazy(() => import('./screens/Crew'));
+const CustomWorkouts = lazy(() => import('./screens/CustomWorkouts'));
+const ImportPlan = lazy(() => import('./screens/ImportPlan'));
+const Find = lazy(() => import('./screens/Find'));
+const Basics = lazy(() => import('./screens/Basics'));
+const Footwork = lazy(() => import('./screens/Footwork'));
+const Week = lazy(() => import('./screens/Week'));
 
 // The pose runtime is heavy and only needed when the camera is opened.
 const CameraCoach = lazy(() => import('./screens/CameraCoach'));
+
+const CIRCLE_TABS = ['friends', 'chats', 'crews'];
+function isCircleTab(value: string | undefined): boolean {
+  return Boolean(value && CIRCLE_TABS.includes(value));
+}
+
+const screenFallback = (
+  <div className="boot-screen">
+    <span className="camera-spinner" aria-hidden />
+    <p className="small muted">Loading…</p>
+  </div>
+);
 
 export default function App() {
   const { state } = useStore();
@@ -38,6 +52,15 @@ export default function App() {
   useEffect(() => {
     coachAudio.configure(state.settings);
   }, [state.settings]);
+
+  // Opens on the screen the user chose, but only for a fresh start with no link.
+  const startApplied = useRef(false);
+  useEffect(() => {
+    if (startApplied.current) return;
+    startApplied.current = true;
+    if (!window.location.hash && (state.settings.startScreen ?? 'home') === 'train') navigate('train');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!state.onboarded) document.documentElement.dataset.theme = 'dark';
@@ -98,7 +121,8 @@ export default function App() {
       case 'circle': {
         // #/circle/chats | #/circle/crews select a tab; anything else in that
         // slot is a friend or crew code from an invite link.
-        const tab = isCircleTab(location.param) ? location.param : 'friends';
+        const param = location.param;
+        const tab = param === 'friends' || param === 'chats' || param === 'crews' ? param : 'friends';
         return (
           <Circle
             navigate={navigate}
@@ -124,7 +148,7 @@ export default function App() {
 
   return (
     <Layout location={location} navigate={navigate}>
-      {screen}
+      <Suspense fallback={screenFallback}>{screen}</Suspense>
     </Layout>
   );
 }

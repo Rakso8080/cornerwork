@@ -14,11 +14,12 @@ import type {
 import { useStore } from '../lib/store';
 import { circleInviteLink, extractFriendCode, socialConfigured, useSocial, type AlertResult } from '../lib/social';
 import { decodeSnapshot } from '../lib/share';
-import { relativeDate, uid } from '../lib/format';
-import { Modal, PageHead, SectionHead } from '../components/ui';
+import { lastSeenLabel, relativeDate, uid } from '../lib/format';
+import { HighlightedText, Modal, PageHead, SectionHead } from '../components/ui';
 import {
   IconArrowRight,
   IconBell,
+  IconPin,
   IconCheck,
   IconGlove,
   IconPlus,
@@ -102,15 +103,20 @@ function notificationText(notification: CircleNotification) {
       return 'Alerts were held during quiet hours. Here is your morning summary.';
     case 'crew_reminder':
       return 'Your crew has a session coming up.';
+    case 'class_rsvp':
+      return `${notification.actorName || 'A friend'} updated a class or gym plan.`;
     default:
       return `${notification.actorName || 'Someone'} sent you a Circle request.`;
   }
 }
 
-function conversationPreview(conversation: ConversationSummary) {
-  if (!conversation.lastMessage) return conversation.kind === 'crew' ? 'No messages yet' : 'Say hello';
-  const prefix = conversation.lastMessage.senderName ? `${conversation.lastMessage.senderName}: ` : '';
-  return `${prefix}${conversation.lastMessage.body}`;
+function conversationPreview(conversation: ConversationSummary, myId?: string) {
+  const last = conversation.lastMessage;
+  if (!last) return conversation.kind === 'crew' ? 'No messages yet' : 'Say hello';
+  const myName = conversation.members.find((member) => member.id === myId)?.name;
+  const prefix =
+    myName && last.senderName === myName ? 'You: ' : last.senderName ? `${last.senderName}: ` : '';
+  return `${prefix}${last.body}`;
 }
 
 export default function Circle({
@@ -1247,10 +1253,30 @@ function ChatsTab({
   onOpenCrews: () => void;
 }) {
   const social = useSocial();
+  const { state } = useStore();
+  const pinnedChats = state.pinnedChats ?? [];
+  const [muteBusyId, setMuteBusyId] = useState('');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<MessageSearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
+
+  const ordered = useMemo(() => {
+    if (!pinnedChats.length) return conversations;
+    const rank = (chatId: string) => {
+      const index = pinnedChats.indexOf(chatId);
+      return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+    };
+    return [...conversations].sort((a, b) => rank(a.id) - rank(b.id));
+  }, [conversations, pinnedChats]);
+
+  const toggleMute = async (conversation: ConversationSummary) => {
+    if (muteBusyId) return;
+    setMuteBusyId(conversation.id);
+    await social.setConversationMuted(conversation.id, !conversation.muted);
+    setMuteBusyId('');
+  };
+
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -1317,11 +1343,16 @@ function ChatsTab({
                 type="button"
                 className="conversation-row"
                 key={hit.id}
-                onClick={() => onOpen(hit.conversationId)}
+                onClick={() => {
+                  sessionStorage.setItem('cw.jump', hit.id);
+                  onOpen(hit.conversationId);
+                }}
               >
                 <span className="list-main">
                   <span className="mini-title">{hit.senderName}</span>
-                  <span className="tiny muted block conversation-preview">{hit.body}</span>
+                                      <span className="tiny muted block conversation-preview">
+                      <HighlightedText text={hit.body} query={query} />
+                    </span>
                 </span>
                 <span className="tiny muted conversation-time">{relativeDate(hit.createdAt)}</span>
               </button>
@@ -1339,34 +1370,78 @@ function ChatsTab({
           </div>
         ) : (
           <div className="conversation-list">
-            {conversations.map((conversation) => (
-              <button type="button" className="conversation-row" key={conversation.id} onClick={() => onOpen(conversation.id)}>
-                {(() => {
-                  const peer = conversation.members.find((member) => member.id !== myId) ?? conversation.members[0];
-                  const online = conversation.members.some(
-                    (member) => member.id !== myId && member.status === 'active' && social.isOnline(member.id),
-                  );
-                  return (
+            {ordered.map((conversation) => {
+              const peer =
+                conversation.members.find((member) => member.id !== myId) ?? conversation.members[0];
+              const online = conversation.members.some(
+                (member) => member.id !== myId && member.status === 'active' && social.isOnline(member.id),
+              );
+              const lastSeen = online ? '' : lastSeenLabel(peer?.lastReadAt);
+              const isPinned = pinnedChats.includes(conversation.id);
+              return (
+                <div className="conversation-row-wrap" key={conversation.id}>
+                  <div
+                    className="conversation-row"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onOpen(conversation.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        onOpen(conversation.id);
+                      }
+                    }}
+                  >
                     <span className="conversation-avatar">
                       {peer?.avatar ? <img src={peer.avatar} alt="" /> : initials(conversation.title) || '?'}
                       {online && (
                         <span className="online-dot is-on conversation-online" role="img" aria-label="Online" />
                       )}
                     </span>
-                  );
-                })()}
-                <span className="list-main">
-                  <span className="conversation-title-row">
-                    <span className="mini-title">{conversation.title}</span>
-                    {conversation.unread > 0 && <span className="notify-dot conversation-dot">{conversation.unread > 9 ? '9+' : conversation.unread}</span>}
-                  </span>
-                  <span className="tiny muted block conversation-preview">{conversationPreview(conversation)}</span>
-                </span>
-                <span className="tiny muted conversation-time">
-                  {relativeDate(conversation.updatedAt)}
-                </span>
-              </button>
-            ))}
+                    <span className="list-main">
+                      <span className="conversation-title-row">
+                        <span className="mini-title">{conversation.title}</span>
+                        {isPinned && (
+                          <span className="conversation-markers" title="Pinned">
+                            <IconPin size={12} />
+                          </span>
+                        )}
+                        {conversation.muted && (
+                          <span className="conversation-markers is-muted" title="Muted">
+                            <IconBell size={12} />
+                          </span>
+                        )}
+                        {conversation.unread > 0 && (
+                          <span className="notify-dot conversation-dot">
+                            {conversation.unread > 9 ? '9+' : conversation.unread}
+                          </span>
+                        )}
+                      </span>
+                      <span className="tiny muted block conversation-preview">
+                        {conversationPreview(conversation, myId)}
+                      </span>
+                      {lastSeen && <span className="tiny muted block">{lastSeen}</span>}
+                    </span>
+                    <span className="tiny muted conversation-time">{relativeDate(conversation.updatedAt)}</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="icon-btn conversation-mute"
+                    aria-label={
+                      conversation.muted
+                        ? `Turn alerts back on for ${conversation.title}`
+                        : `Mute ${conversation.title}`
+                    }
+                    aria-pressed={conversation.muted}
+                    title={conversation.muted ? 'Alerts muted' : 'Mute alerts'}
+                    disabled={muteBusyId === conversation.id}
+                    onClick={() => void toggleMute(conversation)}
+                  >
+                    <IconBell size={16} />
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </section>

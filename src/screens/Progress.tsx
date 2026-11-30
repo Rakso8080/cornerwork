@@ -55,6 +55,51 @@ export default function Progress({
 }) {
   const { state, setGoals, update } = useStore();
   const stats = useMemo(() => computeStats(state), [state]);
+  const [recapStatus, setRecapStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const weekRecap = useMemo(() => {
+    const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const week = state.sessions.filter((session) => new Date(session.startedAt).getTime() >= since);
+    return {
+      sessions: week.length,
+      minutes: Math.round(week.reduce((sum, session) => sum + session.durationSec, 0) / 60),
+      rounds: week.reduce((sum, session) => sum + session.rounds, 0),
+    };
+  }, [state.sessions]);
+
+  const recapText = [
+    `Last 7 days: ${weekRecap.sessions} sessions · ${weekRecap.minutes} min · ${weekRecap.rounds} rounds`,
+    `Goal: ${state.goals.weeklyDays} days and ${state.goals.weeklyMinutes} min a week`,
+    `Level ${stats.level.index} · ${stats.count} sessions logged`,
+  ].join('\n');
+
+  const copyRecap = async () => {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(recapText);
+      copied = true;
+    } catch {
+      copied = false;
+    }
+    if (!copied) {
+      // Some browsers block the async clipboard without a fresh user gesture;
+      // the old selection-based copy still goes through.
+      try {
+        const area = document.createElement('textarea');
+        area.value = recapText;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.top = '-1000px';
+        document.body.appendChild(area);
+        area.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(area);
+      } catch {
+        copied = false;
+      }
+    }
+    setRecapStatus(copied ? 'copied' : 'failed');
+    window.setTimeout(() => setRecapStatus('idle'), 4000);
+  };
   const [showAll, setShowAll] = useState(false);
   const [detail, setDetail] = useState<SessionRecord | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
@@ -157,6 +202,42 @@ export default function Progress({
             </span>
           )}
         </div>
+      </section>
+
+      <section className="card">
+        <SectionHead title="Last 7 days" action="Copy summary" onAction={() => void copyRecap()} />
+        <div className="insight-row">
+          <span>
+            <strong>{weekRecap.sessions}</strong> sessions
+          </span>
+          <span>
+            <strong>{weekRecap.minutes}</strong> min
+          </span>
+          <span>
+            <strong>{weekRecap.rounds}</strong> rounds
+          </span>
+        </div>
+        <p className="tiny muted">
+          Weekly goal: {state.goals.weeklyDays} days and {state.goals.weeklyMinutes} min.{' '}
+          {weekRecap.sessions === 0 ? 'Nothing logged yet this week — one short session still counts.' : 'Keep the sessions steady rather than long.'}
+        </p>
+        {recapStatus === 'copied' && (
+          <p className="tiny accent-text" role="status">
+            Summary copied to the clipboard.
+          </p>
+        )}
+        {recapStatus === 'failed' && (
+          <div role="status">
+            <p className="tiny muted">Copying was blocked by the browser. Select the text below and copy it.</p>
+            <textarea
+              className="input mt-12"
+              readOnly
+              rows={3}
+              value={recapText}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </div>
+        )}
       </section>
 
       <div className="stat-grid">

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ParsedBlock, ParsedWorkout } from '../lib/parse-plan';
-import { parsePlanText, parsedToWorkout, planTypeFor } from '../lib/parse-plan';
+import { mergeParsedWorkouts, parsePlanText, parsedToWorkout, planTypeFor } from '../lib/parse-plan';
 import { aiConfigured, generatePlan, getAiSettings } from '../lib/ai';
 import { useStore } from '../lib/store';
 import { MAX_BLOCKS, MAX_ROUNDS, MIN_BLOCK_SEC, MIN_ROUNDS, customPlan } from '../lib/custom';
@@ -54,7 +54,7 @@ export default function ImportPlan({
       setError('No exercises found. Put one exercise per line, like “Bench press 4x6”.');
       return;
     }
-    setWorkouts(parsed);
+    setWorkouts(mergeParsedWorkouts(parsed));
   };
 
   const writeWithAi = async () => {
@@ -73,7 +73,7 @@ export default function ImportPlan({
         limitations: state.profile.limitations,
         minutes: state.profile.duration,
       });
-      setWorkouts(parsed);
+      setWorkouts(mergeParsedWorkouts(parsed));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The AI request failed.');
     } finally {

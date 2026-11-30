@@ -3,6 +3,7 @@ import { useStore } from '../lib/store';
 import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
 import { makeRecoveryPlan, planMinutes, recommendedPlan } from '../lib/build';
+import { lightenPlan, readiness } from '../lib/readiness';
 import { launch } from '../lib/start';
 import { dayKey, todayLabel } from '../lib/format';
 import { ProgressBar, Ring, SectionHead } from '../components/ui';
@@ -40,6 +41,7 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
   const today = dayKey();
   const checkin = state.checkins.find((c) => c.date === today);
   const minutes = planMinutes(pick.plan);
+  const ready = readiness(state);
   const firstName = state.profile.name?.trim();
   const unreadChats = conversations.filter((conversation) => conversation.unread > 0);
   const messageUnread = unreadChats.reduce((total, conversation) => total + conversation.unread, 0);
@@ -91,11 +93,23 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
           <button type="button" className="btn btn-primary btn-lg" onClick={() => launch(pick.plan, navigate)}>
             <IconPlay size={16} /> Start workout
           </button>
+          {ready.tone === 'steady' && ready.hasCheckin && (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => launch(lightenPlan(pick.plan), navigate)}
+            >
+              Start lighter
+            </button>
+          )}
           <button type="button" className="btn btn-ghost" onClick={() => navigate('train')}>
             Change
           </button>
         </div>
         <p className="hero-why">{pick.reason}</p>
+        <p className={`tiny ${ready.tone === 'light' ? 'accent-text' : 'muted'}`}>
+          {ready.label} · {ready.note}
+        </p>
       </section>
 
       {latestChat && (

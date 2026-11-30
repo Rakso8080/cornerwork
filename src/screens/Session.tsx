@@ -4,6 +4,7 @@ import { computeStats, earnedAchievements, lastExerciseSession, newPrExercises }
 import type { LoggedSet, SessionRecord, SessionPlan } from '../types';
 import { clockMs, sessionMinutes, uid, xpFor } from '../lib/format';
 import { useSessionEngine } from '../lib/engine';
+import { clearResume, readResume, writeResume } from '../lib/resume';
 import { coachAudio } from '../lib/audio';
 import { getActivePlan, clearActivePlan } from '../lib/plan';
 import { useStore } from '../lib/store';
@@ -21,6 +22,7 @@ import {
 } from '../components/Icons';
 
 const BOXING_TYPES = new Set(['boxing', 'shadowboxing', 'combinations']);
+
 
 interface SummaryData {
   record: SessionRecord;
@@ -87,7 +89,13 @@ export default function Session({ navigate }: { navigate: (path: string) => void
 
 function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string) => void }) {
   const { state, logSession, update, setSettings } = useStore();
-  const engine = useSessionEngine(plan);
+  const resume = useMemo(() => readResume(plan.id), [plan.id]);
+  const engine = useSessionEngine(
+    plan,
+    resume
+      ? { index: resume.index, remainingMs: resume.remainingMs, elapsedMs: resume.elapsedMs, paused: true }
+      : null,
+  );
   const blk = engine.block;
   const [confirmEnd, setConfirmEnd] = useState(false);
   const [summary, setSummary] = useState<SummaryData | null>(null);
@@ -100,9 +108,28 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
   const counted = useRef<Set<string>>(new Set());
   const lastBlock = useRef<number>(-1);
   const drafts = useRef<Map<number, SetDraft>>(new Map());
-  const loggedRef = useRef<Map<number, LoggedSet>>(new Map());
+  const loggedRef = useRef<Map<number, LoggedSet>>(new Map(resume?.loggedSets ?? []));
   const [draft, setDraft] = useState<SetDraft | null>(null);
-  const [loggedMap, setLoggedMap] = useState<Map<number, LoggedSet>>(new Map());
+  const [loggedMap, setLoggedMap] = useState<Map<number, LoggedSet>>(new Map(resume?.loggedSets ?? []));
+  const [rpe, setRpe] = useState<number | null>(null);
+  const [resumedNotice, setResumedNotice] = useState(Boolean(resume));
+
+  // Keep a compact snapshot of the round and logged sets so a kill, reload or
+  // accidental back navigation does not throw the session away.
+  useEffect(() => {
+    if (summary || engine.done) return;
+    const id = window.setTimeout(() => {
+      writeResume({
+        planId: plan.id,
+        index: engine.index,
+        remainingMs: engine.remainingMs,
+        elapsedMs: engine.elapsedMs,
+        loggedSets: [...loggedRef.current.entries()],
+        savedAt: new Date().toISOString(),
+      });
+    }, 600);
+    return () => window.clearTimeout(id);
+  }, [plan.id, summary, engine.index, engine.remainingMs, engine.elapsedMs, engine.done]);
 
   const boxingish = BOXING_TYPES.has(plan.type);
   const isStrength = plan.type === 'strength';
@@ -157,6 +184,7 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
   const finish = (early: boolean) => {
     if (logged.current) return;
     logged.current = true;
+    clearResume();
     const durationSec = Math.max(1, Math.round(engine.elapsedMs / 1000));
     const finishedWork = plan.blocks
       .slice(0, early ? engine.index : plan.blocks.length)
@@ -433,6 +461,31 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
             </button>
           </div>
 
+          <div className="notes-block">
+            <span className="eyebrow">Effort · 1 easy, 10 everything</span>
+            <div className="chip-wrap">
+              {Array.from({ length: 10 }, (_, index) => index + 1).map((value) => (
+                <button
+                  type="button"
+                  key={value}
+                  className={`chip${rpe === value ? ' is-on' : ''}`}
+                  aria-pressed={rpe === value}
+                  onClick={() => {
+                    setRpe(value);
+                    update({
+                      sessions: state.sessions.map((session) =>
+                        session.id === summary.record.id ? { ...session, rpe: value } : session,
+                      ),
+                    });
+                  }}
+                >
+                  {value}
+                </button>
+              ))}
+            </div>
+            <p className="tiny muted">Saved to this session so progress can compare effort with volume.</p>
+          </div>
+
           <div className="summary-actions">
             <button type="button" className="btn btn-primary btn-lg" onClick={leave}>
               Done
@@ -460,6 +513,11 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
   return (
     <div className={`player is-${blk.kind}${isStrength ? ' is-strength' : ''}${engine.paused ? ' is-paused' : ''}`}>
       <div className="player-glow" aria-hidden />
+      {resumedNotice && (
+        <button type="button" className="notice player-resume" onClick={() => setResumedNotice(false)}>
+          Resumed · {blk.round ? `round ${blk.round} of ${plan.rounds}` : `block ${engine.index + 1} of ${engine.totalBlocks}`} · press play to continue
+        </button>
+      )}
       <header className="player-top">
         <button
           type="button"

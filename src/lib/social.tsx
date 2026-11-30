@@ -4,6 +4,8 @@ import type {
   AppState,
   ChatMessage,
   CircleData,
+  ClassKind,
+  ClassRsvp,
   CircleNotification,
   CircleProfile,
   CircleRequest,
@@ -17,6 +19,7 @@ import type {
   CrewPlan,
   CrewPoll,
   CrewRecap,
+  FriendClassPlan,
   GymPresence,
   MessageSearchHit,
   NotificationPrefs,
@@ -199,6 +202,8 @@ function mapNotification(raw: Record<string, unknown>): CircleNotification {
     'nudge',
     'pact',
     'crew_reminder',
+    'class_rsvp',
+    'digest',
   ];
   const type = types.includes(raw.type as CircleNotification['type'])
     ? (raw.type as CircleNotification['type'])
@@ -422,6 +427,21 @@ export function circleInviteLink(code: string): string {
   return `${window.location.origin}${path}#/circle/${code}`;
 }
 
+function mapFriendClassPlan(raw: Record<string, unknown>): FriendClassPlan {
+  return {
+    userId: String(raw.userId ?? raw.user_id ?? ''),
+    name: String(raw.name ?? 'Athlete').slice(0, 40),
+    avatar: raw.avatar ? String(raw.avatar) : undefined,
+    key: String(raw.key ?? raw.event_key ?? ''),
+    title: String(raw.title ?? 'Training').slice(0, 80),
+    kind: (raw.kind === 'gym' ? 'gym' : 'class') as ClassKind,
+    startsAt: String(raw.startsAt ?? raw.starts_at ?? ''),
+    location: raw.location ? String(raw.location).slice(0, 120) : undefined,
+    status: (raw.status === 'not-going' ? 'not-going' : 'going') as ClassRsvp,
+    attended: raw.attended === true,
+  };
+}
+
 export interface AlertResult {
   permission: NotificationPermission | 'unsupported';
   subscribed: boolean;
@@ -456,6 +476,17 @@ interface SocialValue {
   loadPlanTally: (conversationId: string) => Promise<PlanTally | null>;
   setPlanDone: (conversationId: string, done: boolean) => Promise<{ ok: boolean; message: string }>;
   searchMessages: (query: string) => Promise<MessageSearchHit[]>;
+  loadFriendClassPlans: () => Promise<FriendClassPlan[]>;
+  setClassPlan: (plan: {
+    key: string;
+    title: string;
+    kind: ClassKind;
+    startsAt: string;
+    location?: string;
+    status: ClassRsvp;
+    attended: boolean;
+  }) => Promise<{ ok: boolean; message: string }>;
+  clearClassPlan: (key: string) => Promise<{ ok: boolean; message: string }>;
   loadOwnerReports: () => Promise<OwnerInbox>;
   claimOwner: () => Promise<{ ok: boolean; message: string }>;
   deleteCircleData: () => Promise<{ ok: boolean; message: string }>;
@@ -1514,6 +1545,60 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     [session],
   );
 
+  const loadFriendClassPlans = useCallback(async (): Promise<FriendClassPlan[]> => {
+    if (!client || !session) return [];
+    const { data: result, error: rpcError } = await client.rpc('cw_get_friend_class_plans');
+    if (rpcError) return [];
+    if (!Array.isArray(result)) return [];
+    return result
+      .filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === 'object')
+      .map(mapFriendClassPlan)
+      .filter((plan) => plan.userId && plan.title && plan.startsAt);
+  }, [session]);
+
+  const setClassPlan = useCallback(
+    async (plan: {
+      key: string;
+      title: string;
+      kind: ClassKind;
+      startsAt: string;
+      location?: string;
+      status: ClassRsvp;
+      attended: boolean;
+    }) => {
+      if (!client || !session) {
+        return { ok: false, message: 'Sign in to your Circle to share this with friends.' };
+      }
+      const { error: rpcError } = await client.rpc('cw_set_class_plan', {
+        p_key: plan.key,
+        p_title: plan.title,
+        p_kind: plan.kind,
+        p_starts_at: plan.startsAt,
+        p_location: plan.location?.trim() || null,
+        p_status: plan.status,
+        p_attended: plan.attended,
+      });
+      if (rpcError) {
+        if (/could not find the function|schema cache|does not exist/i.test(rpcError.message)) {
+          return { ok: false, message: 'Class sharing needs the latest Circle update on the server.' };
+        }
+        return { ok: false, message: friendlyError(rpcError) };
+      }
+      return { ok: true, message: '' };
+    },
+    [session],
+  );
+
+  const clearClassPlan = useCallback(
+    async (key: string) => {
+      if (!client || !session) return { ok: false, message: 'Your Circle is still starting up.' };
+      const { error: rpcError } = await client.rpc('cw_clear_class_plan', { p_key: key });
+      if (rpcError) return { ok: false, message: friendlyError(rpcError) };
+      return { ok: true, message: '' };
+    },
+    [session],
+  );
+
   const loadCrewEvents = useCallback(
     async (conversationId: string) => {
       if (!client || !session) return [];
@@ -2325,6 +2410,9 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       loadPlanTally,
       setPlanDone,
       searchMessages,
+      loadFriendClassPlans,
+      setClassPlan,
+      clearClassPlan,
       loadOwnerReports,
       claimOwner,
       deleteCircleData,
@@ -2438,6 +2526,9 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       notifyTyping,
       pending,
       searchMessages,
+      loadFriendClassPlans,
+      setClassPlan,
+      clearClassPlan,
       sendNudge,
       setPact,
       setPlanDone,

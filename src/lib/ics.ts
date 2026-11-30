@@ -3,6 +3,9 @@ interface CalendarEvent {
   title: string;
   startsAt: string;
   location?: string;
+  durationMin?: number;
+  description?: string;
+  reminderMin?: number;
 }
 
 function stamp(date: Date) {
@@ -13,16 +16,23 @@ function escapeText(value: string) {
   return value.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
 }
 
-/** Downloads a single-session .ics file, so the plan survives outside the app. */
+/**
+ * Downloads a single-session .ics file, so the plan survives outside the app.
+ * Passing `reminderMin` adds a real calendar alarm, which is what wakes the
+ * phone when CORNERWORK is closed.
+ */
 export function downloadEventIcs(event: CalendarEvent) {
   const start = new Date(event.startsAt);
   if (Number.isNaN(start.getTime())) return;
-  const end = new Date(start.getTime() + 90 * 60 * 1000);
+  const minutes = Math.max(5, Math.min(300, Math.round(event.durationMin ?? 90)));
+  const end = new Date(start.getTime() + minutes * 60 * 1000);
+  const description = event.description ?? 'Private session from CORNERWORK.';
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
     'PRODID:-//CORNERWORK//Crew session//EN',
     'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
     'BEGIN:VEVENT',
     `UID:${event.id}@cornerwork`,
     `DTSTAMP:${stamp(new Date())}`,
@@ -30,7 +40,16 @@ export function downloadEventIcs(event: CalendarEvent) {
     `DTEND:${stamp(end)}`,
     `SUMMARY:${escapeText(event.title)}`,
     event.location ? `LOCATION:${escapeText(event.location)}` : '',
-    'DESCRIPTION:Private crew session from CORNERWORK.',
+    `DESCRIPTION:${escapeText(description)}`,
+    event.reminderMin
+      ? [
+          'BEGIN:VALARM',
+          'ACTION:DISPLAY',
+          `TRIGGER:-PT${Math.max(0, Math.round(event.reminderMin))}M`,
+          `DESCRIPTION:${escapeText(event.title)}`,
+          'END:VALARM',
+        ].join('\r\n')
+      : '',
     'END:VEVENT',
     'END:VCALENDAR',
   ].filter(Boolean);

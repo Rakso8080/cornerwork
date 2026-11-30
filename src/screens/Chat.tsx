@@ -11,11 +11,30 @@ import type {
 import { useSocial } from '../lib/social';
 import { useStore } from '../lib/store';
 import { programById } from '../data/programs';
-import { customPlan, customWorkoutType, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
+import {
+  blockRest,
+  blockRounds,
+  customPlan,
+  customWorkoutType,
+  workoutFromPayload,
+  workoutSeconds,
+  workoutSharePayload,
+} from '../lib/custom';
 import { launch } from '../lib/start';
 import { coachAudio } from '../lib/audio';
-import { IconArrowRight, IconBell, IconMic, IconSearch, IconSend, IconTimer, IconUsers } from '../components/Icons';
-import { BackButton, Chip, Modal } from '../components/ui';
+import { lastSeenLabel } from '../lib/format';
+import {
+  IconArrowDown,
+  IconArrowRight,
+  IconBell,
+  IconMic,
+  IconPin,
+  IconSearch,
+  IconSend,
+  IconTimer,
+  IconUsers,
+} from '../components/Icons';
+import { BackButton, Chip, HighlightedText, Modal } from '../components/ui';
 
 function initials(name: string) {
   return name
@@ -146,6 +165,7 @@ function MessageBubble({
 }) {
   const { saveCustomWorkout } = useStore();
   const [savedWorkout, setSavedWorkout] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
   const sharedWorkout =
     message.kind === 'workout' ? workoutFromPayload(message.payload.workout) : null;
 
@@ -180,35 +200,99 @@ function MessageBubble({
             {typeof message.payload.summary === 'string' && (
               <span className="tiny muted">{message.payload.summary}</span>
             )}
-            {sharedWorkout && !mine && (
-              <div className="chat-workout-actions">
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm chat-save-workout"
-                  onClick={() => {
-                    saveCustomWorkout(sharedWorkout);
-                    setSavedWorkout(true);
-                  }}
-                >
-                  {savedWorkout ? 'Saved to my workouts' : 'Save to my workouts'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => {
-                    saveCustomWorkout(sharedWorkout);
-                    setSavedWorkout(true);
-                    onStartWorkout(sharedWorkout);
-                  }}
-                >
-                  Save & start
-                </button>
-              </div>
+            {sharedWorkout && (
+              <button
+                type="button"
+                className="text-link"
+                onClick={() => setPreviewOpen(true)}
+              >
+                View workout
+              </button>
             )}
             {savedWorkout && (
               <button type="button" className="text-link" onClick={onOpenWorkouts}>
                 Open my workouts
               </button>
+            )}
+            {sharedWorkout && (
+              <Modal
+                open={previewOpen}
+                onClose={() => setPreviewOpen(false)}
+                title={sharedWorkout.name}
+                footer={
+                  <div className="modal-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => setPreviewOpen(false)}
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        setPreviewOpen(false);
+                        onStartWorkout(sharedWorkout);
+                      }}
+                    >
+                      Start now
+                    </button>
+                  </div>
+                }
+              >
+                <div className="goal-rows">
+                  <div className="goal-row">
+                    <span className="tiny muted">Length</span>
+                    <span className="small">{durationLabel(workoutSeconds(sharedWorkout))}</span>
+                  </div>
+                  <div className="goal-row">
+                    <span className="tiny muted">Exercises</span>
+                    <span className="small">{sharedWorkout.blocks.length}</span>
+                  </div>
+                </div>
+                <div className="logged-sets mt-12">
+                  {sharedWorkout.blocks.map((block) => (
+                    <div className="logged-set-row" key={block.id}>
+                      <span className="small">{block.label}</span>
+                      <span className="tiny muted">
+                        {blockRounds(block)} × {durationLabel(block.seconds)}
+                        {block.reps ? ` · ${block.reps} reps` : ' · timed'}
+                        {blockRest(block) ? ` · ${blockRest(block)}s rest` : ''}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {sharedWorkout.note && <p className="tiny muted mt-12">{sharedWorkout.note}</p>}
+                {!mine && <p className="tiny muted mt-12">Starting it here does not save it — save first if you want it in My workouts.</p>}
+                {!mine && (
+                  <div className="circle-actions mt-12">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={savedWorkout}
+                      onClick={() => {
+                        saveCustomWorkout(sharedWorkout);
+                        setSavedWorkout(true);
+                      }}
+                    >
+                      {savedWorkout ? 'Saved to my workouts' : 'Save to my workouts'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        if (!savedWorkout) saveCustomWorkout(sharedWorkout);
+                        setSavedWorkout(true);
+                        setPreviewOpen(false);
+                        onStartWorkout(sharedWorkout);
+                      }}
+                    >
+                      Save & start
+                    </button>
+                  </div>
+                )}
+              </Modal>
             )}
           </span>
         ) : (
@@ -241,11 +325,17 @@ function MessageBubble({
 
 export default function Chat({ id, navigate, back }: { id: string; navigate: (path: string) => void; back: () => void }) {
   const social = useSocial();
-  const { state } = useStore();
+  const { state, update } = useStore();
   const [data, setData] = useState<ConversationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [body, setBody] = useState('');
+  const [body, setBody] = useState(() => {
+    try {
+      return localStorage.getItem(`cw.draft.${id}`) ?? '';
+    } catch {
+      return '';
+    }
+  });
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState('');
   const [muteBusy, setMuteBusy] = useState(false);
@@ -261,6 +351,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [olderLoading, setOlderLoading] = useState(false);
   const [hasOlder, setHasOlder] = useState(true);
+  const [atBottom, setAtBottom] = useState(true);
   const [pactOpen, setPactOpen] = useState(false);
   const [pact, setPact] = useState<WeeklyPact | null>(null);
   const [pactDays, setPactDays] = useState(3);
@@ -289,6 +380,9 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const myId = social.session?.user.id;
 
   const load = async (showLoading = false) => {
+    // The session restores asynchronously on a fresh load; wait for it instead of
+    // reporting the chat as missing.
+    if (!social.session) return;
     if (showLoading) setLoading(true);
     try {
       const next = await social.loadConversation(id);
@@ -340,7 +434,6 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   useEffect(() => {
     setData(null);
     setError('');
-    setBody('');
     setSendError('');
     setHasOlder(true);
     setPact(null);
@@ -358,7 +451,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       document.removeEventListener('visibilitychange', onVisible);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, social.session?.user.id]);
 
   useEffect(() => {
     const trimmed = searchQuery.trim();
@@ -401,6 +494,19 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchOpen, searchQuery]);
 
+  // Keep an unsent draft per conversation so leaving the screen does not lose it.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        if (body.trim()) localStorage.setItem(`cw.draft.${id}`, body);
+        else localStorage.removeItem(`cw.draft.${id}`);
+      } catch {
+        /* ignore */
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [body, id]);
+
   const messages = data?.messages ?? [];
   const lastId = messages[messages.length - 1]?.id ?? '';
   useEffect(() => {
@@ -409,6 +515,72 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     const node = scrollRef.current;
     if (node) node.scrollTop = node.scrollHeight;
   }, [lastId]);
+
+  // First message the other side sent after this device last read the chat.
+  const firstUnreadId = useMemo(() => {
+    if (!data) return '';
+    const readAt = data.members.find((member) => member.id === myId)?.lastReadAt;
+    return (
+      data.messages.find((message) => message.senderId !== myId && (!readAt || message.createdAt > readAt))?.id ?? ''
+    );
+  }, [data, myId]);
+
+  // Open at the first unread message (or the one a search hit asked for) once.
+  const jumpedRef = useRef(false);
+  useEffect(() => {
+    if (jumpedRef.current || !data || !messages.length) return;
+    const fromSearch = sessionStorage.getItem('cw.jump');
+    const targetId = fromSearch || firstUnreadId;
+    if (!targetId) {
+      jumpedRef.current = true;
+      return;
+    }
+    const node = document.getElementById(`m-${targetId}`);
+    if (!node) {
+      // A search hit older than the loaded page: drop the key so it cannot
+      // leak into another chat, and let the list sit at the newest message.
+      if (fromSearch) sessionStorage.removeItem('cw.jump');
+      return;
+    }
+    jumpedRef.current = true;
+    node.scrollIntoView({ block: 'center', behavior: 'auto' });
+    if (fromSearch) {
+      sessionStorage.removeItem('cw.jump');
+      node.classList.add('chat-mid-flash');
+      window.setTimeout(() => node.classList.remove('chat-mid-flash'), 1600);
+    }
+  }, [data, messages.length, firstUnreadId]);
+
+  const onScroll = () => {
+    const node = scrollRef.current;
+    if (!node) return;
+    setAtBottom(node.scrollHeight - node.scrollTop - node.clientHeight < 60);
+  };
+
+  const jumpToLatest = () => {
+    const node = scrollRef.current;
+    if (!node) return;
+    node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
+    setAtBottom(true);
+    // Smooth scrolling is cancelled when the tab is backgrounded; snap if it did not land.
+    window.setTimeout(() => {
+      const current = scrollRef.current;
+      if (current && current.scrollHeight - current.scrollTop - current.clientHeight > 8) {
+        current.scrollTop = current.scrollHeight;
+      }
+    }, 500);
+  };
+
+  const flashMessage = (messageId: string) => {
+    const node = document.getElementById(`m-${messageId}`);
+    if (!node) {
+      setActivityMessage('That message is older than the loaded history. Load older messages to see it.');
+      return;
+    }
+    node.scrollIntoView({ block: 'center', behavior: 'auto' });
+    node.classList.add('chat-mid-flash');
+    window.setTimeout(() => node.classList.remove('chat-mid-flash'), 1600);
+  };
 
   const send = async () => {
     const text = body.trim();
@@ -422,6 +594,11 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       return;
     }
     setBody('');
+    try {
+      localStorage.removeItem(`cw.draft.${id}`);
+    } catch {
+      /* drafts are best effort */
+    }
     if (result.queued) {
       setActivityMessage(result.message);
       return;
@@ -710,6 +887,15 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     );
   };
 
+  const pinned = state.pinnedChats.includes(id);
+  const togglePin = () => {
+    update({
+      pinnedChats: pinned
+        ? state.pinnedChats.filter((chatId) => chatId !== id)
+        : [...state.pinnedChats, id],
+    });
+  };
+
   const title = data?.conversation.title ?? 'Chat';
   const isCrew = data?.conversation.kind === 'crew';
   const activeMembers = useMemo(
@@ -718,11 +904,19 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   );
   const memberCount = activeMembers.length || 1;
   const peerOnline = !isCrew && social.isOnline(data?.conversation.peerId);
+  const peerLastSeen =
+    !isCrew && !peerOnline ? lastSeenLabel(activeMembers.find((member) => member.id !== myId)?.lastReadAt) : '';
   const crewOnline = isCrew
     ? activeMembers.filter((member) => member.id !== myId && social.isOnline(member.id)).length
     : 0;
   const showOnline = !isCrew || crewOnline > 0;
-  const statusLine = isCrew ? `${crewOnline} online · ` : peerOnline ? 'Online · ' : 'Offline · ';
+  const statusLine = isCrew
+    ? `${crewOnline} online · `
+    : peerOnline
+      ? 'Online · '
+      : peerLastSeen
+        ? `${peerLastSeen} · `
+        : 'Offline · ';
   const typingNames = social.typingIn(id);
   const typingLabel =
     typingNames.length === 0
@@ -759,6 +953,18 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             </span>
           </span>
         </div>
+        {data?.conversation.myStatus === 'active' && (
+          <button
+            type="button"
+            className={`icon-btn${pinned ? ' is-muted' : ''}`}
+            aria-label={pinned ? 'Unpin this chat' : 'Pin this chat'}
+            aria-pressed={pinned}
+            title={pinned ? 'Unpin chat' : 'Pin chat'}
+            onClick={togglePin}
+          >
+            <IconPin size={18} />
+          </button>
+        )}
         {!isCrew && (
           <button
             type="button"
@@ -827,12 +1033,20 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                   key={hit.id}
                   onClick={() => {
                     setSearchOpen(false);
-                    if (hit.conversationId !== id) navigate(`chat/${hit.conversationId}`);
+                    if (hit.conversationId !== id) {
+                      sessionStorage.setItem('cw.jump', hit.id);
+                      navigate(`chat/${hit.conversationId}`);
+                      return;
+                    }
+                    setActivityMessage('');
+                    flashMessage(hit.id);
                   }}
                 >
                   <span className="list-main">
                     <span className="mini-title">{hit.senderName}</span>
-                    <span className="tiny muted block conversation-preview">{hit.body}</span>
+                    <span className="tiny muted block conversation-preview">
+                      <HighlightedText text={hit.body} query={searchQuery} />
+                    </span>
                   </span>
                   <span className="tiny muted conversation-time">{dayLabel(hit.createdAt)}</span>
                 </button>
@@ -882,7 +1096,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
 
       {!loading && data && data.conversation.myStatus === 'active' && (
         <>
-          <div className="chat-scroll" ref={scrollRef} aria-live="polite">
+          <div className="chat-scroll" ref={scrollRef} aria-live="polite" onScroll={onScroll}>
             {messages.length > 0 && hasOlder && (
               <button
                 type="button"
@@ -916,10 +1130,15 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                     previous.senderId !== message.senderId ||
                     new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() > 5 * 60 * 1000);
                 return (
-                  <div key={message.id}>
+                  <div key={message.id} id={`m-${message.id}`}>
                     {showDay && (
                       <div className="chat-day">
                         <span>{dayLabel(message.createdAt)}</span>
+                      </div>
+                    )}
+                    {message.id === firstUnreadId && (
+                      <div className="chat-unread">
+                        <span>New messages</span>
                       </div>
                     )}
                     <MessageBubble
@@ -968,6 +1187,11 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                 </div>
               );
             })}
+            {messages.length > 0 && !atBottom && (
+              <button type="button" className="chat-jump" onClick={jumpToLatest}>
+                <IconArrowDown size={14} /> Latest
+              </button>
+            )}
           </div>
 
           <div className="chat-composer-wrap">
@@ -988,6 +1212,18 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
               <button type="button" className="text-link" disabled={activityBusy} onClick={() => void nudge()}>
                 Nudge
               </button>
+            </div>
+            <div className="chat-quick-links chat-quick-replies">
+              {['On my way', 'Good session!', 'Same time tomorrow?'].map((text) => (
+                <button
+                  type="button"
+                  key={text}
+                  className="text-link"
+                  onClick={() => setBody((current) => (current.trim() ? `${current.trim()} ${text}` : text))}
+                >
+                  {text}
+                </button>
+              ))}
               {canTrainNow && (
                 <button type="button" className="text-link accent-text" disabled={activityBusy} onClick={() => void trainNow()}>
                   Train now

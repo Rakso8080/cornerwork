@@ -74,6 +74,24 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
+[data-accent="ember"] {
+  --accent: #ff8a1f;
+  --accent-hot: #ffb066;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+[data-accent="steel"] {
+  --accent: #3d8bff;
+  --accent-hot: #7cb2ff;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 42%, transparent);
+}
+[data-accent="sage"] {
+  --accent: #2fbf8f;
+  --accent-hot: #6fd9b2;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 42%, transparent);
+}
 [data-theme="light"] {
   --bg: #f1f0ed;
   --bg-2: #e9e8e4;
@@ -90,6 +108,18 @@
   --accent-soft: rgba(224, 51, 26, 0.09);
   --accent-line: rgba(224, 51, 26, 0.35);
   --shadow: 0 24px 60px -40px rgba(20, 20, 20, 0.35);
+}
+[data-theme="light"][data-accent="ember"] {
+  --accent: #d1690b;
+  --accent-hot: #b0560a;
+}
+[data-theme="light"][data-accent="steel"] {
+  --accent: #1f6fe0;
+  --accent-hot: #1759b8;
+}
+[data-theme="light"][data-accent="sage"] {
+  --accent: #128a63;
+  --accent-hot: #0d6f4f;
 }
 * {
   box-sizing: border-box;
@@ -6765,6 +6795,165 @@ button.history-row:active {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Chat appearance preferences (Profile → Appearance & sound) */
+[data-chat-text="small"] .chat-text {
+  font-size: 12.5px;
+}
+[data-chat-text="large"] .chat-text {
+  font-size: 16px;
+  line-height: 1.45;
+}
+[data-chat-text="small"] .chat-sender-name {
+  font-size: 9.5px;
+}
+[data-chat-text="large"] .chat-sender-name {
+  font-size: 11px;
+}
+[data-chat="compact"] .chat-line {
+  margin: 1px 0;
+}
+[data-chat="compact"] .chat-bubble {
+  max-width: min(70%, 520px);
+  padding: 7px 10px 5px;
+  border-radius: 13px;
+}
+[data-chat="compact"] .chat-day {
+  margin: 8px 0 4px;
+}
+[data-chat="flat"] .chat-line {
+  align-items: stretch;
+  margin: 2px 0;
+}
+[data-chat="flat"] .chat-sender-avatar {
+  display: none;
+}
+[data-chat="flat"] .chat-bubble,
+[data-chat="flat"] .chat-bubble.is-mine {
+  width: 100%;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-left: 3px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+}
+[data-chat="flat"] .chat-bubble.is-mine {
+  border-left-color: var(--accent);
+  background: var(--accent-soft);
+}
+[data-chat="flat"] .chat-line.is-mine {
+  justify-content: stretch;
+}
+.chat-unread {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0 6px;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+.chat-unread::before,
+.chat-unread::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--accent-line);
+}
+.chat-jump {
+  position: sticky;
+  bottom: 4px;
+  margin: 6px auto 0;
+  width: max-content;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 7px 13px;
+  border: 1px solid var(--accent-line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--accent);
+  font-family: var(--display);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.chat-mid-flash {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 10px;
+}
+[data-motion="reduced"] *,
+[data-motion="reduced"] *::before,
+[data-motion="reduced"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+/* Pinned and muted chats in the Circle list */
+.conversation-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-top: 1px solid var(--line);
+}
+.conversation-row-wrap:first-child {
+  border-top: 0;
+}
+.conversation-row-wrap .conversation-row {
+  flex: 1;
+  min-width: 0;
+  border-top: 0;
+}
+.conversation-row-wrap .conversation-mute {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+}
+.conversation-markers {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+}
+.conversation-markers.is-muted {
+  color: var(--muted-2);
+}
+mark {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-radius: 3px;
+  padding: 0 1px;
+}
+/* Visible keyboard focus everywhere, and comfortable touch targets. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.player-resume {
+  margin: 10px 14px 0;
+  text-align: left;
+  cursor: pointer;
+}
+@media (pointer: coarse) {
+  .icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .conversation-row {
+    min-height: 56px;
+  }
+  .chat-quick-replies button {
+    min-height: 32px;
+  }
+}
 .chat-share-card {
   display: flex;
   flex-direction: column;
@@ -7893,4 +8082,81 @@ button.lift-row {
 }
 button.lift-row:hover {
   color: var(--accent);
+}
+
+/* ── Classes, gym plans and friends ───────────────────────────────────────── */
+
+.class-next-card {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.class-next-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.class-next-title {
+  font-size: 26px;
+  line-height: 1.05;
+  margin: 2px 0 4px;
+}
+.class-next-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.calendar-event {
+  display: block;
+}
+.calendar-event-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 28px;
+  gap: 8px;
+  align-items: center;
+}
+.calendar-event-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.class-attendance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.friend-class-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.friend-class-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.friend-class-row .list-main {
+  flex: 1;
+  min-width: 0;
+}
+.friend-class-avatar {
+  width: 34px;
+  height: 34px;
+  font-size: 13px;
+}
+.class-reminder-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 8px;
 }

@@ -24,12 +24,30 @@ interface EngineState {
   done: boolean;
 }
 
-function initial(plan: SessionPlan): EngineState {
-  return {
+export interface ResumePoint {
+  index: number;
+  remainingMs: number;
+  elapsedMs: number;
+  paused: boolean;
+}
+
+function initial(plan: SessionPlan, resumeAt?: ResumePoint | null): EngineState {
+  const base: EngineState = {
     index: 0,
     remainingMs: (plan.blocks[0]?.seconds ?? 0) * 1000,
     elapsedMs: 0,
     paused: false,
+    done: false,
+  };
+  if (!resumeAt) return base;
+  const index = Math.min(Math.max(0, Math.floor(resumeAt.index)), Math.max(0, plan.blocks.length - 1));
+  const seconds = plan.blocks[index]?.seconds ?? 0;
+  const remainingMs = Math.min(Math.max(0, resumeAt.remainingMs), seconds * 1000);
+  return {
+    index,
+    remainingMs: remainingMs > 0 ? remainingMs : seconds * 1000,
+    elapsedMs: Math.max(0, resumeAt.elapsedMs),
+    paused: Boolean(resumeAt.paused),
     done: false,
   };
 }
@@ -39,8 +57,8 @@ function initial(plan: SessionPlan): EngineState {
  * tick, so a throttled or backgrounded tab catches up the moment it returns
  * instead of drifting.
  */
-export function useSessionEngine(plan: SessionPlan): EngineApi {
-  const [state, setState] = useState<EngineState>(() => initial(plan));
+export function useSessionEngine(plan: SessionPlan, resumeAt?: ResumePoint | null): EngineApi {
+  const [state, setState] = useState<EngineState>(() => initial(plan, resumeAt));
   const lastTick = useRef(Date.now());
   const blocks = plan.blocks;
   const totalMs = blocks.reduce((sum, b) => sum + b.seconds * 1000, 0);

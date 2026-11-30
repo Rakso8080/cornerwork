@@ -90,6 +90,8 @@ export interface SessionRecord {
   level: Level;
   focus?: string;
   notes?: string;
+  /** Optional 1–10 effort rating the athlete gave the session. */
+  rpe?: number;
   programId?: string;
   programDay?: number;
   /** Reps counted by the camera, when the session used it. */
@@ -186,6 +188,7 @@ export interface CircleNotification {
     | 'nudge'
     | 'pact'
     | 'crew_reminder'
+    | 'class_rsvp'
     | 'digest';
   actorId?: string;
   actorName: string;
@@ -480,6 +483,9 @@ export interface WeekPlan {
 }
 
 export type CalendarEventType = 'boxing' | 'gym' | 'class' | 'cardio' | 'other';
+/** The two calendar entries that are booked sessions you attend. */
+export type ClassKind = 'class' | 'gym';
+export type ClassRsvp = 'going' | 'not-going';
 
 export interface CalendarEvent {
   id: string;
@@ -491,6 +497,34 @@ export interface CalendarEvent {
   start?: string;
   duration?: number;
   note?: string;
+  /** Where it happens: the gym, the address, the room. */
+  location?: string;
+  /** Who runs it, for a coach-led class. */
+  coach?: string;
+  /** Minutes before the start to remind. Absent means no reminder. */
+  reminderMin?: number;
+  /** Kept on this device, and shared with accepted friends when you are signed in. */
+  rsvp?: ClassRsvp;
+  /** Set once you check in after the class; attendance is what earns XP. */
+  attendedAt?: string;
+  /** XP awarded for this attendance, kept so later edits cannot change it. */
+  xpEarned?: number;
+  /** The session record created by the check-in, so it can be removed with it. */
+  sessionId?: string;
+}
+
+/** A friend's class or gym plan, shared through Circle. */
+export interface FriendClassPlan {
+  userId: string;
+  name: string;
+  avatar?: string;
+  key: string;
+  title: string;
+  kind: ClassKind;
+  startsAt: string;
+  location?: string;
+  status: ClassRsvp;
+  attended: boolean;
 }
 
 export interface Profile {
@@ -506,13 +540,36 @@ export interface Profile {
   limitations: string;
 }
 
+export type Accent = 'corner' | 'ember' | 'steel' | 'sage';
+export type AcheArea = 'shoulder' | 'elbow' | 'wrist' | 'lower back' | 'hip' | 'knee' | 'ankle';
+
+/** A short-lived niggle the athlete logged, used to keep it out of the way. */
+export interface Ache {
+  id: string;
+  area: AcheArea;
+  level: number;
+  until: string;
+  note?: string;
+  createdAt: string;
+}
+
+export type ChatStyle = 'bubbles' | 'compact' | 'flat';
+export type ChatTextSize = 'small' | 'normal' | 'large';
+export type MotionPref = 'full' | 'reduced';
+export type StartScreen = 'home' | 'train';
+
 export interface Settings {
   theme: 'dark' | 'light';
+  accent: Accent;
   sound: boolean;
   voice: boolean;
   haptics: boolean;
   volume: number;
   weightUnit: 'kg' | 'lb';
+  startScreen: StartScreen;
+  chatStyle: ChatStyle;
+  chatTextSize: ChatTextSize;
+  motion: MotionPref;
 }
 
 export interface Goals {
@@ -542,6 +599,10 @@ export interface AppState {
   customWorkouts: CustomWorkout[];
   weekPlan?: WeekPlan;
   calendar: CalendarEvent[];
+  /** Conversation ids pinned on this device only. */
+  pinnedChats: string[];
+  /** Niggles logged on this device, each with the date it is worth revisiting. */
+  aches: Ache[];
 }
 
 export type RouteName =

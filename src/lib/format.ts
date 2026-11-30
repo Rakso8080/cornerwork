@@ -61,6 +61,24 @@ export function relativeDate(d: string): string {
   return shortDate(d);
 }
 
+/** "Last seen 12 min ago" / "Last seen 14:32" / "Last seen 12 Nov" from a read timestamp. */
+export function lastSeenLabel(value?: string | null): string {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const diff = Date.now() - date.getTime();
+  if (diff < 60_000) return 'Last seen just now';
+  if (diff < 3_600_000) return `Last seen ${Math.max(1, Math.round(diff / 60_000))} min ago`;
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) {
+    return `Last seen ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  }
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return 'Last seen yesterday';
+  return `Last seen ${date.toLocaleDateString([], { day: 'numeric', month: 'short' })}`;
+}
+
 export function todayLabel(): string {
   return new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
 }

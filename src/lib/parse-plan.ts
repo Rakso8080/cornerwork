@@ -292,6 +292,46 @@ function parseLine(raw: string): ParsedBlock | null {
   };
 }
 
+function parsedBlockKey(block: ParsedBlock): string {
+  return [block.label.trim().toLowerCase(), block.sets, block.reps ?? '', block.seconds, block.restSec].join('|');
+}
+
+/**
+ * One workout per name, with repeated exercises dropped. A model (or a pasted
+ * list) can return the same block several times, or the same session six
+ * times under different names; saving that unchanged left six copies in My
+ * workouts instead of one complete session.
+ */
+export function mergeParsedWorkouts(workouts: ParsedWorkout[]): ParsedWorkout[] {
+  const merged: ParsedWorkout[] = [];
+  const byName = new Map<string, ParsedWorkout>();
+
+  for (const workout of workouts) {
+    const name = workout.name.trim() || 'Pasted workout';
+    let target = byName.get(name.toLowerCase());
+    if (!target) {
+      target = { ...workout, name, blocks: [] };
+      byName.set(name.toLowerCase(), target);
+      merged.push(target);
+    }
+    for (const block of workout.blocks) {
+      if (target.blocks.length >= MAX_BLOCKS) break;
+      const signature = parsedBlockKey(block);
+      if (target.blocks.some((existing) => parsedBlockKey(existing) === signature)) continue;
+      target.blocks.push(block);
+    }
+  }
+
+  const seen = new Set<string>();
+  return merged.filter((workout) => {
+    if (!workout.blocks.length) return false;
+    const signature = workout.blocks.map(parsedBlockKey).join('||');
+    if (seen.has(signature)) return false;
+    seen.add(signature);
+    return true;
+  });
+}
+
 /** Read a pasted plan into one workout per detected day or section. */
 export function parsePlanText(input: string): ParsedWorkout[] {
   const groups: { name: string; blocks: ParsedBlock[] }[] = [];

@@ -1,5 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
+  Ache,
   AppState,
   Athlete,
   CalendarEvent,
@@ -14,6 +15,27 @@ import type {
 } from '../types';
 
 const STORAGE_KEY = 'cornerwork.state.v1';
+const BACKUP_KEY = 'cornerwork.backup.v1';
+/** The rolling local snapshot is written at most this often. */
+const BACKUP_MIN_GAP_MS = 15_000;
+
+export interface LocalBackup {
+  savedAt: string;
+  state: AppState;
+}
+
+/** The last automatic snapshot of this device's data, if one was written. */
+export function readLocalBackup(): LocalBackup | null {
+  try {
+    const raw = localStorage.getItem(BACKUP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: string; state?: Partial<AppState> };
+    if (!parsed || !parsed.state) return null;
+    return { savedAt: parsed.savedAt ?? new Date(0).toISOString(), state: normalizeState(parsed.state) };
+  } catch {
+    return null;
+  }
+}
 
 export const DEFAULT_PROFILE: Profile = {
   name: '',
@@ -30,11 +52,16 @@ export const DEFAULT_PROFILE: Profile = {
 
 const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
+  accent: 'corner',
   sound: true,
   voice: false,
   haptics: true,
   volume: 0.8,
   weightUnit: 'kg',
+  startScreen: 'home',
+  chatStyle: 'bubbles',
+  chatTextSize: 'normal',
+  motion: 'full',
 };
 
 const DEFAULT_GOALS: Goals = {
@@ -62,6 +89,8 @@ function freshState(): AppState {
     rivals: [],
     customWorkouts: [],
     calendar: [],
+    pinnedChats: [],
+    aches: [],
   };
 }
 
@@ -75,6 +104,7 @@ function normalizeState(parsed: Partial<AppState>): AppState {
     onboarded: parsed.onboarded === true,
     profile: { ...DEFAULT_PROFILE, ...(parsed.profile ?? {}) },
     settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+    // Older saves have no accent; normalise so the CSS attribute is always set.
     goals: { ...DEFAULT_GOALS, ...(parsed.goals ?? {}) },
     athlete: { ...DEFAULT_ATHLETE, ...(parsed.athlete ?? {}) },
     sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
@@ -82,6 +112,8 @@ function normalizeState(parsed: Partial<AppState>): AppState {
     rivals: Array.isArray(parsed.rivals) ? parsed.rivals : [],
     customWorkouts: Array.isArray(parsed.customWorkouts) ? parsed.customWorkouts : [],
     calendar: Array.isArray(parsed.calendar) ? parsed.calendar : [],
+    pinnedChats: Array.isArray(parsed.pinnedChats) ? parsed.pinnedChats.filter((id) => typeof id === 'string') : [],
+    aches: Array.isArray(parsed.aches) ? parsed.aches : [],
     weekPlan: parsed.weekPlan,
   };
 }
@@ -165,12 +197,15 @@ interface StoreValue {
   stopProgram: () => void;
   addCheckin: (checkin: Checkin) => void;
   addCalendarEvent: (event: CalendarEvent) => void;
+  updateCalendarEvent: (id: string, patch: Partial<CalendarEvent>) => void;
   removeCalendarEvent: (id: string) => void;
   saveWeekPlan: (plan: WeekPlan) => void;
   clearWeekPlan: () => void;
   reset: () => void;
   exportData: () => string;
   restoreState: (next: AppState) => void;
+  /** Rolls back to the last automatic local snapshot. Returns false when there is none. */
+  restoreLocalBackup: () => boolean;
 }
 
 const StoreContext = createContext<StoreValue | null>(null);
@@ -178,6 +213,7 @@ const StoreContext = createContext<StoreValue | null>(null);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState>(() => loadState());
   const [ready, setReady] = useState(false);
+  const lastBackupAt = useRef(0);
 
   useEffect(() => {
     setReady(true);
@@ -189,13 +225,33 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     } catch {
       /* storage full or blocked — the app keeps working in memory */
     }
+    try {
+      const now = Date.now();
+      if (now - lastBackupAt.current > BACKUP_MIN_GAP_MS) {
+        lastBackupAt.current = now;
+        localStorage.setItem(BACKUP_KEY, JSON.stringify({ savedAt: new Date().toISOString(), state }));
+      }
+    } catch {
+      /* the snapshot is best effort */
+    }
   }, [state]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = state.settings.theme;
+    const root = document.documentElement;
+    root.dataset.theme = state.settings.theme;
+    root.dataset.accent = state.settings.accent ?? 'corner';
+    root.dataset.chat = state.settings.chatStyle ?? 'bubbles';
+    root.dataset.chatText = state.settings.chatTextSize ?? 'normal';
+    root.dataset.motion = state.settings.motion ?? 'full';
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', state.settings.theme === 'dark' ? '#08090b' : '#f3f3f1');
-  }, [state.settings.theme]);
+  }, [
+    state.settings.theme,
+    state.settings.accent,
+    state.settings.chatStyle,
+    state.settings.chatTextSize,
+    state.settings.motion,
+  ]);
 
   const update = useCallback((patch: Partial<AppState>) => {
     setState((s) => ({ ...s, ...patch }));
@@ -286,6 +342,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }));
   }, []);
 
+  const updateCalendarEvent = useCallback((id: string, patch: Partial<CalendarEvent>) => {
+    setState((s) => ({
+      ...s,
+      calendar: s.calendar.map((event) => (event.id === id ? { ...event, ...patch } : event)),
+    }));
+  }, []);
+
   const removeCalendarEvent = useCallback((id: string) => {
     setState((s) => ({ ...s, calendar: s.calendar.filter((e) => e.id !== id) }));
   }, []);
@@ -314,6 +377,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setState(normalizeState(next));
   }, []);
 
+  const restoreLocalBackup = useCallback(() => {
+    const backup = readLocalBackup();
+    if (!backup) return false;
+    setState(backup.state);
+    return true;
+  }, []);
+
   const value = useMemo<StoreValue>(
     () => ({
       state,
@@ -333,12 +403,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       stopProgram,
       addCheckin,
       addCalendarEvent,
+      updateCalendarEvent,
       removeCalendarEvent,
       saveWeekPlan,
       clearWeekPlan,
       reset,
       exportData,
       restoreState,
+      restoreLocalBackup,
     }),
     [
       state,
@@ -358,12 +430,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       stopProgram,
       addCheckin,
       addCalendarEvent,
+      updateCalendarEvent,
       removeCalendarEvent,
       saveWeekPlan,
       clearWeekPlan,
       reset,
       exportData,
       restoreState,
+      restoreLocalBackup,
     ],
   );
 

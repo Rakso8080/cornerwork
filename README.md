@@ -56,7 +56,7 @@ The app uses hash routing (`/#/week`, `/#/camera`, etc.), so GitHub Pages needs 
 The Circle needs a free Supabase project so two phones can share requests and progress. Until it is configured, the rest of the app works normally and the Circle shows a setup message.
 
 1. Create a free project at [database.new](https://database.new/).
-2. In **SQL Editor**, paste the contents of [`supabase/social.sql`](./supabase/social.sql) and run it once. Then run, in order, [`supabase/chat.sql`](./supabase/chat.sql), [`supabase/crew-training-loop.sql`](./supabase/crew-training-loop.sql) and [`supabase/circle-next.sql`](./supabase/circle-next.sql). Each file is safe to run again.
+2. In **SQL Editor**, paste the contents of [`supabase/social.sql`](./supabase/social.sql) and run it once. Then run, in order, [`supabase/chat.sql`](./supabase/chat.sql), [`supabase/crew-training-loop.sql`](./supabase/crew-training-loop.sql), [`supabase/circle-next.sql`](./supabase/circle-next.sql) and [`supabase/class-rsvp.sql`](./supabase/class-rsvp.sql). Each file is safe to run again. `class-rsvp.sql` is what lets friends see your “I’m going” / “I’m not coming” answers and sends them a notification when it changes.
 3. In **Authentication → Providers**, enable **Anonymous sign-ins**. CORNERWORK uses an anonymous device identity, so friends do not need to create an email/password account.
 4. In **Project Settings → API**, copy the **Project URL** and the **anon public** key.
 5. Create `.env.local` next to `package.json`:

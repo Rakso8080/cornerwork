@@ -51,6 +51,7 @@ export default function CustomWorkouts({
   const existing = initialId && !incoming ? state.customWorkouts.find((w) => w.id === initialId) : undefined;
   const [draft, setDraft] = useState<CustomWorkout | null>(() => incoming ?? (initialId ? existing ?? blankWorkout() : null));
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [shared, setShared] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -501,7 +502,8 @@ export default function CustomWorkouts({
           <SectionHead title={`Saved · ${state.customWorkouts.length}`} />
           <div className="stack">
             {state.customWorkouts.map((w) => (
-              <div key={w.id} className="custom-row card">
+              <div key={w.id}>
+              <div className="custom-row card">
                 <button type="button" className="custom-main" onClick={() => setDraft(w)}>
                   <span className="builder-index display">{String(w.blocks.length).padStart(2, '0')}</span>
                   <span className="list-main">
@@ -524,6 +526,33 @@ export default function CustomWorkouts({
                 >
                   <IconPlay size={14} /> Start
                 </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Delete ${w.name}`}
+                  aria-expanded={deleteId === w.id}
+                  onClick={() => setDeleteId(deleteId === w.id ? null : w.id)}
+                >
+                  <IconTrash size={16} />
+                </button>
+              </div>
+              {deleteId === w.id && (
+                <div className="circle-actions mt-8">
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => {
+                      deleteCustomWorkout(w.id);
+                      setDeleteId(null);
+                    }}
+                  >
+                    Delete “{w.name}”
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleteId(null)}>
+                    Keep
+                  </button>
+                </div>
+              )}
               </div>
             ))}
           </div>

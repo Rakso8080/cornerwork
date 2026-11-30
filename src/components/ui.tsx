@@ -2,6 +2,25 @@ import { useEffect, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IconChevronLeft, IconClose, IconMinus, IconPlus } from './Icons';
 
+/** Wraps every case-insensitive match of `query` in <mark> so search hits are visible. */
+export function HighlightedText({ text, query }: { text: string; query: string }) {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return <>{text}</>;
+  const haystack = text.toLowerCase();
+  const parts: ReactNode[] = [];
+  let from = 0;
+  let index = haystack.indexOf(needle);
+  while (index !== -1) {
+    if (index > from) parts.push(text.slice(from, index));
+    parts.push(<mark key={index}>{text.slice(index, index + needle.length)}</mark>);
+    from = index + needle.length;
+    index = haystack.indexOf(needle, from);
+  }
+  if (from === 0) return <>{text}</>;
+  parts.push(text.slice(from));
+  return <>{parts}</>;
+}
+
 export function Chip({
   children,
   active,

@@ -1384,14 +1384,16 @@ export function buildStrengthWorkout(
   equipment: Equipment[],
   category: StrengthCategory | 'Full body',
   count = 5,
+  accept?: (exercise: Exercise) => boolean,
 ): Exercise[] {
+  const fits = (exercise: Exercise) => !accept || accept(exercise);
   const pick = (c: StrengthCategory) => {
-    const pool = strengthPool(level, equipment, c);
+    const pool = strengthPool(level, equipment, c).filter(fits);
     if (!pool.length) return undefined;
     return pool[Math.floor(Math.random() * pool.length)];
   };
   if (category !== 'Full body') {
-    const pool = strengthPool(level, equipment, category);
+    const pool = strengthPool(level, equipment, category).filter(fits);
     const shuffled = [...pool].sort(() => Math.random() - 0.5);
     return shuffled.slice(0, Math.min(count, shuffled.length));
   }

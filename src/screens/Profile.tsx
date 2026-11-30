@@ -1,8 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import type { AppState, Equipment, Level, NotificationPrefs, Profile as ProfileType, Stance } from '../types';
+import type {
+  Accent,
+  AcheArea,
+  AppState,
+  Equipment,
+  Level,
+  NotificationPrefs,
+  Profile as ProfileType,
+  Stance,
+} from '../types';
 import { EQUIPMENT_LABELS } from '../data/strength';
 import { programById } from '../data/programs';
-import { parseBackup, useStore } from '../lib/store';
+import { parseBackup, readLocalBackup, useStore } from '../lib/store';
+import { ACHE_AREAS, activeAches } from '../lib/aches';
 import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
 import { useInstallPrompt } from '../lib/install';
@@ -11,6 +21,13 @@ import { fileToAvatar } from '../lib/image';
 import { Chip, Modal, PageHead, Segmented, SectionHead, Stepper, Switch } from '../components/ui';
 import { IconArrowRight, IconCamera, IconCheck, IconEdit, IconSound, IconSparkle, IconTimer, IconTrash, IconUsers } from '../components/Icons';
 import { AI_DEFAULT_BASE, AI_DEFAULT_MODEL, clearAiSettings, getAiSettings, saveAiSettings, testAi } from '../lib/ai';
+
+const ACCENTS: { id: Accent; label: string }[] = [
+  { id: 'corner', label: 'Corner red' },
+  { id: 'ember', label: 'Ember' },
+  { id: 'steel', label: 'Steel' },
+  { id: 'sage', label: 'Sage' },
+];
 
 const GOALS = [
   'Get fit through boxing',
@@ -48,7 +65,18 @@ function initials(name: string) {
 }
 
 export default function Profile({ navigate }: { navigate: (path: string) => void }) {
-  const { state, saveProfile, saveAthlete, setSettings, stopProgram, exportData, reset, restoreState } = useStore();
+  const {
+    state,
+    update,
+    saveProfile,
+    saveAthlete,
+    setSettings,
+    stopProgram,
+    exportData,
+    reset,
+    restoreState,
+    restoreLocalBackup,
+  } = useStore();
   const social = useSocial();
   const { friends, incoming } = social;
   const [draft, setDraft] = useState<ProfileType>({ ...state.profile });
@@ -66,6 +94,10 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
   const [restorePreview, setRestorePreview] = useState<AppState | null>(null);
   const [restoreError, setRestoreError] = useState('');
   const [restoreNotice, setRestoreNotice] = useState('');
+  const [draftAche, setDraftAche] = useState<AcheArea | null>(null);
+  const [localBackup, setLocalBackup] = useState(() => readLocalBackup());
+  const [confirmSnapshot, setConfirmSnapshot] = useState(false);
+  const aches = activeAches(state.aches);
   const [aiBase, setAiBase] = useState(() => getAiSettings()?.baseUrl ?? AI_DEFAULT_BASE);
   const [aiModel, setAiModel] = useState(() => getAiSettings()?.model ?? AI_DEFAULT_MODEL);
   const [aiKey, setAiKey] = useState(() => getAiSettings()?.key ?? '');
@@ -727,6 +759,54 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
             onChange={(v) => setSettings({ theme: v })}
           />
         </div>
+        <div className="field">
+          <span className="eyebrow">Accent colour</span>
+          <div className="chip-wrap">
+            {ACCENTS.map((accent) => (
+              <Chip
+                key={accent.id}
+                active={(state.settings.accent ?? 'corner') === accent.id}
+                onClick={() => setSettings({ accent: accent.id })}
+              >
+                {accent.label}
+              </Chip>
+            ))}
+          </div>
+          <p className="tiny muted">Changes buttons, rings and highlights across the app.</p>
+        </div>
+        <div className="field">
+          <span className="eyebrow">Start screen</span>
+          <Segmented
+            options={['home', 'train'] as const}
+            value={state.settings.startScreen ?? 'home'}
+            onChange={(v) => setSettings({ startScreen: v })}
+          />
+          <p className="tiny muted">Where the app opens when you launch it without a link.</p>
+        </div>
+        <div className="field">
+          <span className="eyebrow">Chat look</span>
+          <Segmented
+            options={['bubbles', 'compact', 'flat'] as const}
+            value={state.settings.chatStyle ?? 'bubbles'}
+            onChange={(v) => setSettings({ chatStyle: v })}
+          />
+          <p className="tiny muted">Bubbles for two-sided chats, compact for small screens, flat for long reads.</p>
+        </div>
+        <div className="field">
+          <span className="eyebrow">Chat text size</span>
+          <Segmented
+            options={['small', 'normal', 'large'] as const}
+            value={state.settings.chatTextSize ?? 'normal'}
+            onChange={(v) => setSettings({ chatTextSize: v })}
+          />
+          <p className="tiny muted">Only message text changes; the rest of the app stays as it is.</p>
+        </div>
+        <Switch
+          label="Reduce motion"
+          hint="Turns off transitions, the confetti and the other animated flourishes"
+          checked={(state.settings.motion ?? 'full') === 'reduced'}
+          onChange={(v) => setSettings({ motion: v ? 'reduced' : 'full' })}
+        />
         <Switch
           label="Sound signals"
           hint="Bell, rest and ten-second warning"
@@ -781,6 +861,66 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
         <p className="tiny muted">
           Voice uses your device&apos;s speech engine. Nothing is sent anywhere. Sound is never required to train.
         </p>
+      </section>
+
+      <section className="card">
+        <SectionHead title="Body" />
+        <p className="small muted">
+          Flag a niggle and Strength keeps that area out of the plan for a week. Nothing leaves this device.
+        </p>
+        <div className="chip-wrap mt-12">
+          {ACHE_AREAS.map((area) => (
+            <Chip key={area} active={draftAche === area} onClick={() => setDraftAche(area)}>
+              {area}
+            </Chip>
+          ))}
+        </div>
+        <div className="combo-actions mt-12">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={!draftAche}
+            onClick={() => {
+              if (!draftAche) return;
+              const until = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+              update({
+                aches: [
+                  ...(state.aches ?? []),
+                  {
+                    id: crypto.randomUUID(),
+                    area: draftAche,
+                    level: 3,
+                    until,
+                    createdAt: new Date().toISOString(),
+                  },
+                ],
+              });
+              setDraftAche(null);
+            }}
+          >
+            Log for 7 days
+          </button>
+        </div>
+        {aches.length > 0 ? (
+          <div className="logged-sets mt-12">
+            {aches.map((ache) => (
+              <div className="logged-set-row" key={ache.id}>
+                <span className="small">{ache.area}</span>
+                <span className="tiny muted">until {ache.until}</span>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Clear ${ache.area}`}
+                  onClick={() => update({ aches: (state.aches ?? []).filter((item) => item.id !== ache.id) })}
+                >
+                  <IconTrash size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="tiny muted mt-12">Nothing flagged right now.</p>
+        )}
       </section>
 
       <section className="card">
@@ -872,6 +1012,23 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
           <button type="button" className="btn btn-ghost" onClick={() => backupRef.current?.click()}>
             Restore from file
           </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={!localBackup}
+            onClick={() => {
+              if (!confirmSnapshot) {
+                setConfirmSnapshot(true);
+                return;
+              }
+              const restored = restoreLocalBackup();
+              setConfirmSnapshot(false);
+              setLocalBackup(readLocalBackup());
+              setRestoreNotice(restored ? 'Restored the last automatic snapshot.' : 'No snapshot to restore.');
+            }}
+          >
+            {confirmSnapshot ? 'Replace with snapshot · tap again' : 'Restore last snapshot'}
+          </button>
           <button type="button" className="btn btn-danger" onClick={() => setConfirmReset(true)}>
             Delete everything
           </button>
@@ -887,6 +1044,11 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
             void pickBackup(file);
           }}
         />
+        <p className="tiny muted mt-12">
+          {localBackup
+            ? `Automatic snapshot: ${new Date(localBackup.savedAt).toLocaleString()} · ${localBackup.state.sessions.length} sessions`
+            : 'Automatic snapshot: none yet. One is written as you train.'}
+        </p>
         {restoreError && (
           <p className="form-error mt-12" role="status">
             {restoreError}

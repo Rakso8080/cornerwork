@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Location } from '../lib/router';
 import type { CircleNotification, ConversationSummary } from '../types';
 import { useStore } from '../lib/store';
 import { useSocial } from '../lib/social';
 import { computeStats } from '../lib/stats';
+import { calendarEventTitle, classReminderBody, dueClassReminder } from '../lib/classes';
 import { buildStamp, remoteBuild } from '../lib/version';
 import { IconBell, IconCalendar, IconChat, IconChart, IconFlame, IconGlove, IconHome, IconSearch, IconUser, IconUsers } from './Icons';
 
@@ -63,6 +64,13 @@ function notificationNotice(notification: CircleNotification): InAppNotice | nul
         title: 'Weekly pact',
         body: 'The pact week closed. See how the crew did — a count, not a ranking.',
         path: 'circle',
+      };
+    case 'class_rsvp':
+      return {
+        key: notification.id,
+        title: 'Class plan shared',
+        body: `${notification.actorName || 'A friend'} updated a class or gym plan.`,
+        path: 'week/calendar',
       };
     case 'digest':
       return {
@@ -183,6 +191,39 @@ export default function Layout({
     const next = notificationNotice(fresh);
     if (next) showNotice(next);
   }, [configured, location.name, notifications, session, showNotice]);
+
+  // Class and gym reminders run while the app is open. The .ics download is the
+  // one that survives a closed tab, so both paths stay available.
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const classReminder = useMemo(
+    () => dueClassReminder(state.calendar, new Date(clock)),
+    [state.calendar, clock],
+  );
+
+  useEffect(() => {
+    if (!classReminder) return;
+    const key = `cornerwork.classReminder.${classReminder.id}.${classReminder.date}.${classReminder.start ?? ''}`;
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, '1');
+    } catch {
+      /* storage blocked: the in-app notice still appears once */
+    }
+    const title = `${calendarEventTitle(classReminder)} soon`;
+    const body = classReminderBody(classReminder) || 'Your class is coming up.';
+    showNotice({ key, title, body, path: 'week/calendar' });
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(title, { body, tag: key });
+      } catch {
+        /* the in-app notice already covers it */
+      }
+    }
+  }, [classReminder, showNotice]);
 
   useEffect(() => {
     if (!configured || !session || conversationsLoading) return;

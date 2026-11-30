@@ -1,5 +1,6 @@
 import { useMemo, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import { useStore } from '../lib/store';
 
 const COLORS = ['#ff3b23', '#ffd166', '#4ade80', '#60a5fa', '#f472b6', '#ffffff'];
 
@@ -10,6 +11,7 @@ function rand(seed: number): number {
 }
 
 export default function Confetti({ count = 42 }: { count?: number }) {
+  const { state } = useStore();
   const pieces = useMemo(
     () =>
       Array.from({ length: count }, (_, index) => ({
@@ -26,6 +28,8 @@ export default function Confetti({ count = 42 }: { count?: number }) {
       })),
     [count],
   );
+
+  if ((state.settings.motion ?? 'full') === 'reduced') return null;
 
   return createPortal(
     <div className="confetti" aria-hidden>
