@@ -1,6 +1,8 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { IconChevronLeft, IconClose, IconMinus, IconPlus } from './Icons';
+import { IconChevronLeft, IconClose, IconMinus, IconPlus } from './Icons.tsx';
+import { tr } from '../lib/i18n.ts';
+import { t } from '../lib/i18n.ts';
 
 /** Wraps every case-insensitive match of `query` in <mark> so search hits are visible. */
 export function HighlightedText({ text, query }: { text: string; query: string }) {
@@ -51,18 +53,28 @@ export function Segmented<T extends string>({
   value: T;
   onChange: (v: T) => void;
 }) {
+  // Arrow keys move between the options, like any other tab list.
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+    event.preventDefault();
+    const index = Math.max(0, options.indexOf(value));
+    const step = event.key === 'ArrowRight' ? 1 : -1;
+    onChange(options[(index + step + options.length) % options.length]);
+  };
+
   return (
-    <div className="seg" role="tablist">
+    <div className="seg" role="tablist" onKeyDown={onKeyDown}>
       {options.map((opt) => (
         <button
           key={opt}
           type="button"
           role="tab"
           aria-selected={value === opt}
+          tabIndex={value === opt ? 0 : -1}
           className={`seg-item${value === opt ? ' is-on' : ''}`}
           onClick={() => onChange(opt)}
         >
-          {opt}
+          {tr(String(opt))}
         </button>
       ))}
     </div>
@@ -245,7 +257,7 @@ export function Modal({
       <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>{title}</h3>
-          <button type="button" className="icon-btn" aria-label="Close" onClick={onClose}>
+          <button type="button" className="icon-btn" aria-label={t("Close")} onClick={onClose}>
             <IconClose size={20} />
           </button>
         </div>
@@ -287,7 +299,7 @@ export function Switch({
   );
 }
 
-export function BackButton({ onClick, label = 'Back' }: { onClick: () => void; label?: string }) {
+export function BackButton({ onClick, label = t('Back') }: { onClick: () => void; label?: string }) {
   return (
     <button type="button" className="back-btn" onClick={onClick}>
       <IconChevronLeft size={18} />

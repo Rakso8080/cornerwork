@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { SessionPlan } from '../types';
+import type { SessionPlan } from '../types.ts';
 
 export interface EngineApi {
   index: number;

@@ -1,5 +1,5 @@
-import { PUNCHES } from '../data/combinations';
-import type { Stance } from '../types';
+import { PUNCHES } from '../data/combinations.ts';
+import type { Stance } from '../types.ts';
 
 /** The athlete's own left/right, not the image's. */
 export type PadSide = 'left' | 'right';

@@ -1,5 +1,6 @@
-import type { CalendarEvent, CalendarEventType, ClassKind, FriendClassPlan, Level, SessionRecord } from '../types';
-import { addDays, dayKey, startOfWeek, uid } from './format.ts';
+import { localeFor, t, tr } from './i18n.ts';
+import type { CalendarEvent, CalendarEventType, ClassKind, FriendClassPlan, Level, SessionRecord } from '../types.ts';
+import { addDays, dayKey, startOfWeek, uid, xpFor } from './format.ts';
 
 export const EVENT_TYPE_LABEL: Record<CalendarEventType, string> = {
   boxing: 'Boxing',
@@ -18,7 +19,7 @@ export const EVENT_TYPE_OPTIONS: { value: CalendarEventType; label: string; hint
 ];
 
 export function calendarEventTitle(event: Pick<CalendarEvent, 'title' | 'type'>): string {
-  return event.title || EVENT_TYPE_LABEL[event.type];
+  return event.title || tr(EVENT_TYPE_LABEL[event.type]);
 }
 
 /** Classes and gym sessions are the calendar entries you book and attend. */
@@ -42,13 +43,13 @@ export function classMinutes(event: Pick<CalendarEvent, 'duration'>): number {
   return Math.max(5, Math.min(300, minutes));
 }
 
-/** Showing up earns the same shape of XP as a logged session: minutes × 1.5 + 20. */
+/** Showing up earns the same duration-aware XP as a logged session. */
 export function xpForClass(minutes: number): number {
-  return Math.round(Math.max(5, Math.min(300, minutes)) * 1.5) + 20;
+  return xpFor(Math.max(5, Math.min(300, minutes)), 0, 1);
 }
 
 export function classTimeLabel(start?: string): string {
-  if (!start) return 'All day';
+  if (!start) return t('All day');
   const [h, m] = start.split(':').map(Number);
   if (Number.isNaN(h)) return start;
   const suffix = h >= 12 ? 'pm' : 'am';
@@ -67,21 +68,21 @@ export function classWhenLabel(event: CalendarEvent, now: Date = new Date()): st
   const start = eventStartsAt(event);
   if (!start) return time;
   const diff = Math.round((startOfDay(start) - startOfDay(now)) / 86400000);
-  if (diff === 0) return `Today · ${time}`;
-  if (diff === 1) return `Tomorrow · ${time}`;
-  if (diff === -1) return `Yesterday · ${time}`;
+  if (diff === 0) return t('{when} · {time}', { when: t('Today'), time });
+  if (diff === 1) return t('{when} · {time}', { when: t('Tomorrow'), time });
+  if (diff === -1) return t('{when} · {time}', { when: t('Yesterday'), time });
   return `${start.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} · ${time}`;
 }
 
 export function countdownLabel(ms: number): string {
-  if (ms <= 0) return 'Starting now';
+  if (ms <= 0) return t('Starting now');
   const minutes = Math.round(ms / 60000);
-  if (minutes < 60) return `In ${Math.max(1, minutes)} min`;
+  if (minutes < 60) return t('In {n} min', { n: Math.max(1, minutes) });
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  if (hours < 24) return rest ? `In ${hours}h ${rest}m` : `In ${hours}h`;
+  if (hours < 24) return rest ? t('In {h}h {m}m', { h: hours, m: rest }) : t('In {h}h', { h: hours });
   const days = Math.round(hours / 24);
-  return days === 1 ? 'Tomorrow' : `In ${days} days`;
+  return days === 1 ? t('Tomorrow') : t('In {n} days', { n: days });
 }
 
 /** The next class or gym session you have not said no to. */
@@ -128,6 +129,40 @@ export function friendsAt(event: CalendarEvent, friends: FriendClassPlan[]): Fri
 
 export function sharesWithFriends(event: Pick<CalendarEvent, 'shared'>): boolean {
   return event.shared !== false;
+}
+
+/**
+ * A class you already trained through, found by overlapping the logged session
+ * with the class window. Ten minutes of overlap is the floor, so walking past a
+ * class does not count; the longest overlap wins when two things run at once.
+ */
+export function overlappingClass(
+  session: Pick<SessionRecord, 'startedAt' | 'endedAt' | 'durationSec'>,
+  events: CalendarEvent[],
+  minOverlapMin = 10,
+): CalendarEvent | null {
+  const start = new Date(session.startedAt).getTime();
+  if (Number.isNaN(start)) return null;
+  const ended = new Date(session.endedAt).getTime();
+  const end = Number.isNaN(ended) ? start + Math.max(1, session.durationSec) * 1000 : ended;
+  if (end <= start) return null;
+  let best: { event: CalendarEvent; overlap: number } | null = null;
+  for (const event of events) {
+    if (!isClassEvent(event) || event.attendedAt || event.rsvp === 'not-going') continue;
+    const classStart = eventStartsAt(event);
+    if (!classStart) continue;
+    const classEnd = classStart.getTime() + classMinutes(event) * 60000;
+    const overlap = Math.min(end, classEnd) - Math.max(start, classStart.getTime());
+    if (overlap < minOverlapMin * 60000) continue;
+    if (!best || overlap > best.overlap) best = { event, overlap };
+  }
+  return best?.event ?? null;
+}
+
+/** How an attended class reads when it has no XP of its own (auto-linked session). */
+export function attendanceLabel(event: CalendarEvent): string {
+  if (!event.attendedAt) return '';
+  return event.xpEarned ? `Attended · +${event.xpEarned} XP` : 'Attended · from your session';
 }
 
 /**

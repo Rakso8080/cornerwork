@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import type { ParsedBlock, ParsedWorkout } from '../lib/parse-plan';
-import { mergeParsedWorkouts, parsePlanText, parsedToWorkout, planTypeFor } from '../lib/parse-plan';
-import { aiConfigured, generatePlan, getAiSettings } from '../lib/ai';
-import { useStore } from '../lib/store';
-import { MAX_BLOCKS, MAX_ROUNDS, MIN_BLOCK_SEC, MIN_ROUNDS, customPlan } from '../lib/custom';
-import { launch } from '../lib/start';
-import { clamp } from '../lib/format';
-import { PageHead } from '../components/ui';
-import { IconArrowRight, IconCheck, IconPlay, IconSparkle, IconTrash } from '../components/Icons';
+import { getLang, t } from '../lib/i18n.ts';
+import type { ParsedBlock, ParsedWorkout } from '../lib/parse-plan.ts';
+import { mergeParsedWorkouts, parsePlanText, parsedToWorkout, planTypeFor } from '../lib/parse-plan.ts';
+import { aiConfigured, generatePlan, getAiSettings } from '../lib/ai.ts';
+import { useStore } from '../lib/store.tsx';
+import { MAX_BLOCKS, MAX_ROUNDS, MIN_BLOCK_SEC, MIN_ROUNDS, customPlan } from '../lib/custom.ts';
+import { launch } from '../lib/start.ts';
+import { clamp } from '../lib/format.ts';
+import { PageHead } from '../components/ui.tsx';
+import { IconArrowRight, IconCheck, IconPlay, IconSparkle, IconTrash } from '../components/Icons.tsx';
 
 const SAMPLE = `Push day
 Bench press 4x6
@@ -43,7 +44,7 @@ export default function ImportPlan({
     setError('');
     setSaved('');
     if (!text.trim()) {
-      setError('Paste a workout first.');
+      setError(t('Paste a workout first.'));
       return;
     }
     setBusy('read');
@@ -51,7 +52,7 @@ export default function ImportPlan({
     setBusy(null);
     if (!parsed.length) {
       setWorkouts([]);
-      setError('No exercises found. Put one exercise per line, like “Bench press 4x6”.');
+      setError(t('No exercises found. Put one exercise per line, like “Bench press 4x6”.'));
       return;
     }
     setWorkouts(mergeParsedWorkouts(parsed));
@@ -61,21 +62,25 @@ export default function ImportPlan({
     setError('');
     setSaved('');
     if (!text.trim()) {
-      setError('Paste a workout first.');
+      setError(t('Paste a workout first.'));
       return;
     }
     setBusy('ai');
     try {
-      const parsed = await generatePlan(text, {
-        level: state.profile.experience,
-        equipment: state.profile.equipment,
-        goal: state.profile.goal,
-        limitations: state.profile.limitations,
-        minutes: state.profile.duration,
-      });
+      const parsed = await generatePlan(
+        text,
+        {
+          level: state.profile.experience,
+          equipment: state.profile.equipment,
+          goal: state.profile.goal,
+          limitations: state.profile.limitations,
+          minutes: state.profile.duration,
+        },
+        getLang(),
+      );
       setWorkouts(mergeParsedWorkouts(parsed));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The AI request failed.');
+      setError(err instanceof Error ? err.message : t('The AI request failed.'));
     } finally {
       setBusy(null);
     }
@@ -109,7 +114,7 @@ export default function ImportPlan({
   const save = (startFirst: boolean) => {
     const ready = workouts.filter((workout) => workout.blocks.length);
     if (!ready.length) {
-      setError('Nothing to save yet. Read the text locally first.');
+      setError(t('Nothing to save yet. Read the text locally first.'));
       return;
     }
     const built = ready.map(parsedToWorkout);
@@ -126,15 +131,15 @@ export default function ImportPlan({
   return (
     <div className="screen">
       <PageHead
-        eyebrow="Import"
-        title="Paste a workout."
-        sub="Paste a workout or plan from Notes. Sets and reps become a session you can edit, save and start. Nothing is uploaded unless you use AI."
+        eyebrow={t('Import')}
+        title={t('Paste a workout.')}
+        sub={t('Paste a workout or plan from Notes. Sets and reps become a session you can edit, save and start. Nothing is uploaded unless you use AI.')}
         onBack={back}
       />
 
       <section className="card">
         <label className="field">
-          <span className="eyebrow">Your text</span>
+          <span className="eyebrow">{t('Your text')}</span>
           <textarea
             className="input textarea import-text"
             rows={8}
@@ -150,7 +155,7 @@ export default function ImportPlan({
 
         <div className="combo-actions">
           <button type="button" className="btn btn-primary" onClick={readLocally} disabled={busy !== null}>
-            {busy === 'read' ? 'Reading…' : 'Read locally'}
+            {busy === 'read' ? t('Reading…') : t('Read locally')}
           </button>
           <button
             type="button"
@@ -158,22 +163,22 @@ export default function ImportPlan({
             onClick={() => void writeWithAi()}
             disabled={busy !== null || !canUseAi}
           >
-            <IconSparkle size={15} /> {busy === 'ai' ? 'Writing…' : 'Write with AI'}
+            <IconSparkle size={15} /> {busy === 'ai' ? t('Writing…') : t('Write with AI')}
           </button>
         </div>
 
         {!canUseAi && (
           <p className="tiny muted mt-12">
-            AI needs a key on this device. Add one in{' '}
+            {t('AI needs a key on this device. Add one in')}{' '}
             <button type="button" className="text-link" onClick={() => navigate('profile')}>
-              Profile
+              {t('Profile')}
             </button>{' '}
-            → AI plan writer. Reading the text works without it.
+            {t('→ AI plan writer. Reading the text works without it.')}
           </p>
         )}
         {canUseAi && getAiSettings() && (
           <p className="tiny muted mt-12">
-            Reading happens on this device. “Write with AI” uses your saved key, model and base URL.
+            {t("Reading happens on this device. “Write with AI” uses your saved key, model and base URL.")}
           </p>
         )}
 
@@ -201,7 +206,7 @@ export default function ImportPlan({
             <span className="eyebrow">
               {workouts.length} session{workouts.length === 1 ? '' : 's'} · {usedAi ? 'AI' : 'read locally'}
             </span>
-            <span className="tiny muted">Edit anything before saving</span>
+            <span className="tiny muted">{t('Edit anything before saving')}</span>
           </div>
 
           <div className="stack mt-12">
@@ -250,7 +255,7 @@ export default function ImportPlan({
 
                       <div className="import-controls">
                         <div className="import-control">
-                          <span className="eyebrow">Work</span>
+                          <span className="eyebrow">{t('Work')}</span>
                           <div className="import-steppers">
                             <button
                               type="button"
@@ -281,7 +286,7 @@ export default function ImportPlan({
                         </div>
 
                         <div className="import-control">
-                          <span className="eyebrow">Sets</span>
+                          <span className="eyebrow">{t('Sets')}</span>
                           <div className="import-steppers">
                             <button
                               type="button"
@@ -312,12 +317,12 @@ export default function ImportPlan({
                         </div>
 
                         <div className="import-control">
-                          <span className="eyebrow">Reps</span>
+                          <span className="eyebrow">{t('Reps')}</span>
                           <input
                             className="input import-reps-input"
                             value={block.reps ?? ''}
                             maxLength={16}
-                            placeholder="Timed"
+                            placeholder={t('Timed')}
                             aria-label={`Reps per set for ${block.label}`}
                             onChange={(event) =>
                               patchBlock(workoutIndex, blockIndex, {
@@ -333,7 +338,7 @@ export default function ImportPlan({
                         </div>
 
                         <div className="import-control">
-                          <span className="eyebrow">Rest</span>
+                          <span className="eyebrow">{t('Rest')}</span>
                           <div className="import-steppers">
                             <button
                               type="button"
@@ -387,7 +392,7 @@ export default function ImportPlan({
           <span className="empty-icon">
             <IconSparkle size={24} />
           </span>
-          <p className="display">One line per exercise.</p>
+          <p className="display">{t('One line per exercise.')}</p>
           <p className="small muted">
             “Bench press 4x6”, “Leg press 3 sets of 12”, “Bench press 60 kg 3×8”, “Treadmill 20 min”. Headings like
             “Push day” or “Day 2” split it into separate workouts. Sets and reps are kept, and weights stay on the line

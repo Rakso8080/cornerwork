@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import type { Equipment, Level, SessionRecord } from '../types';
-import type { Exercise, StrengthCategory } from '../data/strength';
+import { t, tr } from '../lib/i18n.ts';
+import type { Equipment, Level, SessionRecord } from '../types.ts';
+import type { Exercise, StrengthCategory } from '../data/strength.ts';
 import {
   EQUIPMENT_LABELS,
   EXERCISES,
@@ -9,16 +10,17 @@ import {
   buildStrengthWorkout,
   exerciseAliases,
   strengthPool,
-} from '../data/strength';
-import { useStore } from '../lib/store';
-import { lastExerciseSession } from '../lib/stats';
-import { acheAreas, exerciseFitsAches } from '../lib/aches';
-import { relativeDate } from '../lib/format';
-import { makeStrengthPlan, planMinutes } from '../lib/build';
-import { launch } from '../lib/start';
-import { Chip, Modal, PageHead, Segmented } from '../components/ui';
-import MotionFigure from '../components/MotionFigure';
-import LiftProgress from '../components/LiftProgress';
+} from '../data/strength.ts';
+import { useStore } from '../lib/store.tsx';
+import { lastExerciseSession } from '../lib/stats.ts';
+import { acheAreas, exerciseFitsAches } from '../lib/aches.ts';
+import { relativeDate, minutes } from '../lib/format.ts';
+import { makeStrengthPlan, planMinutes } from '../lib/build.ts';
+import { launch } from '../lib/start.ts';
+import { Chip, Modal, PageHead, Segmented } from '../components/ui.tsx';
+import MotionFigure from '../components/MotionFigure.tsx';
+import LiftProgress from '../components/LiftProgress.tsx';
+import { platesPerSide, suggestNextLoad, warmupSets } from '../lib/training.ts';
 import {
   IconArrowRight,
   IconCamera,
@@ -27,7 +29,7 @@ import {
   IconPlay,
   IconSearch,
   IconShuffle,
-} from '../components/Icons';
+} from '../components/Icons.tsx';
 
 const CAMERA_DRILL_FOR: Record<string, string> = {
   'push-up': 'push-up',
@@ -176,10 +178,20 @@ export default function Strength({
 
   const detailLast = detail ? lastLiftLine(state.sessions, detail.id) : null;
 
+  // What the last session earned: a step up once every set hit eight reps.
+  const nextLoads = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof suggestNextLoad>>();
+    for (const exercise of exercises) map.set(exercise.id, suggestNextLoad(state.sessions, exercise.id));
+    return map;
+  }, [exercises, state.sessions]);
+  const detailSuggestion = detail ? suggestNextLoad(state.sessions, detail.id) : null;
+  const detailPlates = detailSuggestion ? platesPerSide(detailSuggestion.weight, detailSuggestion.unit) : null;
+  const detailWarmups = detailSuggestion ? warmupSets(detailSuggestion.weight, detailSuggestion.unit) : [];
+
   const equipmentSummary =
     !equipment.length || equipment.includes('none')
-      ? 'Bodyweight only'
-      : equipment.filter((item) => item !== 'none').map(label).join(' + ');
+      ? t('Bodyweight only')
+      : equipment.filter((item) => item !== 'none').map((item) => tr(label(item))).join(' + ');
 
   const library = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -205,9 +217,9 @@ export default function Strength({
   return (
     <div className="screen">
       <PageHead
-        eyebrow="Strength"
-        title="Build the engine."
-        sub="Strong legs, a braced core and a back that holds your posture in round ten."
+        eyebrow={t('Strength')}
+        title={t('Build the engine.')}
+        sub={t('Strong legs, a braced core and a back that holds your posture in round ten.')}
         onBack={back}
       />
 
@@ -223,7 +235,7 @@ export default function Strength({
       {view === 'Build' && (
         <>
       <div className="card">
-        <span className="eyebrow">Session setup</span>
+        <span className="eyebrow">{t('Session setup')}</span>
         <div className="chip-wrap mt-12">
           {CATEGORIES.map((c) => (
             <Chip
@@ -234,7 +246,7 @@ export default function Strength({
                 regenerate(level, equipment, c);
               }}
             >
-              {c}
+              {tr(c)}
             </Chip>
           ))}
         </div>
@@ -255,9 +267,9 @@ export default function Strength({
         <button type="button" className="setup-equipment" onClick={() => setEquipmentOpen(true)}>
           <IconDumbbell size={18} />
           <span className="list-main">
-            <span className="mini-title">Equipment</span>
+            <span className="mini-title">{t('Equipment')}</span>
             <span className="tiny muted block">
-              {equipmentSummary} · {availableCount} movements
+              {equipmentSummary} · {t('{count} movements', { count: availableCount })}
             </span>
           </span>
           <IconChevronRight size={16} />
@@ -266,9 +278,13 @@ export default function Strength({
 
       <section>
         <div className="row-between">
-          <span className="eyebrow">{category} session</span>
+          <span className="eyebrow">{t('{category} session', { category: tr(category) })}</span>
           <span className="tiny muted">
-            {exercises.length} exercises · {totals.sets} sets · ~{totals.minutes} min
+            {t('{count} exercises · {sets} sets · ~{minutes} min', {
+              count: exercises.length,
+              sets: totals.sets,
+              minutes: totals.minutes,
+            })}
           </span>
         </div>
         <div className="stack mt-12">
@@ -281,20 +297,34 @@ export default function Strength({
                 <span className="list-main">
                   <span className="mini-title">{ex.name}</span>
                   <span className="tiny muted block">
-                    {ex.sets} × {ex.reps} · {ex.restSec}s rest · {ex.equipment.map(label).join(' + ')}
+                    {ex.sets} × {ex.reps} · {t('{count}s rest', { count: ex.restSec })} ·{' '}
+                    {ex.equipment.map((item) => tr(label(item))).join(' + ')}
                   </span>
                   {lastLines.get(ex.id) && (
                     <span className="tiny last-lift block">{lastLines.get(ex.id)}</span>
                   )}
+                  {nextLoads.get(ex.id) && (
+                    <span className="tiny accent-text block">
+                      {nextLoads.get(ex.id)!.reason === 'progress'
+                        ? t('Next: {weight} {unit} — every set cleared eight reps.', {
+                            weight: nextLoads.get(ex.id)!.weight,
+                            unit: nextLoads.get(ex.id)!.unit,
+                          })
+                        : t('Next: hold {weight} {unit} and own every rep.', {
+                            weight: nextLoads.get(ex.id)!.weight,
+                            unit: nextLoads.get(ex.id)!.unit,
+                          })}
+                    </span>
+                  )}
                 </span>
               </button>
-              <button type="button" className="icon-btn" aria-label={`Swap ${ex.name}`} onClick={() => swap(i)}>
+              <button type="button" className="icon-btn" aria-label={t('Swap {name}', { name: ex.name })} onClick={() => swap(i)}>
                 <IconShuffle size={17} />
               </button>
             </div>
           ))}
           {!exercises.length && (
-            <p className="muted small">No exercises match that equipment. Add something or switch to bodyweight.</p>
+            <p className="muted small">{t('No exercises match that equipment. Add something or switch to bodyweight.')}</p>
           )}
         </div>
       </section>
@@ -302,26 +332,26 @@ export default function Strength({
       <div className="session-summary strength-summary card">
         <div className="summary-row">
           <div>
-            <span className="eyebrow">Ready to lift</span>
-            <p className="display summary-value">{totals.minutes} min</p>
+            <span className="eyebrow">{t('Ready to lift')}</span>
+            <p className="display summary-value">{minutes(totals.minutes)}</p>
           </div>
           <div className="summary-meta">
             <span>
-              <IconDumbbell size={15} /> {totals.sets} sets
+              <IconDumbbell size={15} /> {t('{count} sets', { count: totals.sets })}
             </span>
-            <span>{level}</span>
+            <span>{tr(level)}</span>
           </div>
         </div>
         <div className="combo-actions">
           <button type="button" className="btn btn-primary btn-lg" onClick={start} disabled={!exercises.length}>
-            <IconPlay size={16} /> Start session
+            <IconPlay size={16} /> {t('Start session')}
           </button>
           <button type="button" className="btn btn-ghost" onClick={() => regenerate()}>
-            <IconShuffle size={16} /> Shuffle
+            <IconShuffle size={16} /> {t('Shuffle')}
           </button>
         </div>
         <p className="tiny muted mt-12">
-          The timer gives each set a window. Finish your reps with clean form, then use the rest.
+          {t("The timer gives each set a window. Finish your reps with clean form, then use the rest.")}
         </p>
       </div>
         </>
@@ -338,8 +368,8 @@ export default function Strength({
           <input
             type="search"
             value={query}
-            placeholder="Search bench, cable, hamstrings…"
-            aria-label="Search the exercise library"
+            placeholder={t('Search bench, cable, hamstrings…')}
+            aria-label={t('Search the exercise library')}
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
@@ -349,7 +379,7 @@ export default function Strength({
           </Chip>
           {STRENGTH_CATEGORIES.map((c) => (
             <Chip key={c} active={libraryCategory === c} onClick={() => setLibraryCategory(c)}>
-              {c}
+              {tr(c)}
             </Chip>
           ))}
         </div>
@@ -366,7 +396,7 @@ export default function Strength({
             </button>
           ))}
           {!library.length && (
-            <p className="muted small">No movements match that search with your equipment.</p>
+            <p className="muted small">{t('No movements match that search with your equipment.')}</p>
           )}
         </div>
       </section>
@@ -375,7 +405,7 @@ export default function Strength({
       <Modal
         open={equipmentOpen}
         onClose={() => setEquipmentOpen(false)}
-        title="What do you have?"
+        title={t('What do you have?')}
         footer={
           <button type="button" className="btn btn-ghost btn-block" onClick={() => setEquipmentOpen(false)}>
             Done
@@ -383,7 +413,7 @@ export default function Strength({
         }
       >
         <p className="small muted">
-          The session and the library only use what you pick here. Bodyweight is always included.
+          {t("The session and the library only use what you pick here. Bodyweight is always included.")}
         </p>
         <div className="chip-wrap mt-12">
           {EQUIPMENT_OPTIONS.map((eq) => (
@@ -392,7 +422,7 @@ export default function Strength({
             </Chip>
           ))}
         </div>
-        <p className="tiny muted mt-16">{availableCount} movements available with this setup.</p>
+        <p className="tiny muted mt-16">{t('{count} movements available with this setup.', { count: availableCount })}</p>
       </Modal>
 
       <Modal
@@ -402,7 +432,7 @@ export default function Strength({
         footer={
           detail && (
             <button type="button" className="btn btn-ghost btn-block" onClick={() => setDetail(null)}>
-              Close
+              {t("Close")}
             </button>
           )
         }
@@ -421,27 +451,59 @@ export default function Strength({
             </div>
             <div className="detail-grid">
               <div>
-                <span className="eyebrow">Sets</span>
+                <span className="eyebrow">{t('Sets')}</span>
                 <p className="display detail-value">{detail.sets}</p>
               </div>
               <div>
-                <span className="eyebrow">Reps</span>
+                <span className="eyebrow">{t('Reps')}</span>
                 <p className="display detail-value">{detail.reps}</p>
               </div>
               <div>
-                <span className="eyebrow">Rest</span>
+                <span className="eyebrow">{t('Rest')}</span>
                 <p className="display detail-value">{detail.restSec}s</p>
               </div>
             </div>
             {detailLast && (
               <p className="notice last-lift-note">{detailLast}. Your next set starts at that weight.</p>
             )}
+            {detailSuggestion && (
+              <div className="field">
+                <span className="eyebrow">{t('On the bar')}</span>
+                <p className="small">
+                  {detailSuggestion.reason === 'progress'
+                    ? t('{weight} {unit} — up {step} from last time, because every set cleared eight reps.', {
+                        weight: detailSuggestion.weight,
+                        unit: detailSuggestion.unit,
+                        step: Math.round((detailSuggestion.weight - detailSuggestion.from) * 10) / 10,
+                      })
+                    : t('{weight} {unit} again. Add reps before you add plates.', {
+                        weight: detailSuggestion.weight,
+                        unit: detailSuggestion.unit,
+                      })}
+                </p>
+                {detailPlates && detailPlates.perSide.length > 0 && (
+                  <p className="tiny muted">
+                    {t('{bar} {unit} bar + {plates} per side{left}', {
+                      bar: detailPlates.bar,
+                      unit: detailPlates.unit,
+                      plates: detailPlates.perSide.join(' + '),
+                      left: detailPlates.left > 0 ? t(' · {left} {unit} not reachable with these plates', { left: detailPlates.left, unit: detailPlates.unit }) : '',
+                    })}
+                  </p>
+                )}
+                {detailWarmups.length > 0 && (
+                  <p className="tiny muted">
+                    {t('Warm-up: {sets} {unit}', { sets: detailWarmups.join(' · '), unit: detailSuggestion.unit })}
+                  </p>
+                )}
+              </div>
+            )}
             <div>
-              <span className="eyebrow">Your progress</span>
+              <span className="eyebrow">{t('Your progress')}</span>
               <LiftProgress sessions={state.sessions} exerciseId={detail.id} />
             </div>
             <div>
-              <span className="eyebrow">How</span>
+              <span className="eyebrow">{t('How')}</span>
               <ol className="step-list">
                 {detail.how.map((h) => (
                   <li key={h}>{h}</li>
@@ -449,12 +511,12 @@ export default function Strength({
               </ol>
             </div>
             <div>
-              <span className="eyebrow">Muscles</span>
+              <span className="eyebrow">{t('Muscles')}</span>
               <p className="small">{detail.muscles.join(' · ')}</p>
             </div>
             {detail.safety && (
               <p className="notice">
-                <strong>Safety.</strong> {detail.safety}
+                <strong>{t('Safety.')}</strong> {detail.safety}
               </p>
             )}
             <p className="small muted">

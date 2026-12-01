@@ -2,7 +2,7 @@
  * Keeps the last loaded view of a conversation on the device so a chat still
  * opens in a gym basement. Nothing is written back to the server from here.
  */
-import type { ConversationData } from '../types';
+import type { ConversationData } from '../types.ts';
 
 const DB_NAME = 'cornerwork-chat-cache';
 const STORE = 'chats';

@@ -1,3 +1,4 @@
+import { t, tr, localeFor } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ChatMessage,
@@ -7,10 +8,10 @@ import type {
   MessageSearchHit,
   VoiceNoteMeta,
   WeeklyPact,
-} from '../types';
-import { useSocial } from '../lib/social';
-import { useStore } from '../lib/store';
-import { programById } from '../data/programs';
+} from '../types.ts';
+import { useSocial } from '../lib/social.tsx';
+import { useStore } from '../lib/store.tsx';
+import { programById } from '../data/programs.ts';
 import {
   blockRest,
   blockRounds,
@@ -19,10 +20,10 @@ import {
   workoutFromPayload,
   workoutSeconds,
   workoutSharePayload,
-} from '../lib/custom';
-import { launch } from '../lib/start';
-import { coachAudio } from '../lib/audio';
-import { lastSeenLabel } from '../lib/format';
+} from '../lib/custom.ts';
+import { launch } from '../lib/start.ts';
+import { coachAudio } from '../lib/audio.ts';
+import { lastSeenLabel } from '../lib/format.ts';
 import {
   IconArrowDown,
   IconArrowRight,
@@ -33,8 +34,8 @@ import {
   IconSend,
   IconTimer,
   IconUsers,
-} from '../components/Icons';
-import { BackButton, Chip, HighlightedText, Modal } from '../components/ui';
+} from '../components/Icons.tsx';
+import { BackButton, Chip, HighlightedText, Modal } from '../components/ui.tsx';
 
 function initials(name: string) {
   return name
@@ -48,18 +49,18 @@ function initials(name: string) {
 function timeLabel(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleTimeString(localeFor(), { hour: '2-digit', minute: '2-digit' });
 }
 
 function dayLabel(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   const today = new Date();
-  if (date.toDateString() === today.toDateString()) return 'Today';
+  if (date.toDateString() === today.toDateString()) return t('Today');
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
   if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  return date.toLocaleDateString(localeFor(), { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 function receiptLabel(message: ChatMessage, members: ConversationMember[], myId?: string) {
@@ -70,7 +71,7 @@ function receiptLabel(message: ChatMessage, members: ConversationMember[], myId?
     (member) => member.lastReadAt && new Date(member.lastReadAt).getTime() >= new Date(message.createdAt).getTime(),
   ).length;
   if (readBy === 0) return 'Sent';
-  if (readBy === others.length) return others.length === 1 ? 'Seen' : 'Seen by everyone';
+  if (readBy === others.length) return others.length === 1 ? t('Seen') : t('Seen by everyone');
   return `Seen by ${readBy}`;
 }
 
@@ -98,7 +99,7 @@ function VoiceBubble({ payload }: { payload: Record<string, unknown> }) {
     return (
       <span className="voice-note is-expired">
         <IconMic size={16} />
-        <span>{voice.expired ? 'Voice note expired after 30 days' : 'Voice note unavailable'}</span>
+        <span>{voice.expired ? t('Voice note expired after 30 days') : t('Voice note unavailable')}</span>
       </span>
     );
   }
@@ -114,7 +115,7 @@ function VoiceBubble({ payload }: { payload: Record<string, unknown> }) {
     const result = await social.voiceUrl(voice.path!);
     setLoading(false);
     if (!result.url) {
-      setError(result.error ?? 'This voice note could not be opened.');
+      setError(result.error ?? t('This voice note could not be opened.'));
       return;
     }
     setUrl(result.url);
@@ -126,18 +127,20 @@ function VoiceBubble({ payload }: { payload: Record<string, unknown> }) {
         <button
           type="button"
           className="voice-play"
-          aria-label="Play voice note"
+          aria-label={t('Play voice note')}
           disabled={loading}
           onClick={() => void open()}
         >
           <span className="voice-play-icon">▶</span>
-          <span>{loading ? 'Opening…' : 'Play voice note'}</span>
+          <span>{loading ? t('Opening…') : t('Play voice note')}</span>
         </button>
       ) : (
         <audio ref={audioRef} className="voice-audio" controls src={url} preload="metadata" />
       )}
       <span className="voice-meta">
-        {durationLabel(Number(voice.duration) || 0)} · private audio · clears after 30 days
+        {t('{duration} · private audio · clears after 30 days', {
+          duration: durationLabel(Number(voice.duration) || 0),
+        })}
       </span>
       {error && <span className="voice-error">{error}</span>}
     </span>
@@ -190,12 +193,12 @@ function MessageBubble({
       <div className={`chat-bubble${mine ? ' is-mine' : ''}${message.deletedAt ? ' is-deleted' : ''}`}>
         {!mine && showSender && <span className="chat-sender-name">{message.senderName}</span>}
         {message.deletedAt ? (
-          <span className="chat-text">Message removed</span>
+          <span className="chat-text">{t('Message removed')}</span>
         ) : message.kind === 'voice' ? (
           <VoiceBubble payload={message.payload} />
         ) : message.kind === 'workout' || message.kind === 'plan' ? (
           <span className="chat-share-card">
-            <span className="eyebrow">{message.kind === 'plan' ? 'Training plan' : 'Workout'}</span>
+            <span className="eyebrow">{message.kind === 'plan' ? t('Training plan') : t('Workout')}</span>
             <span className="mini-title">{String(message.payload.title ?? message.body)}</span>
             {typeof message.payload.summary === 'string' && (
               <span className="tiny muted">{message.payload.summary}</span>
@@ -211,7 +214,7 @@ function MessageBubble({
             )}
             {savedWorkout && (
               <button type="button" className="text-link" onClick={onOpenWorkouts}>
-                Open my workouts
+                {t("Open my workouts")}
               </button>
             )}
             {sharedWorkout && (
@@ -226,7 +229,7 @@ function MessageBubble({
                       className="btn btn-ghost"
                       onClick={() => setPreviewOpen(false)}
                     >
-                      Close
+                      {t("Close")}
                     </button>
                     <button
                       type="button"
@@ -243,11 +246,11 @@ function MessageBubble({
               >
                 <div className="goal-rows">
                   <div className="goal-row">
-                    <span className="tiny muted">Length</span>
+                    <span className="tiny muted">{t('Length')}</span>
                     <span className="small">{durationLabel(workoutSeconds(sharedWorkout))}</span>
                   </div>
                   <div className="goal-row">
-                    <span className="tiny muted">Exercises</span>
+                    <span className="tiny muted">{t('Exercises')}</span>
                     <span className="small">{sharedWorkout.blocks.length}</span>
                   </div>
                 </div>
@@ -264,7 +267,7 @@ function MessageBubble({
                   ))}
                 </div>
                 {sharedWorkout.note && <p className="tiny muted mt-12">{sharedWorkout.note}</p>}
-                {!mine && <p className="tiny muted mt-12">Starting it here does not save it — save first if you want it in My workouts.</p>}
+                {!mine && <p className="tiny muted mt-12">{t('Starting it here does not save it — save first if you want it in My workouts.')}</p>}
                 {!mine && (
                   <div className="circle-actions mt-12">
                     <button
@@ -276,7 +279,7 @@ function MessageBubble({
                         setSavedWorkout(true);
                       }}
                     >
-                      {savedWorkout ? 'Saved to my workouts' : 'Save to my workouts'}
+                      {savedWorkout ? t('Saved to my workouts') : t('Save to my workouts')}
                     </button>
                     <button
                       type="button"
@@ -288,7 +291,7 @@ function MessageBubble({
                         onStartWorkout(sharedWorkout);
                       }}
                     >
-                      Save & start
+                      {t("Save & start")}
                     </button>
                   </div>
                 )}
@@ -313,7 +316,7 @@ function MessageBubble({
             )}
             {onReport && (
               <button type="button" className="text-link danger-text" onClick={onReport}>
-                Report
+                {t('Report')}
               </button>
             )}
           </span>
@@ -322,6 +325,15 @@ function MessageBubble({
     </div>
   );
 }
+
+const QUICK_REPLIES = ['On my way', 'Good session!', 'Same time tomorrow?'] as const;
+
+const REPORT_LABELS: Record<string, string> = {
+  harassment: 'Harassment',
+  spam: 'Spam',
+  inappropriate: 'Inappropriate content',
+  other: 'Other',
+};
 
 export default function Chat({ id, navigate, back }: { id: string; navigate: (path: string) => void; back: () => void }) {
   const social = useSocial();
@@ -388,7 +400,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     try {
       const next = await social.loadConversation(id);
       if (!next) {
-        setError('This conversation is not available.');
+        setError(t('This conversation is not available.'));
         setData(null);
       } else {
         setData((current) => {
@@ -426,7 +438,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         }
       }
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'The chat could not be loaded.');
+      setError(loadError instanceof Error ? loadError.message : t('The chat could not be loaded.'));
     } finally {
       if (showLoading) setLoading(false);
     }
@@ -466,7 +478,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     if (!social.session) {
       setSearchHits([]);
       setSearchingHits(false);
-      setSearchError('Message search is unavailable while you are signed out.');
+      setSearchError(t('Message search is unavailable while you are signed out.'));
       return;
     }
     let cancelled = false;
@@ -483,7 +495,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           if (cancelled) return;
           const raw = searchFailure instanceof Error ? searchFailure.message : '';
           setSearchHits([]);
-          setSearchError(raw && raw !== '[object Object]' ? raw : 'Search is unavailable right now.');
+          setSearchError(raw && raw !== '[object Object]' ? raw : t('Search is unavailable right now.'));
         })
         .finally(() => {
           if (!cancelled) setSearchingHits(false);
@@ -591,7 +603,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const flashMessage = (messageId: string) => {
     const node = document.getElementById(`m-${messageId}`);
     if (!node) {
-      setActivityMessage('That message is older than the loaded history. Load older messages to see it.');
+      setActivityMessage(t('That message is older than the loaded history. Load older messages to see it.'));
       return;
     }
     node.scrollIntoView({ block: 'center', behavior: 'auto' });
@@ -662,7 +674,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         setPactNote(next.note ?? '');
       }
     } catch {
-      setPactError('The weekly pact could not be loaded. Run supabase/circle-next.sql if you have not yet.');
+      setPactError(t('The weekly pact could not be loaded. Run supabase/circle-next.sql if you have not yet.'));
     }
   };
 
@@ -759,7 +771,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     }
     await social.sendNudge(id);
     setActivityBusy(false);
-    setActivityMessage('Invite sent. It reaches them as a chat message and a nudge.');
+    setActivityMessage(t('Invite sent. It reaches them as a chat message and a nudge.'));
     if (!result.queued) await load();
   };
 
@@ -815,7 +827,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     if (recording || voiceBusy) return;
     setSendError('');
     if (typeof MediaRecorder === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setSendError('Voice notes are not supported in this browser.');
+      setSendError(t('Voice notes are not supported in this browser.'));
       return;
     }
     try {
@@ -859,8 +871,8 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       setRecording(false);
       setSendError(
         recordError instanceof Error && /permission|denied/i.test(recordError.message)
-          ? 'Microphone permission was blocked. Allow it in your browser settings and try again.'
-          : 'The microphone could not start. Try again.',
+          ? t('Microphone permission was blocked. Allow it in your browser settings and try again.')
+          : t('The microphone could not start. Try again.'),
       );
     }
   };
@@ -913,7 +925,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
     });
   };
 
-  const title = data?.conversation.title ?? 'Chat';
+  const title = data?.conversation.title ?? t('Chat');
   const isCrew = data?.conversation.kind === 'crew';
   const activeMembers = useMemo(
     () => (data?.members ?? []).filter((member) => member.status === 'active'),
@@ -930,10 +942,10 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
   const statusLine = isCrew
     ? `${crewOnline} online · `
     : peerOnline
-      ? 'Online · '
+      ? t('Online · ')
       : peerLastSeen
         ? `${peerLastSeen} · `
-        : 'Offline · ';
+        : t('Offline · ');
   const typingNames = social.typingIn(id);
   const typingLabel =
     typingNames.length === 0
@@ -965,8 +977,8 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             <span>
               {typingLabel || statusLine}
               {peerGym ? `At ${peerGym.gym} · ` : ''}
-              {data?.conversation.crew?.gym || (isCrew ? 'Private crew chat' : 'Private chat')}
-              {isCrew ? ' · only this crew can see it' : ' · only you two can see it'}
+              {data?.conversation.crew?.gym || (isCrew ? t('Private crew chat') : t('Private chat'))}
+              {isCrew ? t(' · only this crew can see it') : t(' · only you two can see it')}
             </span>
           </span>
         </div>
@@ -974,9 +986,9 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           <button
             type="button"
             className={`icon-btn${pinned ? ' is-active' : ''}`}
-            aria-label={pinned ? 'Unpin this chat' : 'Pin this chat'}
+            aria-label={pinned ? t('Unpin this chat') : t('Pin this chat')}
             aria-pressed={pinned}
-            title={pinned ? 'Unpin chat' : 'Pin chat'}
+            title={pinned ? t('Unpin chat') : t('Pin chat')}
             onClick={togglePin}
           >
             <IconPin size={18} />
@@ -986,9 +998,9 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           <button
             type="button"
             className="icon-btn"
-            aria-label="Search messages"
+            aria-label={t('Search messages')}
             aria-expanded={searchOpen}
-            title="Search messages"
+            title={t('Search messages')}
             onClick={() => {
               setSearchError('');
               setSearchOpen((open) => !open);
@@ -1001,9 +1013,9 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           <button
             type="button"
             className={`icon-btn${data.conversation.muted ? ' is-muted' : ''}`}
-            aria-label={data.conversation.muted ? 'Turn alerts back on' : 'Mute alerts for this chat'}
+            aria-label={data.conversation.muted ? t('Turn alerts back on') : t('Mute alerts for this chat')}
             aria-pressed={data.conversation.muted}
-            title={data.conversation.muted ? 'Alerts muted' : 'Mute alerts'}
+            title={data.conversation.muted ? t('Alerts muted') : t('Mute alerts')}
             disabled={muteBusy}
             onClick={() => void toggleMute()}
           >
@@ -1014,7 +1026,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           <button
             type="button"
             className="icon-btn"
-            aria-label="Crew details"
+            aria-label={t('Crew details')}
             onClick={() => navigate(`crew/${id}`)}
           >
             <IconArrowRight size={18} />
@@ -1025,25 +1037,25 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       {searchOpen && (
         <section className="card chat-search-panel">
           <label className="field chat-search">
-            <span>Search messages</span>
+            <span>{t('Search messages')}</span>
             <input
               className="input"
               type="search"
               value={searchQuery}
               maxLength={60}
-              placeholder="Search your messages"
-              aria-label="Search your messages"
+              placeholder={t('Search your messages')}
+              aria-label={t('Search your messages')}
               onChange={(event) => setSearchQuery(event.target.value)}
             />
           </label>
           {searchError && <p className="form-error">{searchError}</p>}
           {searchError && (
-            <p className="tiny muted">Search runs on cw_search_messages from supabase/circle-next.sql.</p>
+            <p className="tiny muted">{t('Search runs across your private conversations.')}</p>
           )}
           {!searchError && searchQuery.trim().length >= 2 && (
             <div className="chat-search-results">
-              {searchingHits && <p className="tiny muted">Searching…</p>}
-              {!searchingHits && !searchHits.length && <p className="tiny muted">No messages match that.</p>}
+              {searchingHits && <p className="tiny muted">{t('Searching…')}</p>}
+              {!searchingHits && !searchHits.length && <p className="tiny muted">{t('No messages match that.')}</p>}
               {searchHits.map((hit) => (
                 <button
                   type="button"
@@ -1072,7 +1084,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             </div>
           )}
           {!searchError && searchQuery.trim().length < 2 && (
-            <p className="tiny muted">Two letters starts the search. It covers your private chats; crews are not included.</p>
+            <p className="tiny muted">{t('Two letters starts the search. It covers your private chats; crews are not included.')}</p>
           )}
         </section>
       )}
@@ -1080,7 +1092,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       {data?.cachedAt && (
         <p className="notice chat-cached" role="status">
           Showing saved messages from{' '}
-          {new Date(data.cachedAt).toLocaleString([], { hour: 'numeric', minute: '2-digit' })}. Anything you send is
+          {new Date(data.cachedAt).toLocaleString(localeFor(), { hour: 'numeric', minute: '2-digit' })}. Anything you send is
           queued until you reconnect.
         </p>
       )}
@@ -1088,26 +1100,26 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       {loading && (
         <section className="card circle-loading chat-state">
           <span className="camera-spinner" aria-hidden />
-          <p className="small muted">Opening your conversation…</p>
+          <p className="small muted">{t('Opening your conversation…')}</p>
         </section>
       )}
 
       {(error || social.chatError) && !loading && (
         <section className="card circle-error">
-          <span className="eyebrow accent-text">Chat needs attention</span>
+          <span className="eyebrow accent-text">{t('Chat needs attention')}</span>
           <p className="small">{error || social.chatError}</p>
           <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => void load(true)}>
-            Try again
+            {t('Try again')}
           </button>
         </section>
       )}
 
       {!loading && data && data.conversation.myStatus !== 'active' && (
         <section className="card circle-empty">
-          <p className="display">Accept the crew invite first.</p>
-          <p className="small muted">The chat opens after you join.</p>
+          <p className="display">{t('Accept the crew invite first.')}</p>
+          <p className="small muted">{t('The chat opens after you join.')}</p>
           <button type="button" className="btn btn-primary btn-sm mt-12" onClick={() => navigate('circle/chats')}>
-            Back to Circle
+            {t("Back to Circle")}
           </button>
         </section>
       )}
@@ -1122,7 +1134,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                 disabled={olderLoading}
                 onClick={() => void loadOlder()}
               >
-                {olderLoading ? 'Loading older messages…' : 'Load older messages'}
+                {olderLoading ? t('Loading older messages…') : t('Load older messages')}
               </button>
             )}
             {messages.length === 0 ? (
@@ -1130,11 +1142,11 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                 <span className="empty-icon">
                   <IconSend size={22} />
                 </span>
-                <p className="display">{isCrew ? 'Start the crew chat.' : 'Say hello.'}</p>
+                <p className="display">{isCrew ? t('Start the crew chat.') : t('Say hello.')}</p>
                 <p className="small muted">
                   {isCrew
-                    ? 'A quick check-in, a session time, or a bit of encouragement.'
-                    : 'You both accepted the Circle. This chat stays between the two of you.'}
+                    ? t('A quick check-in, a session time, or a bit of encouragement.')
+                    : t('You both accepted the Circle. This chat stays between the two of you.')}
                 </p>
               </section>
             ) : (
@@ -1156,7 +1168,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                     )}
                     {message.id === (unreadAnchorId || firstUnreadId) && (
                       <div className="chat-unread">
-                        <span>New messages</span>
+                        <span>{t('New messages')}</span>
                       </div>
                     )}
                     <MessageBubble
@@ -1200,7 +1212,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                         ? `Voice note · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
                         : item.body}
                     </span>
-                    <span className="chat-time">Waiting to send</span>
+                    <span className="chat-time">{t('Waiting to send')}</span>
                   </div>
                 </div>
               );
@@ -1209,7 +1221,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
               <button
                 type="button"
                 className="chat-jump"
-                aria-label={unreadCount ? `Jump to the latest message, ${unreadCount} new` : 'Jump to the latest message'}
+                aria-label={unreadCount ? `Jump to the latest message, ${unreadCount} new` : t('Jump to the latest message')}
                 onClick={jumpToLatest}
               >
                 <IconArrowDown size={14} /> Latest{unreadCount ? ` · ${unreadCount} new` : ''}
@@ -1227,24 +1239,24 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                   setShareOpen(true);
                 }}
               >
-                <IconTimer size={13} /> Share a workout or plan
+                <IconTimer size={13} /> {t('Share a workout or plan')}
               </button>
               <button type="button" className="text-link" onClick={() => void openPact()}>
-                {pact ? `Pact · ${pact.targetDays} days` : 'Weekly pact'}
+                {pact ? `Pact · ${pact.targetDays} days` : t('Weekly pact')}
               </button>
               <button type="button" className="text-link" disabled={activityBusy} onClick={() => void nudge()}>
-                Nudge
+                {t('Nudge')}
               </button>
             </div>
             <div className="chat-quick-links chat-quick-replies">
-              {['On my way', 'Good session!', 'Same time tomorrow?'].map((text) => (
+              {QUICK_REPLIES.map((text) => (
                 <button
                   type="button"
                   key={text}
                   className="text-link"
-                  onClick={() => setBody((current) => (current.trim() ? `${current.trim()} ${text}` : text))}
+                  onClick={() => setBody((current) => (current.trim() ? `${current.trim()} ${tr(text)}` : tr(text)))}
                 >
-                  {text}
+                  {tr(text)}
                 </button>
               ))}
               {canTrainNow && (
@@ -1256,7 +1268,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             {activityMessage && <p className="tiny muted chat-activity">{activityMessage}</p>}
             {pendingHere.length > 0 && (
               <p className="tiny muted chat-activity">
-                {pendingHere.length === 1 ? 'One message is' : `${pendingHere.length} messages are`} waiting for a connection.{' '}
+                {pendingHere.length === 1 ? t('One message is') : `${pendingHere.length} messages are`} waiting for a connection.{' '}
                 <button type="button" className="text-link" onClick={() => void social.flushOutbox()}>
                   Retry now
                 </button>
@@ -1267,13 +1279,13 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                 {sendError}
               </p>
             )}
-            {voiceBusy && <p className="tiny muted chat-voice-status">Sending voice note…</p>}
+            {voiceBusy && <p className="tiny muted chat-voice-status">{t('Sending voice note…')}</p>}
             {recording ? (
-              <div className="chat-composer voice-recording" role="group" aria-label="Voice note recording">
+              <div className="chat-composer voice-recording" role="group" aria-label={t('Voice note recording')}>
                 <span className="voice-recording-dot" aria-hidden />
                 <span className="voice-recording-time">{durationLabel(recordSeconds)} / 2:00</span>
                 <button type="button" className="text-link" onClick={() => stopRecording(true)}>
-                  Cancel
+                  {t('Cancel')}
                 </button>
                 <button
                   type="button"
@@ -1289,8 +1301,8 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                 <button
                   type="button"
                   className="chat-mic"
-                  aria-label="Record a voice note"
-                  title="Record a voice note"
+                  aria-label={t('Record a voice note')}
+                  title={t('Record a voice note')}
                   disabled={sending || voiceBusy}
                   onClick={() => void startRecording()}
                 >
@@ -1317,7 +1329,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                 <button
                   type="button"
                   className="chat-send"
-                  aria-label="Send message"
+                  aria-label={t('Send message')}
                   disabled={!body.trim() || sending}
                   onClick={() => void send()}
                 >
@@ -1326,7 +1338,10 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
               </div>
             )}
             <p className="tiny muted chat-privacy">
-              Private to this {isCrew ? 'crew' : 'chat'} · no public feed. Messages are not end-to-end encrypted. Voice audio clears after 30 days.
+              {t(
+                'Private to this {scope} · no public feed. Messages are not end-to-end encrypted. Voice audio clears after 30 days.',
+                { scope: isCrew ? t('crew') : t('chat') },
+              )}
             </p>
           </div>
         </>
@@ -1334,10 +1349,10 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
 
       {!loading && !data && !error && !social.chatError && (
         <section className="card circle-empty">
-          <p className="display">Conversation not found.</p>
-          <p className="small muted">It may have been removed, or you are no longer a member.</p>
+          <p className="display">{t('Conversation not found.')}</p>
+          <p className="small muted">{t('It may have been removed, or you are no longer a member.')}</p>
           <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('circle/chats')}>
-            Back to Circle
+            {t("Back to Circle")}
           </button>
         </section>
             )}
@@ -1345,20 +1360,20 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
       <Modal
         open={Boolean(editTarget)}
         onClose={() => setEditTarget(null)}
-        title="Edit message"
+        title={t('Edit message')}
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setEditTarget(null)}>
-              Cancel
+              {t('Cancel')}
             </button>
             <button type="button" className="btn btn-primary" disabled={editBusy} onClick={() => void saveEdit()}>
-              {editBusy ? 'Saving…' : 'Save edit'}
+              {editBusy ? t('Saving…') : t('Save edit')}
             </button>
           </div>
         }
       >
         <label className="field">
-          <span>Message</span>
+          <span>{t('Message')}</span>
           <textarea
             className="input"
             rows={3}
@@ -1368,58 +1383,55 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           />
         </label>
         {editError && <p className="form-error">{editError}</p>}
-        <p className="tiny muted">Edits are marked and stay available for 24 hours.</p>
+        <p className="tiny muted">{t('Edits are marked and stay available for 24 hours.')}</p>
       </Modal>
 
       <Modal
         open={Boolean(reportTarget)}
         onClose={() => setReportTarget(null)}
-        title="Report this message"
+        title={t('Report this message')}
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setReportTarget(null)}>
-              Cancel
+              {t('Cancel')}
             </button>
             <button type="button" className="btn btn-danger" disabled={reportBusy} onClick={() => void sendReport()}>
-              {reportBusy ? 'Sending…' : 'Send report'}
+              {reportBusy ? t('Sending…') : t('Send report')}
             </button>
           </div>
         }
       >
         <p className="small muted">
-          The report includes this message so the reviewer can see exactly what was sent. Nothing becomes public.
+          {t("The report includes this message so the reviewer can see exactly what was sent. Nothing becomes public.")}
         </p>
         <div className="chip-wrap mt-12">
           {['harassment', 'spam', 'inappropriate', 'other'].map((reason) => (
             <Chip key={reason} active={reportReason === reason} onClick={() => setReportReason(reason)}>
-              {reason}
+              {tr(REPORT_LABELS[reason])}
             </Chip>
           ))}
         </div>
         <label className="field mt-12">
-          <span>What happened (optional)</span>
+          <span>{t('What happened (optional)')}</span>
           <input maxLength={300} value={reportDetails} onChange={(event) => setReportDetails(event.target.value)} />
         </label>
         {reportError && <p className="form-error">{reportError}</p>}
       </Modal>
 
-      <Modal open={pactOpen} onClose={() => setPactOpen(false)} title="Weekly pact">
-        <p className="small muted">
-          A shared target for this week. Progress is a neutral count of how many people already trained the target
-          number of days. No rankings.
-        </p>
+      <Modal open={pactOpen} onClose={() => setPactOpen(false)} title={t('Weekly pact')}>
+        <p className="small muted">{t("A shared target for this week. Progress is a neutral count of how many people already trained the target number of days. No rankings.")}</p>
         {pact ? (
           <div className="pact-summary">
             <p className="display pact-progress">
               {pact.onTrack} of {pact.members}
             </p>
-            <p className="tiny muted">on track with {pact.targetDays} days · set by {pact.createdByName}</p>
+            <p className="tiny muted">{t('on track with {days} days · set by {name}', { days: pact.targetDays, name: pact.createdByName })}</p>
             {pact.note && <p className="small">{pact.note}</p>}
           </div>
         ) : (
-          <p className="tiny muted">No pact set for this week yet.</p>
+          <p className="tiny muted">{t('No pact set for this week yet.')}</p>
         )}
-        <p className="eyebrow crew-subhead mt-12">Target days</p>
+        <p className="eyebrow crew-subhead mt-12">{t('Target days')}</p>
         <div className="chip-wrap">
           {[2, 3, 4, 5, 6].map((days) => (
             <Chip key={days} active={pactDays === days} onClick={() => setPactDays(days)}>
@@ -1428,21 +1440,21 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           ))}
         </div>
         <label className="field mt-12">
-          <span>Optional line</span>
+          <span>{t('Optional line')}</span>
           <input
             value={pactNote}
             maxLength={80}
-            placeholder="Four sessions, no excuses."
+            placeholder={t('Four sessions, no excuses.')}
             onChange={(event) => setPactNote(event.target.value)}
           />
         </label>
         {pactError && <p className="form-error">{pactError}</p>}
         <div className="circle-actions mt-12">
           <button type="button" className="btn btn-primary btn-sm" disabled={pactBusy} onClick={() => void savePact()}>
-            {pact ? 'Update pact' : 'Set pact'}
+            {pact ? t('Update pact') : t('Set pact')}
           </button>
-          <button type="button" className="btn btn-ghost btn-sm" disabled={activityBusy} onClick={() => void nudge('Nudge sent.')}>
-            Nudge
+          <button type="button" className="btn btn-ghost btn-sm" disabled={activityBusy} onClick={() => void nudge(t('Nudge sent.'))}>
+            {t('Nudge')}
           </button>
           {pact && (
             <button type="button" className="text-link danger-text" disabled={pactBusy} onClick={() => void dropPact()}>
@@ -1452,11 +1464,11 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         </div>
       </Modal>
 
-      <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share training">
-                        <p className="small muted">Your friend sees the card, not your private notes or full training history.</p>
+      <Modal open={shareOpen} onClose={() => setShareOpen(false)} title={t('Share training')}>
+                        <p className="small muted">{t('Your friend sees the card, not your private notes or full training history.')}</p>
         {state.customWorkouts.length > 0 && (
           <>
-            <p className="eyebrow crew-subhead">My custom workouts</p>
+            <p className="eyebrow crew-subhead">{t('My custom workouts')}</p>
             <div className="share-options">
               {state.customWorkouts.map((workout) => (
                 <button
@@ -1475,7 +1487,10 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                   <span className="list-main">
                     <span className="mini-title">{workout.name}</span>
                     <span className="tiny muted block">
-                      {workout.blocks.length} exercises · {Math.max(1, Math.round(workoutSeconds(workout) / 60))} min
+                      {t('{count} exercises · {minutes} min', {
+                        count: workout.blocks.length,
+                        minutes: Math.max(1, Math.round(workoutSeconds(workout) / 60)),
+                      })}
                     </span>
                   </span>
                   <IconSend size={15} />
@@ -1485,11 +1500,11 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
           </>
         )}
         {recentSessions.length === 0 && !activeProgram && (
-          <p className="small muted mt-12">Log a workout or start a plan first, then share it here.</p>
+          <p className="small muted mt-12">{t('Log a workout or start a plan first, then share it here.')}</p>
         )}
         {recentSessions.length > 0 && (
           <>
-            <p className="eyebrow crew-subhead">Recent workouts</p>
+            <p className="eyebrow crew-subhead">{t('Recent workouts')}</p>
             <div className="share-options">
               {recentSessions.map((session) => (
                 <button
@@ -1509,7 +1524,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
                   <span className="list-main">
                     <span className="mini-title">{session.title}</span>
                     <span className="tiny muted block">
-                      {new Date(session.endedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} ·{' '}
+                      {new Date(session.endedAt).toLocaleDateString(localeFor(), { month: 'short', day: 'numeric' })} ·{' '}
                       {session.rounds} rounds
                     </span>
                   </span>
@@ -1521,7 +1536,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
         )}
         {activeProgram && (
           <>
-            <p className="eyebrow crew-subhead">Active plan</p>
+            <p className="eyebrow crew-subhead">{t('Active plan')}</p>
             <button
               type="button"
               className="list-card"

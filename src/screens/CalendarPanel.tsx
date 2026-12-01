@@ -1,3 +1,4 @@
+import { localeFor, t, tr } from '../lib/i18n.ts';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   CalendarEvent,
@@ -5,8 +6,8 @@ import type {
   ClassRsvp,
   ClassSchedule,
   FriendClassPlan,
-} from '../types';
-import { useSocial } from '../lib/social';
+} from '../types.ts';
+import { useSocial } from '../lib/social.tsx';
 import {
   EVENT_TYPE_LABEL,
   EVENT_TYPE_OPTIONS,
@@ -17,19 +18,20 @@ import {
   classWhenLabel,
   countdownLabel,
   eventStartsAt,
+  attendanceLabel,
   friendsAt,
   isClassEvent,
   nextClassEvent,
-} from '../lib/classes';
-import { timeFromIso, WEEKDAY_NAMES } from '../lib/schedule';
-import { parseTimetableReport } from '../lib/timetable';
-import { downloadEventIcs } from '../lib/ics';
-import { addDays, dayKey, startOfWeek, uid } from '../lib/format';
-import { Chip, Modal, SectionHead } from '../components/ui';
-import { IconArrowRight, IconCalendar, IconCheck, IconPlus, IconTrash } from '../components/Icons';
+} from '../lib/classes.ts';
+import { skipAdvice, timeFromIso, WEEKDAY_NAMES } from '../lib/schedule.ts';
+import { parseTimetableReport } from '../lib/timetable.ts';
+import { downloadEventIcs, looksLikeIcs, parseIcsSchedules } from '../lib/ics.ts';
+import { addDays, dayKey, minutes, startOfWeek, uid } from '../lib/format.ts';
+import { Chip, Modal, SectionHead, Switch } from '../components/ui.tsx';
+import { IconArrowRight, IconCalendar, IconCheck, IconPlus, IconTrash } from '../components/Icons.tsx';
 
 const REMINDER_CHOICES = [
-  { value: 0, label: 'No reminder' },
+  { value: 0, label: t('No reminder') },
   { value: 30, label: '30 min' },
   { value: 60, label: '1 hour' },
   { value: 120, label: '2 hours' },
@@ -54,6 +56,8 @@ interface EventDraft {
   reminderMin: number;
   weekdays: number[];
   shared: boolean;
+  endsOn: string;
+  paused: boolean;
 }
 
 function dateFromKey(key: string): Date {
@@ -63,12 +67,12 @@ function dateFromKey(key: string): Date {
 function friendWhen(value: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+  return date.toLocaleString(localeFor(), { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 }
 
 function friendStatusLabel(plan: FriendClassPlan): string {
   if (plan.attended) return 'Went';
-  return plan.status === 'not-going' ? 'Not coming' : 'Going';
+  return plan.status === 'not-going' ? t('Not coming') : t('Going');
 }
 
 function blankDraft(date: string): EventDraft {
@@ -84,6 +88,8 @@ function blankDraft(date: string): EventDraft {
     reminderMin: 60,
     weekdays: [],
     shared: true,
+    endsOn: '',
+    paused: false,
   };
 }
 
@@ -172,7 +178,11 @@ export default function CalendarPanel({
         .slice(0, 8),
     [friends],
   );
-  const importReport = useMemo(() => parseTimetableReport(importText), [importText]);
+  const importingIcs = looksLikeIcs(importText);
+  const importReport = useMemo(
+    () => (looksLikeIcs(importText) ? parseIcsSchedules(importText) : parseTimetableReport(importText)),
+    [importText],
+  );
   const sortedSchedules = useMemo(
     () =>
       [...schedules].sort(
@@ -240,6 +250,8 @@ export default function CalendarPanel({
         reminderMin: schedule.reminderMin ?? 60,
         weekdays: [...schedule.weekdays],
         shared: schedule.shared !== false,
+        endsOn: schedule.endsOn ?? '',
+        paused: schedule.paused === true,
       });
     } else {
       const date = dateFromKey(selected);
@@ -264,7 +276,7 @@ export default function CalendarPanel({
 
   const save = () => {
     if (!draft.date) return;
-    const label = EVENT_TYPE_OPTIONS.find((option) => option.value === draft.type)?.label ?? 'Training';
+    const label = EVENT_TYPE_OPTIONS.find((option) => option.value === draft.type)?.label ?? t('Training');
     const title = draft.title.trim() || label;
     const weekly = isClassEvent({ type: draft.type }) && draft.weekdays.length > 0;
     if (weekly) {
@@ -282,14 +294,17 @@ export default function CalendarPanel({
         reminderMin: draft.reminderMin || undefined,
         shared: draft.shared,
         skipped: existing?.skipped,
+        endsOn: draft.endsOn || undefined,
+        paused: draft.paused ? true : undefined,
         createdAt: existing?.createdAt ?? new Date().toISOString(),
       });
       setEditorOpen(false);
       setNotice({
         tone: 'ok',
-        text: `${title} repeats every ${draft.weekdays
-          .map((day) => WEEKDAY_NAMES[day - 1])
-          .join(', ')}. The calendar is filled in for the next 8 weeks.`,
+        text: t('{title} repeats every {days}. The calendar is filled in for the next 8 weeks.', {
+          title,
+          days: draft.weekdays.map((day) => WEEKDAY_NAMES[day - 1]).join(', '),
+        }),
       });
       return;
     }
@@ -310,16 +325,18 @@ export default function CalendarPanel({
     const savedDate = dateFromKey(draft.date);
     setMonth(new Date(savedDate.getFullYear(), savedDate.getMonth(), 1));
     setEditorOpen(false);
-    setNotice({ tone: 'ok', text: 'Added. Tap “I’m going” to tell your friends.' });
+    setNotice({ tone: 'ok', text: t('Added. Tap “I’m going” to tell your friends.') });
   };
 
   const applyImport = () => {
-    const { drafts: parsed, skipped } = parseTimetableReport(importText);
+    const { drafts: parsed, skipped } = importingIcs
+      ? parseIcsSchedules(importText)
+      : parseTimetableReport(importText);
     if (!parsed.length) {
       setImportError(
         skipped.length
           ? `No classes found. Could not read “${skipped[0].slice(0, 60)}”. Add a day heading and a time, for example “Monday” then “18:00 Boxing class”.`
-          : 'No classes found. Add a day heading and a time, for example “Monday” then “18:00 Boxing class”.',
+          : t('No classes found. Add a day heading and a time, for example “Monday” then “18:00 Boxing class”.'),
       );
       return;
     }
@@ -335,6 +352,7 @@ export default function CalendarPanel({
         location: entry.location,
         reminderMin: 60,
         shared: true,
+        endsOn: entry.endsOn,
         createdAt,
       });
     });
@@ -343,11 +361,22 @@ export default function CalendarPanel({
     setImportError('');
     setNotice({
       tone: 'ok',
-      text: `${parsed.length} weekly habit${parsed.length === 1 ? '' : 's'} added.${
-        skipped.length
-          ? ` ${skipped.length} line${skipped.length === 1 ? '' : 's'} could not be read: “${skipped[0].slice(0, 60)}”.`
-          : ''
-      } Edit or remove them under Weekly schedule.`,
+      text: [
+        parsed.length === 1
+          ? t('1 weekly habit added.')
+          : t('{count} weekly habits added.', { count: parsed.length }),
+        skipped.length === 0
+          ? ''
+          : skipped.length === 1
+            ? t('1 line could not be read: “{line}”.', { line: skipped[0].slice(0, 60) })
+            : t('{count} lines could not be read: “{line}”.', {
+                count: skipped.length,
+                line: skipped[0].slice(0, 60),
+              }),
+        t('Edit or remove them under Weekly schedule.'),
+      ]
+        .filter(Boolean)
+        .join(' '),
     });
   };
 
@@ -420,7 +449,10 @@ export default function CalendarPanel({
     onAdd(event);
     setSelected(event.date);
     setMonth(new Date(date.getFullYear(), date.getMonth(), 1));
-    setNotice({ tone: 'ok', text: `Added ${plan.name}’s ${plan.title}. You are marked going.` });
+    setNotice({
+      tone: 'ok',
+      text: t('Added {name}’s {title}. You are marked going.', { name: plan.name, title: plan.title }),
+    });
     void share(event, 'going', false);
   };
 
@@ -431,12 +463,12 @@ export default function CalendarPanel({
           <div className="class-next-top">
             <div>
               <span className="eyebrow accent-text">
-                {next.type === 'gym' ? 'Next gym session' : 'Next class'}
+                {next.type === 'gym' ? t('Next gym session') : t('Next class')}
                 {nextStart ? ` · ${countdownLabel(nextStart.getTime() - now.getTime())}` : ''}
               </span>
               <p className="display class-next-title">{calendarEventTitle(next)}</p>
             </div>
-            <span className="chip chip-static">{classKindOf(next) === 'gym' ? 'Gym' : 'Class'}</span>
+            <span className="chip chip-static">{classKindOf(next) === 'gym' ? t('Gym') : t('Class')}</span>
           </div>
           <p className="small muted">
             {classWhenLabel(next, now)}
@@ -447,23 +479,25 @@ export default function CalendarPanel({
             <>
               <div className="chip-wrap mt-12">
                 <Chip active={next.rsvp === 'going'} onClick={() => choose(next, 'going')}>
-                  I&apos;m going
+                  {t("I'm going")}
                 </Chip>
                 <Chip active={next.rsvp === 'not-going'} onClick={() => choose(next, 'not-going')}>
-                  I&apos;m not coming
+                  {t("I'm not coming")}
                 </Chip>
               </div>
               {next.reminderMin ? (
                 <div className="class-reminder-line">
-                  <p className="tiny muted">You get a reminder {next.reminderMin} min before, with the place.</p>
+                  <p className="tiny muted">
+                    {t('You get a reminder {count} min before, with the place.', { count: next.reminderMin })}
+                  </p>
                   {notifyPermission === 'default' && (
                     <button type="button" className="text-link" onClick={() => void askForNotifications()}>
-                      Turn on phone reminders
+                      {t("Turn on phone reminders")}
                     </button>
                   )}
                 </div>
               ) : (
-                <p className="tiny muted mt-8">No reminder set. Open the entry to add one.</p>
+                <p className="tiny muted mt-8">{t('No reminder set. Open the entry to add one.')}</p>
               )}
             </>
           )}
@@ -476,7 +510,7 @@ export default function CalendarPanel({
                 setMonth(new Date(dateFromKey(next.date).getFullYear(), dateFromKey(next.date).getMonth(), 1));
               }}
             >
-              Open that day
+              {t("Open that day")}
             </button>
             <button
               type="button"
@@ -493,7 +527,7 @@ export default function CalendarPanel({
                 })
               }
             >
-              Add to phone calendar
+              {t("Add to phone calendar")}
             </button>
           </div>
         </section>
@@ -501,19 +535,18 @@ export default function CalendarPanel({
 
       <section className="card class-schedule-card">
         <SectionHead
-          title="Weekly schedule"
-          action="Add weekly"
+          title={t('Weekly schedule')}
+          action={t('Add weekly')}
           onAction={() => openSchedule()}
         />
         {sortedSchedules.length === 0 ? (
-          <p className="small muted">
-            Boxing every Monday, gym every Tuesday — set it once and the calendar fills itself in. You can still
-            add a one-off class from any day.
-          </p>
+          <p className="small muted">{t("Boxing every Monday, gym every Tuesday — set it once and the calendar fills itself in. You can still add a one-off class from any day.")}</p>
         ) : (
           <div className="class-schedule-list">
-            {sortedSchedules.map((schedule) => (
-              <div className="class-schedule-row" key={schedule.id}>
+            {sortedSchedules.map((schedule) => {
+              const advice = skipAdvice(schedule);
+              return (
+              <div className={`class-schedule-row${schedule.paused ? ' is-paused' : ''}`} key={schedule.id}>
                 <span className="class-schedule-days">
                   {schedule.weekdays.map((day) => (
                     <span className="class-day-pill" key={day}>
@@ -524,30 +557,61 @@ export default function CalendarPanel({
                 <span className="list-main">
                   <span className="mini-title">{schedule.title}</span>
                   <span className="tiny muted block">
-                    {[schedule.start ? classTimeLabel(schedule.start) : 'All day', schedule.location, schedule.coach]
+                    {[schedule.start ? classTimeLabel(schedule.start) : t('All day'), schedule.location, schedule.coach]
                       .filter(Boolean)
                       .join(' · ')}
+                    {schedule.paused ? ' · paused' : ''}
                     {schedule.shared === false ? ' · private' : ''}
+                    {schedule.endsOn
+                      ? ` · until ${new Date(`${schedule.endsOn}T12:00:00`).toLocaleDateString(localeFor(), {
+                          day: 'numeric',
+                          month: 'short',
+                        })}`
+                      : ''}
                   </span>
+                  {advice && (
+                    <span className="tiny muted block class-schedule-hint">
+                      Skipped {advice.skipped} of the last {advice.total}. Fewer days may stick better.
+                    </span>
+                  )}
                 </span>
                 <span className="class-schedule-actions">
+                  <button
+                    type="button"
+                    className="text-link"
+                    onClick={() => {
+                      onAddSchedule({ ...schedule, paused: !schedule.paused });
+                      setNotice({
+                        tone: 'ok',
+                        text: schedule.paused
+                          ? `${schedule.title} is running again.`
+                          : `${schedule.title} is paused. Past check-ins stay where they are.`,
+                      });
+                    }}
+                  >
+                    {schedule.paused ? t('Resume') : t('Pause')}
+                  </button>
                   <button type="button" className="text-link" onClick={() => openSchedule(schedule)}>
                     Edit
                   </button>
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label={`Remove ${schedule.title} schedule`}
+                    aria-label={t('Remove {title} schedule', { title: schedule.title })}
                     onClick={() => {
                       onRemoveSchedule(schedule.id);
-                      setNotice({ tone: 'ok', text: `${schedule.title} removed from the weekly schedule.` });
+                      setNotice({
+                        tone: 'ok',
+                        text: t('{title} removed from the weekly schedule.', { title: schedule.title }),
+                      });
                     }}
                   >
                     <IconTrash size={14} />
                   </button>
                 </span>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
         <div className="class-schedule-foot">
@@ -559,9 +623,9 @@ export default function CalendarPanel({
               setImportOpen(true);
             }}
           >
-            <IconPlus size={13} /> Import a timetable
+            <IconPlus size={13} /> {t('Import a timetable')}
           </button>
-          <span className="tiny muted">Fills the next 8 weeks. Past check-ins stay put.</span>
+          <span className="tiny muted">{t('Fills the next 8 weeks. Past check-ins stay put.')}</span>
         </div>
       </section>
 
@@ -581,21 +645,21 @@ export default function CalendarPanel({
           <button
             type="button"
             className="calendar-nav"
-            aria-label="Previous month"
+            aria-label={t('Previous month')}
             onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))}
           >
             ‹
           </button>
           <div>
-            <span className="eyebrow">Training calendar</span>
+            <span className="eyebrow">{t('Training calendar')}</span>
             <h3 className="display calendar-month">
-              {month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+              {month.toLocaleDateString(localeFor(), { month: 'long', year: 'numeric' })}
             </h3>
           </div>
           <button
             type="button"
             className="calendar-nav"
-            aria-label="Next month"
+            aria-label={t('Next month')}
             onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))}
           >
             ›
@@ -640,10 +704,10 @@ export default function CalendarPanel({
               setSelected(dayKey(current));
             }}
           >
-            Today
+            {t('Today')}
           </button>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => openAdd()}>
-            <IconPlus size={14} /> Add class or gym
+            <IconPlus size={14} /> {t('Add class or gym')}
           </button>
         </div>
       </section>
@@ -651,13 +715,13 @@ export default function CalendarPanel({
       <section className="card calendar-day-card">
         <div className="calendar-day-head">
           <div>
-            <span className="eyebrow">{dateFromKey(selected).toLocaleDateString(undefined, { weekday: 'long' })}</span>
+            <span className="eyebrow">{dateFromKey(selected).toLocaleDateString(localeFor(), { weekday: 'long' })}</span>
             <h3 className="display calendar-day-title">
-              {dateFromKey(selected).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}
+              {dateFromKey(selected).toLocaleDateString(localeFor(), { day: 'numeric', month: 'long' })}
             </h3>
           </div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => openAdd()}>
-            <IconPlus size={14} /> Add
+            <IconPlus size={14} /> {t('Add')}
           </button>
         </div>
 
@@ -677,25 +741,31 @@ export default function CalendarPanel({
                     <span className="calendar-event-main">
                       <span className="mini-title">
                         {calendarEventTitle(event)}
-                        {schedule && <span className="calendar-repeat-tag">weekly</span>}
+                        {schedule && <span className="calendar-repeat-tag">{t('weekly')}</span>}
                       </span>
                       <span className="tiny muted block">
                         {[
                           EVENT_TYPE_LABEL[event.type],
-                          event.duration ? `${event.duration} min` : '',
-                          event.coach ? `Coach ${event.coach}` : '',
+                          event.duration ? minutes(event.duration) : '',
+                          event.coach ? t('Coach {name}', { name: event.coach }) : '',
                           event.note,
                         ]
                           .filter(Boolean)
                           .join(' · ')}
                       </span>
-                      {event.location && <span className="tiny muted block">At {event.location}</span>}
+                      {event.location && (
+                        <span className="tiny muted block">{t('At {place}', { place: event.location })}</span>
+                      )}
                       {event.reminderMin ? (
-                        <span className="tiny muted block">Reminder {event.reminderMin} min before</span>
+                        <span className="tiny muted block">
+                          {t('Reminder {count} min before', { count: event.reminderMin })}
+                        </span>
                       ) : null}
-                      {event.shared === false && <span className="tiny muted block">Private — not shared with friends</span>}
+                      {event.shared === false && <span className="tiny muted block">{t('Private — not shared with friends')}</span>}
                       {going.length > 0 && (
-                        <span className="tiny muted block">{going.map((friend) => friend.name).join(', ')} going</span>
+                        <span className="tiny muted block">
+                          {going.map((friend) => friend.name).join(', ')} · {t('{count} going', { count: going.length })}
+                        </span>
                       )}
                     </span>
                     <button
@@ -717,17 +787,15 @@ export default function CalendarPanel({
                     <div className="calendar-event-actions">
                       <div className="chip-wrap">
                         <Chip active={event.rsvp === 'going'} onClick={() => choose(event, 'going')}>
-                          I&apos;m going
+                          {t("I'm going")}
                         </Chip>
                         <Chip active={event.rsvp === 'not-going'} onClick={() => choose(event, 'not-going')}>
-                          I&apos;m not coming
+                          {t("I'm not coming")}
                         </Chip>
                       </div>
                       <div className="class-attendance">
                         {event.attendedAt ? (
-                          <span className="chip chip-static is-accent">
-                            Attended · +{event.xpEarned ?? 0} XP
-                          </span>
+                          <span className="chip chip-static is-accent">{attendanceLabel(event)}</span>
                         ) : started ? (
                           <button type="button" className="btn btn-ghost btn-sm" onClick={() => attend(event)}>
                             <IconCheck size={13} /> I was there
@@ -750,11 +818,11 @@ export default function CalendarPanel({
                             })
                           }
                         >
-                          Add to calendar
+                          {t("Add to calendar")}
                         </button>
                       </div>
                       {social.configured && !social.session && (
-                        <p className="tiny muted">Sign in to your Circle to share your answer with friends.</p>
+                        <p className="tiny muted">{t('Sign in to your Circle to share your answer with friends.')}</p>
                       )}
                     </div>
                   )}
@@ -764,24 +832,29 @@ export default function CalendarPanel({
           </div>
         ) : (
           <p className="small muted calendar-empty">
-            Nothing on this day. Add a boxing class, a gym session, roadwork or anything else that shapes your week.
+            {t("Nothing on this day. Add a boxing class, a gym session, roadwork or anything else that shapes your week.")}
           </p>
         )}
       </section>
 
       <section className="card">
         <SectionHead
-          title="Friends' plans"
-          action={social.configured ? 'Refresh' : undefined}
+          title={t("Friends' plans")}
+          action={social.configured ? t('Refresh') : undefined}
           onAction={() => void loadFriends()}
         />
+        {social.classPlanIssue && (
+          <p className="notice" role="status">
+            {social.classPlanIssue}
+          </p>
+        )}
         {!social.configured ? (
-          <p className="small muted">Connect your Circle to see when your friends are training.</p>
+          <p className="small muted">{t('Connect your Circle to see when your friends are training.')}</p>
         ) : friendsLoading && friendPlans.length === 0 ? (
-          <p className="small muted">Checking your Circle…</p>
+          <p className="small muted">{t('Checking your Circle…')}</p>
         ) : friendPlans.length === 0 ? (
           <p className="small muted">
-            No shared plans yet. When a friend taps “I&apos;m going” on a class or gym session, it shows up here.
+            {t("No shared plans yet. When a friend taps “I'm going” on a class or gym session, it shows up here.")}
           </p>
         ) : (
           <div className="friend-class-list">
@@ -817,13 +890,13 @@ export default function CalendarPanel({
           </div>
         )}
         <p className="tiny muted">
-          Only accepted friends see your answer, and only for the classes and gym sessions you choose to share.
+          {t("Only accepted friends see your answer, and only for the classes and gym sessions you choose to share.")}
         </p>
       </section>
 
       {upcoming.length > 0 && (
         <section className="card">
-          <SectionHead title="Coming up" />
+          <SectionHead title={t('Coming up')} />
           <div className="stack">
             {upcoming.map(({ date, event }) => (
               <button
@@ -837,19 +910,19 @@ export default function CalendarPanel({
               >
                 <span className="calendar-upcoming-date">
                   <span className="display">{dateFromKey(date).getDate()}</span>
-                  <span className="tiny muted">{dateFromKey(date).toLocaleDateString(undefined, { month: 'short' })}</span>
+                  <span className="tiny muted">{dateFromKey(date).toLocaleDateString(localeFor(), { month: 'short' })}</span>
                 </span>
                 <span className="list-main">
                   <span className="mini-title">{calendarEventTitle(event)}</span>
                   <span className="tiny muted block">
                     {classTimeLabel(event.start)}
-                    {event.duration ? ` · ${event.duration} min` : ''}
+                    {event.duration ? ` · ${minutes(event.duration)}` : ''}
                     {event.location ? ` · ${event.location}` : ''}
                   </span>
                   {isClassEvent(event) && event.rsvp && (
                     <span className="tiny muted block">
                       {event.attendedAt
-                        ? `Attended · +${event.xpEarned ?? 0} XP`
+                        ? attendanceLabel(event)
                         : event.rsvp === 'going'
                           ? "You're going"
                           : "You're not coming"}
@@ -868,8 +941,8 @@ export default function CalendarPanel({
           <IconCalendar size={18} />
         </span>
         <span className="list-main">
-          <span className="mini-title">Back to the week plan</span>
-          <span className="tiny muted block">Match your training days around the classes that are already fixed.</span>
+          <span className="mini-title">{t('Back to the week plan')}</span>
+          <span className="tiny muted block">{t('Match your training days around the classes that are already fixed.')}</span>
         </span>
         <IconArrowRight size={16} />
       </button>
@@ -877,15 +950,15 @@ export default function CalendarPanel({
       <Modal
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
-        title={draft.weekdays.length ? 'Weekly class or gym' : 'Add to calendar'}
+        title={draft.weekdays.length ? t('Weekly class or gym') : t('Add to calendar')}
         footer={
           <button type="button" className="btn btn-primary btn-block" onClick={save}>
-            {draft.weekdays.length ? 'Save weekly schedule' : 'Save event'}
+            {draft.weekdays.length ? t('Save weekly schedule') : t('Save event')}
           </button>
         }
       >
         <div className="calendar-form">
-          <span className="field-label">What is it?</span>
+          <span className="field-label">{t('What is it?')}</span>
           <div className="chip-wrap">
             {EVENT_TYPE_OPTIONS.map((option) => (
               <Chip
@@ -899,7 +972,7 @@ export default function CalendarPanel({
           </div>
           <p className="tiny muted">{EVENT_TYPE_OPTIONS.find((option) => option.value === draft.type)?.hint}</p>
           <label className="field">
-            <span className="eyebrow">{draft.type === 'class' ? 'Class name' : 'Title'}</span>
+            <span className="eyebrow">{draft.type === 'class' ? t('Class name') : t('Title')}</span>
             <input
               className="input"
               value={draft.title}
@@ -910,7 +983,7 @@ export default function CalendarPanel({
 
           {isClassEvent({ type: draft.type }) ? (
             <>
-              <span className="field-label">Repeat every week on</span>
+              <span className="field-label">{t('Repeat every week on')}</span>
               <div className="chip-wrap class-weekday-picker">
                 {WEEKDAY_NAMES.map((label, index) => (
                   <Chip
@@ -924,15 +997,38 @@ export default function CalendarPanel({
               </div>
               <p className="tiny muted">
                 {draft.weekdays.length
-                  ? 'Saved as a weekly habit: every matching day is filled in automatically.'
-                  : 'Leave the days empty for a one-off entry.'}
+                  ? t('Saved as a weekly habit: every matching day is filled in automatically.')
+                  : t('Leave the days empty for a one-off entry.')}
               </p>
+              {draft.weekdays.length > 0 && (
+                <>
+                  <label className="field">
+                    <span className="eyebrow">{t('Last day (optional)')}</span>
+                    <input
+                      className="input"
+                      type="date"
+                      value={draft.endsOn}
+                      min={draft.date}
+                      onChange={(event) => setDraft({ ...draft, endsOn: event.target.value })}
+                    />
+                  </label>
+                  <p className="tiny muted">
+                    {t("Use it for a course or a term. Leave it empty for a habit that keeps going.")}
+                  </p>
+                  <Switch
+                    label={t('Pause this habit')}
+                    hint={t('Stops filling the calendar, without deleting anything you already logged')}
+                    checked={draft.paused}
+                    onChange={(v) => setDraft({ ...draft, paused: v })}
+                  />
+                </>
+              )}
             </>
           ) : null}
 
           <div className="calendar-form-row">
             <label className="field">
-              <span className="eyebrow">{draft.weekdays.length ? 'Starts' : 'Date'}</span>
+              <span className="eyebrow">{draft.weekdays.length ? t('Starts') : t('Date')}</span>
               <input
                 className="input"
                 type="date"
@@ -941,7 +1037,7 @@ export default function CalendarPanel({
               />
             </label>
             <label className="field">
-              <span className="eyebrow">Start</span>
+              <span className="eyebrow">{t('Start')}</span>
               <input
                 className="input"
                 type="time"
@@ -952,7 +1048,7 @@ export default function CalendarPanel({
           </div>
           <div className="calendar-form-row">
             <label className="field">
-              <span className="eyebrow">Minutes</span>
+              <span className="eyebrow">{t('Minutes')}</span>
               <input
                 className="input"
                 type="number"
@@ -963,11 +1059,11 @@ export default function CalendarPanel({
               />
             </label>
             <label className="field">
-              <span className="eyebrow">Where</span>
+              <span className="eyebrow">{t('Where')}</span>
               <input
                 className="input"
                 maxLength={120}
-                placeholder="The Ring, 4th floor…"
+                placeholder={t('The Ring, 4th floor…')}
                 value={draft.location}
                 onChange={(event) => setDraft({ ...draft, location: event.target.value })}
               />
@@ -975,27 +1071,27 @@ export default function CalendarPanel({
           </div>
           {draft.type === 'class' && (
             <label className="field">
-              <span className="eyebrow">Coach</span>
+              <span className="eyebrow">{t('Coach')}</span>
               <input
                 className="input"
                 maxLength={60}
-                placeholder="Who is running the class?"
+                placeholder={t('Who is running the class?')}
                 value={draft.coach}
                 onChange={(event) => setDraft({ ...draft, coach: event.target.value })}
               />
             </label>
           )}
           <label className="field">
-            <span className="eyebrow">Note</span>
+            <span className="eyebrow">{t('Note')}</span>
             <input
               className="input"
               maxLength={120}
-              placeholder="Pads and gloves, bring water…"
+              placeholder={t('Pads and gloves, bring water…')}
               value={draft.note}
               onChange={(event) => setDraft({ ...draft, note: event.target.value })}
             />
           </label>
-          <span className="field-label">Remind me</span>
+          <span className="field-label">{t('Remind me')}</span>
           <div className="chip-wrap">
             {REMINDER_CHOICES.map((choice) => (
               <Chip
@@ -1014,13 +1110,13 @@ export default function CalendarPanel({
                 checked={draft.shared}
                 onChange={(event) => setDraft({ ...draft, shared: event.target.checked })}
               />
-              <span>Share my answer with friends</span>
+              <span>{t('Share my answer with friends')}</span>
             </label>
           )}
           <p className="tiny muted">
             {draft.weekdays.length
-              ? 'Changing this later updates the days it generates; check-ins you already logged stay in Progress.'
-              : 'A one-off entry. Pick weekdays above if this happens every week.'}
+              ? t('Changing this later updates the days it generates; check-ins you already logged stay in Progress.')
+              : t('A one-off entry. Pick weekdays above if this happens every week.')}
           </p>
         </div>
       </Modal>
@@ -1028,24 +1124,22 @@ export default function CalendarPanel({
       <Modal
         open={importOpen}
         onClose={() => setImportOpen(false)}
-        title="Import a timetable"
+        title={t('Import a timetable')}
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setImportOpen(false)}>
               Cancel
             </button>
             <button type="button" className="btn btn-primary" onClick={applyImport}>
-              Add weekly habits
+              {t("Add weekly habits")}
             </button>
           </div>
         }
       >
-        <p className="small muted">
-          Paste your gym&apos;s weekly timetable. A day heading followed by times becomes a weekly habit, so a Monday
-          and Wednesday boxing class only needs typing once.
-        </p>
+        <p className="small muted">{t("Paste your gym's weekly timetable. A day heading followed by times becomes a weekly habit, so a Monday and Wednesday boxing class only needs typing once.")}</p>
+        <p className="tiny muted mt-8">{t("A calendar file works too: open the .ics attachment your gym sent and paste its text here. Weekly repeats, times, places and end dates are read from it.")}</p>
         <label className="field mt-12">
-          <span className="eyebrow">Timetable</span>
+          <span className="eyebrow">{t('Timetable')}</span>
           <textarea
             className="input class-import"
             rows={10}
@@ -1060,15 +1154,17 @@ export default function CalendarPanel({
         {importText.trim() && !importError && (
           <p className={importReport.skipped.length ? 'form-warning' : 'tiny muted'} role="status">
             {importReport.drafts.length
-              ? `${importReport.drafts.length} habit${importReport.drafts.length === 1 ? '' : 's'} ready.`
-              : 'No timed lines yet.'}
+              ? `${importReport.drafts.length} habit${importReport.drafts.length === 1 ? '' : 's'} ready${importingIcs ? ' from the calendar file' : ''}.`
+              : importingIcs
+                ? t('No weekly events found in that calendar file.')
+                : t('No timed lines yet.')}
             {importReport.skipped.length > 0 &&
               ` ${importReport.skipped.length} line${importReport.skipped.length === 1 ? '' : 's'} skipped: “${importReport.skipped[0].slice(0, 60)}”`}
           </p>
         )}
         {importError && <p className="form-error">{importError}</p>}
         <p className="tiny muted">
-          Times without am/pm are read as 24-hour. “Boxing” becomes a class, “gym” or “strength” becomes a gym session.
+          {t("Times without am/pm are read as 24-hour. “Boxing” becomes a class, “gym” or “strength” becomes a gym session.")}
         </p>
       </Modal>
     </>

@@ -1,4 +1,4 @@
-import type { ClassKind } from '../types';
+import type { ClassKind } from '../types.ts';
 
 export interface ParsedScheduleDraft {
   title: string;
@@ -7,6 +7,8 @@ export interface ParsedScheduleDraft {
   start?: string;
   duration?: number;
   location?: string;
+  /** Last date the habit repeats, from an imported calendar series. */
+  endsOn?: string;
 }
 
 const DAY_ALIASES: Record<string, number> = {
@@ -54,6 +56,11 @@ function timeIn(line: string): string | null {
 
 function kindOf(title: string): ClassKind {
   return /gym|lift|strength|weights|crossfit|conditioning/i.test(title) ? 'gym' : 'class';
+}
+
+/** Shared with the .ics importer so both imports label a session the same way. */
+export function scheduleKindForTitle(title: string): ClassKind {
+  return kindOf(title);
 }
 
 function cleanTitle(line: string): string {

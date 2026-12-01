@@ -1,18 +1,22 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { useStore } from '../lib/store';
-import { EXERCISES, exerciseAliases } from '../data/strength';
-import { TECHNIQUES } from '../data/techniques';
-import { relativeDate } from '../lib/format';
-import { Modal, PageHead, SectionHead } from '../components/ui';
-import LiftProgress from '../components/LiftProgress';
+import { t, tr } from '../lib/i18n.ts';
+import { useStore } from '../lib/store.tsx';
+import { EXERCISES, exerciseAliases } from '../data/strength.ts';
+import { TECHNIQUES } from '../data/techniques.ts';
+import { dayKey, minutes, relativeDate } from '../lib/format.ts';
+import { classWhenLabel, EVENT_TYPE_LABEL } from '../lib/classes.ts';
+import { matchesText, foldText } from '../lib/search.ts';
+import { Modal, PageHead, SectionHead } from '../components/ui.tsx';
+import LiftProgress from '../components/LiftProgress.tsx';
 import {
   IconArrowRight,
   IconBook,
+  IconCalendar,
   IconChart,
   IconDumbbell,
   IconSearch,
   IconTimer,
-} from '../components/Icons';
+} from '../components/Icons.tsx';
 
 interface Destination {
   label: string;
@@ -21,21 +25,21 @@ interface Destination {
 }
 
 const DESTINATIONS: Destination[] = [
-  { label: 'Boxing timer', detail: 'Rounds, work and rest on the clock', path: 'boxing/boxing' },
+  { label: 'Boxing timer', detail: t('Rounds, work and rest on the clock'), path: 'boxing/boxing' },
   { label: 'Shadowboxing', detail: 'Guided rounds', path: 'boxing/shadow' },
   { label: 'Heavy bag', detail: 'Rounds on the bag', path: 'boxing/bag' },
-  { label: 'Strength session', detail: 'Build a session and log every set', path: 'strength' },
-  { label: 'Conditioning', detail: 'Intervals and circuits', path: 'conditioning' },
-  { label: 'Combinations', detail: 'The numbers worth knowing', path: 'combos' },
-  { label: 'Training programs', detail: 'Four-week plans', path: 'programs' },
-  { label: 'Week plan', detail: 'Your week and calendar', path: 'week' },
-  { label: 'My workouts', detail: 'Sessions you saved', path: 'custom' },
-  { label: 'Paste a workout', detail: 'Import text from Notes', path: 'import' },
-  { label: 'Technique library', detail: 'Punches, defence, footwork', path: 'techniques' },
-  { label: 'Footwork drills', detail: 'Six drills, animated', path: 'footwork' },
-  { label: 'Camera coach', detail: 'Counts reps on device', path: 'camera' },
-  { label: 'Progress', detail: 'Strength, records and history', path: 'progress' },
-  { label: 'Messages', detail: 'Private chats and crews', path: 'circle/chats' },
+  { label: 'Strength session', detail: t('Build a session and log every set'), path: 'strength' },
+  { label: 'Conditioning', detail: t('Intervals and circuits'), path: 'conditioning' },
+  { label: 'Combinations', detail: t('The numbers worth knowing'), path: 'combos' },
+  { label: 'Training programs', detail: t('Four-week plans'), path: 'programs' },
+  { label: 'Week plan', detail: t('Your week and calendar'), path: 'week' },
+  { label: 'My workouts', detail: t('Sessions you saved'), path: 'custom' },
+  { label: 'Paste a workout', detail: t('Import text from Notes'), path: 'import' },
+  { label: 'Technique library', detail: t('Punches, defence, footwork'), path: 'techniques' },
+  { label: t('Footwork drills'), detail: t('Six drills, animated'), path: 'footwork' },
+  { label: 'Camera coach', detail: t('Counts reps on device'), path: 'camera' },
+  { label: t('Progress'), detail: t('Strength, records and history'), path: 'progress' },
+  { label: 'Messages', detail: t('Private chats and crews'), path: 'circle/chats' },
 ];
 
 const LIMIT = 6;
@@ -67,11 +71,28 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
   const { state } = useStore();
   const [query, setQuery] = useState('');
   const [movementId, setMovementId] = useState<string | null>(null);
-  const needle = query.trim().toLowerCase();
+  // Folded so Persian input matches regardless of Arabic/Persian letter forms,
+  // ZWNJ and Persian digits.
+  const needle = foldText(query);
 
   const results = useMemo(() => {
     if (!needle) return null;
-    const hit = (value: string) => value.toLowerCase().includes(needle);
+    const hit = (value: string | undefined) => matchesText(value, needle);
+    const today = dayKey();
+    // Classes keep upcoming first, then the most recent ones.
+    const classes = state.calendar
+      .filter(
+        (event) =>
+          hit(event.title) || hit(event.location ?? '') || hit(event.coach ?? '') || hit(event.note ?? ''),
+      )
+      .sort((a, b) => {
+        const aPast = a.date < today ? 1 : 0;
+        const bPast = b.date < today ? 1 : 0;
+        if (aPast !== bPast) return aPast - bPast;
+        const order = `${a.date} ${a.start ?? ''}`.localeCompare(`${b.date} ${b.start ?? ''}`);
+        return aPast ? -order : order;
+      })
+      .slice(0, LIMIT);
     return {
       movements: EXERCISES.filter(
         (exercise) => hit(exercise.name) || exercise.muscles.some(hit) || exerciseAliases(exercise).some(hit),
@@ -79,11 +100,27 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
       techniques: TECHNIQUES.filter(
         (technique) => hit(technique.name) || hit(technique.summary) || hit(technique.category),
       ).slice(0, LIMIT),
-      workouts: state.customWorkouts.filter((workout) => hit(workout.name)).slice(0, LIMIT),
-      sessions: state.sessions.filter((session) => hit(session.title)).slice(0, LIMIT),
-      destinations: DESTINATIONS.filter((item) => hit(item.label) || hit(item.detail)).slice(0, LIMIT),
+      classes,
+      workouts: state.customWorkouts
+        .filter(
+          (workout) =>
+            hit(workout.name) || hit(workout.note) || workout.blocks.some((block) => hit(block.label)),
+        )
+        .slice(0, LIMIT),
+      sessions: state.sessions
+        .filter(
+          (session) =>
+            hit(session.title) ||
+            hit(session.notes ?? '') ||
+            hit(session.focus ?? '') ||
+            session.exercises.some(hit),
+        )
+        .slice(0, LIMIT),
+      destinations: DESTINATIONS.filter(
+        (item) => hit(item.label) || hit(tr(item.label)) || hit(item.detail) || hit(tr(item.detail)),
+      ).slice(0, LIMIT),
     };
-  }, [needle, state.customWorkouts, state.sessions]);
+  }, [needle, state.customWorkouts, state.sessions, state.calendar]);
 
   const movement = movementId ? EXERCISES.find((exercise) => exercise.id === movementId) : undefined;
   const destinations = results ? results.destinations : DESTINATIONS.slice(0, 8);
@@ -91,6 +128,7 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
     results !== null &&
     !results.movements.length &&
     !results.techniques.length &&
+    !results.classes.length &&
     !results.workouts.length &&
     !results.sessions.length &&
     !results.destinations.length;
@@ -98,9 +136,9 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
   return (
     <div className="screen">
       <PageHead
-        eyebrow="Find"
-        title="Find anything."
-        sub="Movements, techniques, saved sessions and screens. One search, no menus to remember."
+        eyebrow={t('Find')}
+        title={t('Find anything.')}
+        sub={t('Movements, techniques, classes, saved sessions and screens. One search, no menus to remember.')}
         onBack={back}
       />
 
@@ -109,21 +147,19 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
         <input
           type="search"
           value={query}
-          placeholder="Bench, jab, week plan…"
-          aria-label="Search movements, techniques, sessions and screens"
+          placeholder={t('Bench, jab, boxing class…')}
+          aria-label={t('Search movements, techniques, classes, sessions and screens')}
           onChange={(event) => setQuery(event.target.value)}
         />
       </div>
 
       {empty && (
-        <p className="small muted">
-          Nothing matches that yet. Try a movement (bench), a technique (jab) or a screen (week).
-        </p>
+        <p className="small muted">{t("Nothing matches that yet. Try a movement (bench), a technique (jab), a class (boxing) or a screen (week).")}</p>
       )}
 
       {results && results.movements.length > 0 && (
         <section>
-          <SectionHead title="Movements" />
+          <SectionHead title={t('Movements')} />
           <div className="stack mt-12">
             {results.movements.map((exercise) => (
               <Row
@@ -140,7 +176,7 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
 
       {results && results.techniques.length > 0 && (
         <section>
-          <SectionHead title="Techniques" />
+          <SectionHead title={t('Techniques')} />
           <div className="stack mt-12">
             {results.techniques.map((technique) => (
               <Row
@@ -155,9 +191,28 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
         </section>
       )}
 
+      {results && results.classes.length > 0 && (
+        <section>
+          <SectionHead title={t('Classes')} />
+          <div className="stack mt-12">
+            {results.classes.map((event) => (
+              <Row
+                key={event.id}
+                icon={<IconCalendar size={18} />}
+                title={event.title}
+                detail={[classWhenLabel(event), event.location, EVENT_TYPE_LABEL[event.type]]
+                  .filter(Boolean)
+                  .join(' · ')}
+                onClick={() => navigate('week/calendar')}
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
       {results && results.workouts.length > 0 && (
         <section>
-          <SectionHead title="My workouts" />
+          <SectionHead title={t('My workouts')} />
           <div className="stack mt-12">
             {results.workouts.map((workout) => (
               <Row
@@ -174,14 +229,14 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
 
       {results && results.sessions.length > 0 && (
         <section>
-          <SectionHead title="Sessions" />
+          <SectionHead title={t('Sessions')} />
           <div className="stack mt-12">
             {results.sessions.map((session) => (
               <Row
                 key={session.id}
                 icon={<IconChart size={18} />}
                 title={session.title}
-                detail={`${relativeDate(session.startedAt)} · ${Math.max(1, Math.round(session.durationSec / 60))} min`}
+                detail={`${relativeDate(session.startedAt)} · ${minutes(Math.max(1, Math.round(session.durationSec / 60)))}`}
                 onClick={() => navigate('progress/history')}
               />
             ))}
@@ -191,14 +246,14 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
 
       {destinations.length > 0 && (
         <section>
-          <SectionHead title={needle ? 'Screens' : 'Jump to'} />
+          <SectionHead title={needle ? t('Screens') : t('Jump to')} />
           <div className="stack mt-12">
             {destinations.map((item) => (
               <Row
                 key={item.path}
                 icon={<IconArrowRight size={18} />}
-                title={item.label}
-                detail={item.detail}
+                title={tr(item.label)}
+                detail={tr(item.detail)}
                 onClick={() => navigate(item.path)}
               />
             ))}
@@ -213,7 +268,7 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setMovementId(null)}>
-              Close
+              {t("Close")}
             </button>
             <button
               type="button"
@@ -223,7 +278,7 @@ export default function Find({ navigate, back }: { navigate: (path: string) => v
                 navigate('strength');
               }}
             >
-              Open strength
+              {t('Open strength')}
             </button>
           </div>
         }

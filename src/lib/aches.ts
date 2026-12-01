@@ -1,4 +1,4 @@
-import type { Ache, AcheArea } from '../types';
+import type { Ache, AcheArea } from '../types.ts';
 
 export const ACHE_AREAS: AcheArea[] = ['shoulder', 'elbow', 'wrist', 'lower back', 'hip', 'knee', 'ankle'];
 

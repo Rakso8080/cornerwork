@@ -96,19 +96,19 @@ export const IconClose = (p: IconProps) => (
 );
 
 export const IconChevronLeft = (p: IconProps) => (
-  <svg {...base(p)}>
+  <svg {...base({ ...p, className: 'icon-dir' })}>
     <path d="M14.5 5 8 12l6.5 7" />
   </svg>
 );
 
 export const IconChevronRight = (p: IconProps) => (
-  <svg {...base(p)}>
+  <svg {...base({ ...p, className: 'icon-dir' })}>
     <path d="M9.5 5 16 12l-6.5 7" />
   </svg>
 );
 
 export const IconArrowRight = (p: IconProps) => (
-  <svg {...base(p)}>
+  <svg {...base({ ...p, className: 'icon-dir' })}>
     <path d="M4 12h15M13.5 6.5 20 12l-6.5 5.5" />
   </svg>
 );

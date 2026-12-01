@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
-import type { Level } from '../types';
-import type { Focus } from '../data/combinations';
-import { FOCUS_TAGS } from '../data/combinations';
-import { useStore } from '../lib/store';
-import { makeBoxingPlan, makeShadowboxPlan, planMinutes, shadowboxThemes } from '../lib/build';
-import { launch } from '../lib/start';
-import { PageHead, SectionHead, Segmented, Stepper } from '../components/ui';
-import { IconBolt, IconPlay, IconTimer } from '../components/Icons';
+import type { Level } from '../types.ts';
+import type { Focus } from '../data/combinations.ts';
+import { FOCUS_TAGS } from '../data/combinations.ts';
+import { useStore } from '../lib/store.tsx';
+import { makeBoxingPlan, makeShadowboxPlan, planMinutes, shadowboxThemes } from '../lib/build.ts';
+import { launch } from '../lib/start.ts';
+import { PageHead, SectionHead, Segmented, Stepper } from '../components/ui.tsx';
+import { IconBolt, IconPlay, IconTimer } from '../components/Icons.tsx';
+import { t, tr } from '../lib/i18n.ts';
+import { minutes } from '../lib/format.ts';
 
 const PRESETS = [
   { name: 'Beginner', rounds: 3, work: 120, rest: 45 },
@@ -28,12 +30,13 @@ export default function BoxingSetup({
   navigate: (path: string) => void;
   back: () => void;
 }) {
-  const { state } = useStore();
+  const { state, setSettings } = useStore();
   const isShadow = initialMode === 'shadow';
   const [mode, setMode] = useState<'boxing' | 'shadow'>(isShadow ? 'shadow' : 'boxing');
-  const [rounds, setRounds] = useState(3);
-  const [workSec, setWorkSec] = useState(180);
-  const [restSec, setRestSec] = useState(60);
+  // Whatever was picked last time is where the timer opens again.
+  const [rounds, setRounds] = useState(state.settings.timerDefaults.rounds);
+  const [workSec, setWorkSec] = useState(state.settings.timerDefaults.workSec);
+  const [restSec, setRestSec] = useState(state.settings.timerDefaults.restSec);
   const [level, setLevel] = useState<Level>(state.profile.experience);
   const [focus, setFocus] = useState<Focus | null>(null);
   const [shadowMinutes, setShadowMinutes] = useState(15);
@@ -52,13 +55,14 @@ export default function BoxingSetup({
       launch(makeShadowboxPlan(shadowMinutes, level), navigate);
       return;
     }
+    setSettings({ timerDefaults: { rounds, workSec, restSec } });
     const plan = makeBoxingPlan({
       rounds,
       workSec,
       restSec,
       level,
       focus,
-      title: isBag ? 'Heavy bag rounds' : 'Boxing rounds',
+      title: isBag ? t('Heavy bag rounds') : 'Boxing rounds',
       summary: `${rounds} × ${workSec >= 60 ? `${Math.round(workSec / 60 * 10) / 10} min` : `${workSec}s`} rounds with ${restSec}s rest.`,
     });
     launch(plan, navigate);
@@ -67,12 +71,12 @@ export default function BoxingSetup({
   return (
     <div className="screen">
       <PageHead
-        eyebrow="Boxing"
-        title={mode === 'shadow' ? 'Shadowboxing' : 'Round timer'}
+        eyebrow={t('Boxing')}
+        title={mode === 'shadow' ? 'Shadowboxing' : t('Round timer')}
         sub={
           mode === 'shadow'
-            ? 'Pick a length. The corner builds the rounds: warm-up, technique, defence, speed, finisher.'
-            : 'Your rounds, your rules. Sounds and voice cues are optional.'
+            ? t('Pick a length. The corner builds the rounds: warm-up, technique, defence, speed, finisher.')
+            : t('Your rounds, your rules. Sounds and voice cues are optional.')
         }
         onBack={back}
       />
@@ -86,7 +90,7 @@ export default function BoxingSetup({
       {mode === 'shadow' ? (
         <>
           <section className="card">
-            <span className="eyebrow">Session length</span>
+            <span className="eyebrow">{t('Session length')}</span>
             <div className="chip-wrap mt-12">
               {SHADOW_DURATIONS.map((m) => (
                 <button
@@ -95,25 +99,27 @@ export default function BoxingSetup({
                   className={`chip${shadowMinutes === m ? ' is-on' : ''}`}
                   onClick={() => setShadowMinutes(m)}
                 >
-                  {m} min
+                  {minutes(m)}
                 </button>
               ))}
             </div>
             <p className="tiny muted mt-12">
-              {shadowRounds} rounds of 2 minutes with 30 seconds rest — about {shadowMinutes} minutes including the
-              breaks.
+              {t('{rounds} rounds of 2 minutes with 30 seconds rest — about {minutes} minutes including the breaks.', {
+                rounds: shadowRounds,
+                minutes: shadowMinutes,
+              })}
             </p>
           </section>
 
           <section className="card">
-            <span className="eyebrow">Level</span>
+            <span className="eyebrow">{t("Level")}</span>
             <div className="mt-12">
               <Segmented options={LEVELS} value={level} onChange={setLevel} />
             </div>
           </section>
 
           <section className="card">
-            <span className="eyebrow">Round plan</span>
+            <span className="eyebrow">{t('Round plan')}</span>
             <ol className="theme-list">
               {shadowboxThemes(shadowRounds).map((t, i) => (
                 <li key={i} className="theme-row">
@@ -131,8 +137,8 @@ export default function BoxingSetup({
         <>
           <section className="card">
             <div className="row-between">
-              <span className="eyebrow">Presets</span>
-              <span className="tiny muted">{activePreset ? activePreset.name : 'Custom'}</span>
+              <span className="eyebrow">{t('Presets')}</span>
+              <span className="tiny muted">{activePreset ? activePreset.name : t('Custom')}</span>
             </div>
             <div className="chip-wrap mt-12">
               {PRESETS.map((p) => (
@@ -146,17 +152,17 @@ export default function BoxingSetup({
                     setRestSec(p.rest);
                   }}
                 >
-                  {p.name} · {p.rounds}×{Math.round(p.work / 60)}/{p.rest}s
+                  {tr(p.name)} · {p.rounds}×{Math.round(p.work / 60)}/{p.rest}s
                 </button>
               ))}
             </div>
           </section>
 
           <section className="card stepper-card">
-            <Stepper label="Rounds" value={rounds} onChange={setRounds} min={1} max={20} />
+            <Stepper label={t('Rounds')} value={rounds} onChange={setRounds} min={1} max={20} />
             <div className="divider" />
             <Stepper
-              label="Round length"
+              label={t('Round length')}
               value={workSec}
               display={`${Math.floor(workSec / 60)}:${String(workSec % 60).padStart(2, '0')}`}
               onChange={setWorkSec}
@@ -166,7 +172,7 @@ export default function BoxingSetup({
             />
             <div className="divider" />
             <Stepper
-              label="Rest"
+              label={t('Rest')}
               value={restSec}
               display={`${restSec}s`}
               onChange={setRestSec}
@@ -177,15 +183,15 @@ export default function BoxingSetup({
           </section>
 
           <section className="card">
-            <span className="eyebrow">Level</span>
+            <span className="eyebrow">{t("Level")}</span>
             <div className="mt-12">
               <Segmented options={LEVELS} value={level} onChange={setLevel} />
             </div>
           </section>
 
           <section className="card">
-            <span className="eyebrow">Focus</span>
-            <p className="tiny muted mt-6">Optional. Shapes the combinations the corner calls.</p>
+            <span className="eyebrow">{t('Focus')}</span>
+            <p className="tiny muted mt-6">{t('Optional. Shapes the combinations the corner calls.')}</p>
             <div className="chip-wrap mt-12">
               {FOCUS_TAGS.map((f) => (
                 <button
@@ -194,7 +200,7 @@ export default function BoxingSetup({
                   className={`chip${focus === f ? ' is-on' : ''}`}
                   onClick={() => setFocus(focus === f ? null : f)}
                 >
-                  {f}
+                  {tr(f)}
                 </button>
               ))}
             </div>
@@ -202,7 +208,7 @@ export default function BoxingSetup({
 
           {isBag && !state.profile.hasBag && (
             <p className="notice">
-              You did not list a heavy bag. If you do not have one, shadowbox the same rounds — the cues work either way.
+              {t('You did not list a heavy bag. If you do not have one, shadowbox the same rounds — the cues work either way.')}
             </p>
           )}
         </>
@@ -211,29 +217,30 @@ export default function BoxingSetup({
       <div className="session-summary card">
         <div className="summary-row">
           <div>
-            <span className="eyebrow">Session</span>
-            <p className="display summary-value">{totalMinutes} min</p>
+            <span className="eyebrow">{t('Session')}</span>
+            <p className="display summary-value">{minutes(totalMinutes)}</p>
           </div>
           <div className="summary-meta">
             <span>
-              <IconTimer size={15} /> {mode === 'shadow' ? `${shadowRounds} rounds` : `${rounds} rounds`}
+              <IconTimer size={15} />
+              {t('{count} rounds', { count: mode === 'shadow' ? shadowRounds : rounds })}
             </span>
             <span>
-              <IconBolt size={15} /> {level}
+              <IconBolt size={15} /> {tr(level)}
             </span>
           </div>
         </div>
         <button type="button" className="btn btn-primary btn-lg btn-block" onClick={start}>
-          <IconPlay size={16} /> Start session
+          <IconPlay size={16} /> {t('Start session')}
         </button>
       </div>
 
       <section className="card small-note">
-        <SectionHead title="Before you start" />
+        <SectionHead title={t('Before you start')} />
         <ul className="bullet-list">
-          <li>Wrap your hands if you are hitting a bag. Never punch a bag bare-knuckle.</li>
-          <li>Find a clear space and warm up for a minute before the first bell.</li>
-          <li>If your form breaks, slow down. Stop if anything hurts.</li>
+          <li>{t('Wrap your hands if you are hitting a bag. Never punch a bag bare-knuckle.')}</li>
+          <li>{t('Find a clear space and warm up for a minute before the first bell.')}</li>
+          <li>{t('If your form breaks, slow down. Stop if anything hurts.')}</li>
         </ul>
       </section>
     </div>

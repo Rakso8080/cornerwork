@@ -7,11 +7,11 @@ import type {
   WeekDayType,
   WeekGoal,
   WeekPlan,
-} from '../types';
-import { makeBoxingPlan, makeConditioningByMinutes, makeFootworkPlan, makeRecoveryPlan, makeShadowboxPlan, makeStrengthPlan } from './build';
-import { buildStrengthWorkout } from '../data/strength';
-import { FOOTWORK_DRILLS, footworkById } from '../data/footwork';
-import { clamp, uid } from './format';
+} from '../types.ts';
+import { makeBoxingPlan, makeConditioningByMinutes, makeFootworkPlan, makeRecoveryPlan, makeShadowboxPlan, makeStrengthPlan } from './build.ts';
+import { buildStrengthWorkout } from '../data/strength.ts';
+import { FOOTWORK_DRILLS, footworkById } from '../data/footwork.ts';
+import { clamp, uid } from './format.ts';
 
 export const WEEK_GOALS: WeekGoal[] = ['Boxing technique', 'Fight fitness', 'Strength & power', 'All-round'];
 

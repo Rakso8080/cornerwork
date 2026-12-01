@@ -1,4 +1,4 @@
-import type { Level } from '../types';
+import type { Level } from '../types.ts';
 
 export type Demo =
   | 'jab'

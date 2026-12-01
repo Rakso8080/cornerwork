@@ -1,4 +1,4 @@
-import type { AppState, Cue, Level, PlanBlock, SessionPlan, SessionType } from '../types';
+import type { AppState, Cue, Level, PlanBlock, SessionPlan, SessionType } from '../types.ts';
 import {
   cueForCombination,
   defenseCue,
@@ -6,12 +6,12 @@ import {
   roundCues,
   type Combination,
   type Focus,
-} from '../data/combinations';
-import { CONDITIONING, type ConditioningWorkout } from '../data/conditioning';
-import { buildStrengthWorkout, type Exercise } from '../data/strength';
-import { programById, programDays, type Program, type ProgramDay } from '../data/programs';
-import type { FootworkDrill } from '../data/footwork';
-import { clamp, dayKey, daysBetween, uid } from './format';
+} from '../data/combinations.ts';
+import { CONDITIONING, type ConditioningWorkout } from '../data/conditioning.ts';
+import { buildStrengthWorkout, type Exercise } from '../data/strength.ts';
+import { programById, programDays, type Program, type ProgramDay } from '../data/programs.ts';
+import type { FootworkDrill } from '../data/footwork.ts';
+import { clamp, dayKey, daysBetween, uid } from './format.ts';
 
 export const PREP_SECONDS = 8;
 

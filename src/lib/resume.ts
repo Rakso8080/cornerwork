@@ -1,4 +1,4 @@
-import type { LoggedSet } from '../types';
+import type { LoggedSet } from '../types.ts';
 
 export const RESUME_KEY = 'cornerwork.session.v1';
 export const RESUME_MAX_AGE_MS = 12 * 60 * 60 * 1000;

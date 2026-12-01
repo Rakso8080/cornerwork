@@ -1,7 +1,9 @@
-import type { AppState, LoggedSet, SessionRecord, SessionType } from '../types';
-import { exerciseById, type StrengthCategory } from '../data/strength';
-import { addDays, dayKey, daysBetween, levelFor, sessionMinutes, startOfWeek, xpFor } from './format';
-import { isClassEvent } from './classes';
+import { localeFor } from './i18n.ts';
+import type { AppState, LoggedSet, SessionRecord, SessionType } from '../types.ts';
+import { exerciseById, type StrengthCategory } from '../data/strength.ts';
+import { addDays, dayKey, daysBetween, levelFor, sessionMinutes, startOfWeek, xpFor } from './format.ts';
+import { isClassEvent } from './classes.ts';
+import { sessionKcal } from './calories.ts';
 
 export interface WeekPoint {
   label: string;
@@ -13,6 +15,17 @@ export interface DayPoint {
   date: string;
   minutes: number;
   rounds: number;
+}
+
+export interface MonthPoint {
+  key: string;
+  label: string;
+  sessions: number;
+  minutes: number;
+  rounds: number;
+  days: number;
+  /** Rough estimate; see lib/calories.ts. */
+  kcal: number;
 }
 
 export interface Stats {
@@ -29,6 +42,10 @@ export interface Stats {
   weekDays: number;
   monthSessions: number;
   monthMinutes: number;
+  /** Calendar months, oldest first, the current month last. */
+  monthly: MonthPoint[];
+  thisMonth: MonthPoint;
+  lastMonth: MonthPoint;
   xp: number;
   level: ReturnType<typeof levelFor>;
   bestWeekMinutes: number;
@@ -46,8 +63,12 @@ export interface Stats {
   classStreakWeeks: number;
 }
 
+const MONTH_LABEL = (d: Date) => d.toLocaleDateString(localeFor(), { month: 'short' });
+
+const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+
 const WEEK_LABEL = (d: Date) =>
-  d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  d.toLocaleDateString(localeFor(), { day: 'numeric', month: 'short' });
 
 export function computeStats(state: AppState): Stats {
   const sessions = state.sessions;
@@ -107,6 +128,41 @@ export function computeStats(state: AppState): Stats {
   const month = sessions.filter((s) => new Date(s.startedAt) >= monthAgo);
   const monthMinutes = month.reduce((n, s) => n + minutesOf(s), 0);
 
+  const monthBuckets = new Map<string, { sessions: number; minutes: number; rounds: number; days: Set<string>; kcal: number }>();
+  for (const s of sessions) {
+    const started = new Date(s.startedAt);
+    const key = monthKey(started);
+    const bucket = monthBuckets.get(key) ?? { sessions: 0, minutes: 0, rounds: 0, days: new Set<string>(), kcal: 0 };
+    bucket.sessions += 1;
+    bucket.minutes += minutesOf(s);
+    bucket.rounds += s.rounds || 0;
+    bucket.days.add(dayKey(started));
+    bucket.kcal += sessionKcal(s);
+    monthBuckets.set(key, bucket);
+  }
+
+  const monthly: MonthPoint[] = [];
+  const monthCursor = new Date();
+  monthCursor.setDate(1);
+  monthCursor.setHours(0, 0, 0, 0);
+  monthCursor.setMonth(monthCursor.getMonth() - 5);
+  for (let i = 0; i < 6; i += 1) {
+    const key = monthKey(monthCursor);
+    const bucket = monthBuckets.get(key);
+    monthly.push({
+      key,
+      label: MONTH_LABEL(monthCursor),
+      sessions: bucket?.sessions ?? 0,
+      minutes: bucket?.minutes ?? 0,
+      rounds: bucket?.rounds ?? 0,
+      days: bucket?.days.size ?? 0,
+      kcal: bucket?.kcal ?? 0,
+    });
+    monthCursor.setMonth(monthCursor.getMonth() + 1);
+  }
+  const thisMonth = monthly[monthly.length - 1];
+  const lastMonth = monthly[monthly.length - 2];
+
   const weekly: WeekPoint[] = [];
   for (let i = 7; i >= 0; i -= 1) {
     const start = addDays(weekStart, -7 * i);
@@ -149,7 +205,9 @@ export function computeStats(state: AppState): Stats {
     classCursor = addDays(classCursor, -7);
   }
 
-  const xp = xpFor(totalMinutes, totalRounds, sessions.length);
+  // Sum per session so a long, hard session keeps its higher per-minute rate;
+  // totalling the minutes first would flatten the duration curve in xpFor.
+  const xp = sessions.reduce((total, session) => total + xpFor(minutesOf(session), session.rounds || 0, 1), 0);
   const bestWeekMinutes = Math.max(0, ...weekly.map((w) => w.minutes));
   const prLongestMin = sessions.reduce((n, s) => Math.max(n, minutesOf(s)), 0);
   const prRounds = sessions.reduce((n, s) => Math.max(n, s.rounds || 0), 0);
@@ -171,6 +229,9 @@ export function computeStats(state: AppState): Stats {
     weekDays,
     monthSessions: month.length,
     monthMinutes,
+    monthly,
+    thisMonth,
+    lastMonth,
     xp,
     level: levelFor(xp),
     bestWeekMinutes,

@@ -1,7 +1,8 @@
+import { t, tr } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { PoseLandmarker } from '@mediapipe/tasks-vision';
-import type { CameraDrill, Landmark } from '../lib/camera';
+import type { CameraDrill, Landmark } from '../lib/camera.ts';
 import {
   CAMERA_DRILLS,
   bodyFrame,
@@ -13,12 +14,12 @@ import {
   smoothLandmarks,
   stepCounter,
   stepShadow,
-} from '../lib/camera';
-import { POSE_CONNECTIONS, loadPoseLandmarker } from '../lib/pose';
-import { coachAudio } from '../lib/audio';
-import { useStore } from '../lib/store';
-import { sessionMinutes, uid, xpFor } from '../lib/format';
-import { PUNCHES } from '../data/combinations';
+} from '../lib/camera.ts';
+import { POSE_CONNECTIONS, loadPoseLandmarker } from '../lib/pose.ts';
+import { coachAudio } from '../lib/audio.ts';
+import { useStore } from '../lib/store.tsx';
+import { sessionMinutes, uid, xpFor } from '../lib/format.ts';
+import { PUNCHES } from '../data/combinations.ts';
 import {
   PAD_DIFFICULTY,
   padAccuracy,
@@ -29,12 +30,12 @@ import {
   type PadCombo,
   type PadDifficulty,
   type PadSide,
-} from '../lib/pads';
-import { hasSeen, markSeen } from '../lib/tutorial';
-import MotionFigure from '../components/MotionFigure';
-import TechniqueFigure from '../components/TechniqueFigure';
-import Confetti from '../components/Confetti';
-import { Chip, Modal, Stepper } from '../components/ui';
+} from '../lib/pads.ts';
+import { hasSeen, markSeen } from '../lib/tutorial.ts';
+import MotionFigure from '../components/MotionFigure.tsx';
+import TechniqueFigure from '../components/TechniqueFigure.tsx';
+import Confetti from '../components/Confetti.tsx';
+import { Chip, Modal, Stepper } from '../components/ui.tsx';
 import {
   IconArrowRight,
   IconCamera,
@@ -44,8 +45,8 @@ import {
   IconPlay,
   IconShield,
   IconTimer,
-} from '../components/Icons';
-import type { SessionRecord, Stance } from '../types';
+} from '../components/Icons.tsx';
+import type { SessionRecord, Stance } from '../types.ts';
 
 export interface CameraResult {
   drill: CameraDrill;
@@ -79,13 +80,13 @@ function errorMessage(error: unknown): string {
     return 'Camera access was blocked. Allow the camera for this site in your browser settings, then try again.';
   }
   if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-    return 'No usable camera was found on this device.';
+    return t('No usable camera was found on this device.');
   }
   if (name === 'NotReadableError') {
     return 'The camera is already in use by another app. Close it and try again.';
   }
   if (error instanceof Error && error.message) return error.message;
-  return 'The camera could not start. Check permissions and try again.';
+  return t('The camera could not start. Check permissions and try again.');
 }
 
 const DIFFICULTIES: PadDifficulty[] = ['Easy', 'Normal', 'Fast', 'Elite'];
@@ -180,7 +181,7 @@ export default function CameraCoach({
     setXp(xpFor(sessionMinutes(durationSec), 0, 1));
     setStage('done');
     coachAudio.complete();
-    coachAudio.speak('Session complete. Good work.');
+    coachAudio.speak(t('Session complete. Good work.'));
   };
 
   if (stage === 'live') {
@@ -202,9 +203,9 @@ export default function CameraCoach({
       <div className="camera-screen">
         <Confetti />
         <div className="camera-done">
-          <span className="eyebrow accent-text">Camera session saved</span>
+          <span className="eyebrow accent-text">{t('Camera session saved')}</span>
           <h1 className="display camera-done-title">
-            {result.drill.mode === 'reps' ? (result.completed ? 'Target met.' : 'Honest stop.') : 'Round saved.'}
+            {result.drill.mode === 'reps' ? (result.completed ? t('Target met.') : t('Honest stop.')) : t('Round saved.')}
           </h1>
           <p className="muted small">{result.drill.name}</p>
 
@@ -213,15 +214,15 @@ export default function CameraCoach({
               <>
                 <div>
                   <span className="display">{result.reps}</span>
-                  <span className="tiny muted">reps counted</span>
+                  <span className="tiny muted">{t('reps counted')}</span>
                 </div>
                 <div>
                   <span className="display">{result.target}</span>
-                  <span className="tiny muted">target</span>
+                  <span className="tiny muted">{t('target')}</span>
                 </div>
                 <div>
                   <span className="display">{result.skipped}</span>
-                  <span className="tiny muted">skipped</span>
+                  <span className="tiny muted">{t('skipped')}</span>
                 </div>
                 <div>
                   <span className="display">+{xp}</span>
@@ -232,38 +233,38 @@ export default function CameraCoach({
               <>
                 <div>
                   <span className="display">{result.padHits ?? 0}</span>
-                  <span className="tiny muted">pads hit</span>
+                  <span className="tiny muted">{t('pads hit')}</span>
                 </div>
                 <div>
                   <span className="display">{result.padMisses ?? 0}</span>
-                  <span className="tiny muted">taken</span>
+                  <span className="tiny muted">{t('taken')}</span>
                 </div>
                 <div>
                   <span className="display">{result.bestStreak ?? 0}</span>
-                  <span className="tiny muted">best streak</span>
+                  <span className="tiny muted">{t('best streak')}</span>
                 </div>
                 <div>
                   <span className="display">{result.combos ?? 0}</span>
-                  <span className="tiny muted">combos</span>
+                  <span className="tiny muted">{t('combos')}</span>
                 </div>
               </>
             ) : (
               <>
                 <div>
                   <span className="display">{result.durationSec}</span>
-                  <span className="tiny muted">seconds</span>
+                  <span className="tiny muted">{t('seconds')}</span>
                 </div>
                 <div>
                   <span className="display">{result.punches}</span>
-                  <span className="tiny muted">punches</span>
+                  <span className="tiny muted">{t('punches')}</span>
                 </div>
                 <div>
                   <span className="display">{result.slips}</span>
-                  <span className="tiny muted">slips</span>
+                  <span className="tiny muted">{t('slips')}</span>
                 </div>
                 <div>
                   <span className="display">{result.trackedMs > 600 ? `${result.guard}%` : '—'}</span>
-                  <span className="tiny muted">hands up</span>
+                  <span className="tiny muted">{t('hands up')}</span>
                 </div>
               </>
                         )}
@@ -275,12 +276,12 @@ export default function CameraCoach({
                 <span className="display">
                   {Math.round(((result.guardReturns ?? 0) / (result.guardReturnAttempts ?? 1)) * 100)}%
                 </span>
-                <span className="tiny muted">guard returned</span>
+                <span className="tiny muted">{t('guard returned')}</span>
               </div>
               {isPads && result.padTiming !== undefined && (
                 <div>
                   <span className="display">{result.padTiming}%</span>
-                  <span className="tiny muted">timing</span>
+                  <span className="tiny muted">{t('timing')}</span>
                 </div>
               )}
             </div>
@@ -291,21 +292,20 @@ export default function CameraCoach({
               <strong>
                 {result.padHits || result.padMisses
                   ? `${padAccuracy(result.padHits ?? 0, result.padMisses ?? 0)}% of targets.`
-                  : 'No targets counted.'}
+                  : t('No targets counted.')}
               </strong>{' '}
-              The camera checks which hand arrives and which way your head moves. It cannot tell a hook from a
-              straight, so the win is rhythm and the correct hand — not a technique score.
+              {t('The camera checks which hand arrives and which way your head moves. It cannot tell a hook from a straight, so the win is rhythm and the correct hand — not a technique score.')}
             </p>
           )}
           {result.drill.mode === 'reps' && result.skipped > 0 && (
             <p className="notice">
-              <strong>Saved as skipped.</strong> {result.skipped} reps were not completed. That is recorded in your
+              <strong>{t("Saved as skipped.")}</strong> {result.skipped} reps were not completed. That is recorded in your
               history — the app will not pretend you did them.
             </p>
           )}
           {result.drill.mode === 'shadow' && result.trackedMs > 600 && result.guard < 70 && (
             <p className="notice">
-              <strong>Measured, not judged.</strong> Your hands were below shoulder height for part of the round. Camera
+              <strong>{t("Measured, not judged.")}</strong> Your hands were below shoulder height for part of the round. Camera
               counting sees hands, not technique — use it as a reminder, not a coach.
             </p>
           )}
@@ -319,7 +319,7 @@ export default function CameraCoach({
                 setStage('setup');
               }}
             >
-              Run it again
+              {t("Run it again")}
             </button>
             {isPads && (
               <button type="button" className="btn btn-ghost" onClick={() => navigate('basics')}>
@@ -335,7 +335,7 @@ export default function CameraCoach({
           </div>
 
           <p className="tiny muted center">
-            Everything ran on this device. No video or pose data is uploaded, stored or reviewed.
+            {t("Everything ran on this device. No video or pose data is uploaded, stored or reviewed.")}
           </p>
         </div>
       </div>
@@ -346,19 +346,19 @@ export default function CameraCoach({
     <div className="screen">
       <div className="camera-head">
         <button type="button" className="back-btn" onClick={back}>
-          Back
+          {t('Back')}
         </button>
       </div>
       <header className="page-head">
-        <span className="eyebrow">Camera coach</span>
-        <h1 className="display">Counted, not guessed.</h1>
+        <span className="eyebrow">{t('Camera coach')}</span>
+        <h1 className="display">{t('Counted, not guessed.')}</h1>
         <p className="page-sub">
-          Point your phone at yourself and the app counts the reps it can see. On-device only — nothing is uploaded.
+          {t('Point your phone at yourself and the app counts the reps it can see. On-device only — nothing is uploaded.')}
         </p>
       </header>
 
       <section>
-        <span className="eyebrow">Choose a drill</span>
+        <span className="eyebrow">{t('Choose a drill')}</span>
         <div className="camera-drills">
           {CAMERA_DRILLS.map((d) => (
             <button
@@ -380,7 +380,7 @@ export default function CameraCoach({
               </span>
               <span className="camera-drill-text">
                 <span className="mini-title">{d.name}</span>
-                <span className="tiny muted block">{d.tag}</span>
+                <span className="tiny muted block">{tr(d.tag)}</span>
               </span>
               {drill.id === d.id && <IconCheck size={16} />}
             </button>
@@ -390,8 +390,8 @@ export default function CameraCoach({
 
       <section className="card camera-demo">
         <div className="row-between">
-          <span className="eyebrow">Watch the movement</span>
-          <span className="chip chip-static">looping</span>
+          <span className="eyebrow">{t('Watch the movement')}</span>
+          <span className="chip chip-static">{t('looping')}</span>
         </div>
         {drill.mode === 'reps' ? (
           <MotionFigure exerciseId={drill.id} label={drill.name} />
@@ -416,35 +416,32 @@ export default function CameraCoach({
       {drill.mode === 'pads' && (
         <section className="card pad-guide">
           <div className="row-between">
-            <span className="eyebrow">Pad work · how it works</span>
-            <span className="chip chip-static">{difficulty}</span>
+            <span className="eyebrow">{t('Pad work · how it works')}</span>
+            <span className="chip chip-static">{tr(difficulty)}</span>
           </div>
           <ol className="pad-guide-steps">
             <li>
               <span className="pad-guide-num display">1</span>
               <span>
-                <strong>A pad slides toward you.</strong> Punch it with the matching hand before it reaches you.
+                <strong>{t("A pad slides toward you.")}</strong> Punch it with the matching hand before it reaches you.
               </span>
             </li>
             <li>
               <span className="pad-guide-num display">2</span>
               <span>
-                <strong>The callout is a real combination.</strong> 1–2–3 means jab, cross, lead hook — hit the pads in
+                <strong>{t("The callout is a real combination.")}</strong> 1–2–3 means jab, cross, lead hook — hit the pads in
                 that order.
               </span>
             </li>
             <li>
               <span className="pad-guide-num display">3</span>
               <span>
-                <strong>One half turns green, the other red.</strong> Slip your head into the green. Slip the wrong way
+                <strong>{t("One half turns green, the other red.")}</strong> Slip your head into the green. Slip the wrong way
                 and you take the shot: red flash, lost point.
               </span>
             </li>
           </ol>
-          <p className="tiny muted pad-guide-note">
-            Each hand must come back to guard before it can score again, so a held-out arm will not double count. Hitting
-            as the pad fully arrives scores the best timing.
-          </p>
+          <p className="tiny muted pad-guide-note">{t("Each hand must come back to guard before it can score again, so a held-out arm will not double count. Hitting as the pad fully arrives scores the best timing.")}</p>
           <div className="pad-number-strip">
             <span><b>1</b> jab</span>
             <span><b>2</b> cross</span>
@@ -456,29 +453,29 @@ export default function CameraCoach({
           <div className="chip-wrap">
             {DIFFICULTIES.map((level) => (
               <Chip key={level} active={difficulty === level} onClick={() => setDifficulty(level)}>
-                {level}
+                {tr(level)}
               </Chip>
             ))}
           </div>
-          <p className="tiny muted">{PAD_DIFFICULTY[difficulty].note}</p>
+          <p className="tiny muted">{tr(PAD_DIFFICULTY[difficulty].note)}</p>
           <div className="slip-demo-wrap">
-            <span className="eyebrow">What the slip cue looks like</span>
+            <span className="eyebrow">{t('What the slip cue looks like')}</span>
             <div className="slip-demo" aria-hidden>
               <div className="slip-demo-side is-safe">
                 <span>←</span>
-                <b>SAFE</b>
-                <small>move here</small>
+                <b>{t("SAFE")}</b>
+                <small>{t('move here')}</small>
               </div>
               <div className="slip-demo-side is-danger">
                 <span>✕</span>
-                <b>HIT</b>
-                <small>wrong side</small>
+                <b>{t("HIT")}</b>
+                <small>{t('wrong side')}</small>
               </div>
               <span className="slip-demo-head" />
             </div>
-            <p className="tiny muted">If the call is “slip left”, the left half turns green and the right half turns red.</p>
+            <p className="tiny muted">{t("If the call is “slip left”, the left half turns green and the right half turns red.")}</p>
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setCuePreview(true)}>
-              Preview the full-screen cue
+              {t("Preview the full-screen cue")}
             </button>
           </div>
           <div className="pad-guide-links">
@@ -486,7 +483,7 @@ export default function CameraCoach({
               New to the numbers? The 2-minute guide <IconArrowRight size={14} />
             </button>
             <button type="button" className="text-link" onClick={() => setIntroOpen(true)}>
-              Show the 3-step intro again
+              {t("Show the 3-step intro again")}
             </button>
           </div>
         </section>
@@ -494,9 +491,9 @@ export default function CameraCoach({
 
       <section className="card">
         <div className="camera-setup">
-          <span className="eyebrow">Target</span>
+          <span className="eyebrow">{t('Target')}</span>
           <Stepper
-            label={drill.mode !== 'reps' ? 'Round length' : 'Reps'}
+            label={drill.mode !== 'reps' ? t('Round length') : t('Reps')}
             value={target}
             display={drill.mode !== 'reps' ? `${target}s` : `${target}`}
             onChange={setTarget}
@@ -507,11 +504,11 @@ export default function CameraCoach({
         </div>
         <div className="camera-how">
           <div>
-            <span className="eyebrow">Set up</span>
+            <span className="eyebrow">{t('Set up')}</span>
             <p className="small">{drill.setup}</p>
           </div>
           <div>
-            <span className="eyebrow">Form</span>
+            <span className="eyebrow">{t('Form')}</span>
             <p className="small">{drill.line}</p>
           </div>
         </div>
@@ -524,51 +521,44 @@ export default function CameraCoach({
             setStage('live');
           }}
         >
-          <IconCamera size={17} /> Start camera session
+          <IconCamera size={17} /> {t('Start camera session')}
         </button>
-        <p className="tiny muted center mt-12">
-          The pose runtime and model (about 20 MB) download the first time, then stay cached. Use Wi-Fi for the first
-          camera session if you can.
-        </p>
+        <p className="tiny muted center mt-12">{t("The pose runtime and model (about 20 MB) download the first time, then stay cached. Use Wi-Fi for the first camera session if you can.")}</p>
       </section>
 
       <section className="card camera-limits">
-        <span className="eyebrow">What it can and cannot do</span>
-        <p className="small muted">
-          It measures 3D joint angles, hand speed and where your head is relative to your hips. That is enough to count
-          clean reps, punches and pads. It cannot judge your balance, your intent or whether a hook was technically a
-          hook. If a set is skipped, the app records it as skipped.
-        </p>
+        <span className="eyebrow">{t('What it can and cannot do')}</span>
+        <p className="small muted">{t("It measures 3D joint angles, hand speed and where your head is relative to your hips. That is enough to count clean reps, punches and pads. It cannot judge your balance, your intent or whether a hook was technically a hook. If a set is skipped, the app records it as skipped.")}</p>
         <button type="button" className="text-link" onClick={() => navigate('strength')}>
-          Strength exercises instead <IconArrowRight size={14} />
+          {t('Strength exercises instead')} <IconArrowRight size={14} />
         </button>
       </section>
 
       <section className="camera-privacy">
         <IconShield size={16} />
         <span className="tiny muted">
-          Video stays in this tab. Pose is computed on your device and discarded frame by frame.
+          {t("Video stays in this tab. Pose is computed on your device and discarded frame by frame.")}
         </span>
       </section>
 
       {cuePreview && createPortal(
-        <div className="cue-preview" role="dialog" aria-modal="true" aria-label="Slip cue preview">
-          <span className="eyebrow cue-preview-label">Example · slip left</span>
+        <div className="cue-preview" role="dialog" aria-modal="true" aria-label={t('Slip cue preview')}>
+          <span className="eyebrow cue-preview-label">{t('Example · slip left')}</span>
           <div className="slip-zone slip-left">
-            <span className="slip-zone-tag">SAFE</span>
+            <span className="slip-zone-tag">{t("SAFE")}</span>
             <span className="slip-zone-arrow" aria-hidden>
               ←
             </span>
-            <span className="display slip-zone-title">SLIP LEFT</span>
-            <span className="slip-zone-sub">Move your head into the green</span>
+            <span className="display slip-zone-title">{t("SLIP LEFT")}</span>
+            <span className="slip-zone-sub">{t("Move your head into the green")}</span>
           </div>
           <div className="slip-danger slip-right" aria-hidden>
             <span className="slip-danger-x">✕</span>
-            <span className="display slip-danger-title">HIT</span>
-            <span className="slip-danger-sub">wrong side</span>
+            <span className="display slip-danger-title">{t("HIT")}</span>
+            <span className="slip-danger-sub">{t('wrong side')}</span>
           </div>
           <button type="button" className="btn btn-primary cue-preview-close" onClick={() => setCuePreview(false)}>
-            Got it
+            {t('Got it')}
           </button>
         </div>,
         document.body,
@@ -580,7 +570,7 @@ export default function CameraCoach({
           markSeen('pad-intro');
           setIntroOpen(false);
         }}
-        title="Pads: the 20-second version"
+        title={t('Pads: the 20-second version')}
         footer={
           <button
             type="button"
@@ -591,7 +581,7 @@ export default function CameraCoach({
               setIntroOpen(false);
             }}
           >
-            Got it — use Easy
+            {t("Got it — use Easy")}
           </button>
         }
       >
@@ -609,15 +599,15 @@ export default function CameraCoach({
             ))}
           </div>
           <ul className="pad-intro-list">
-            <li>A pad slides in. Hit it with the hand printed on the pad.</li>
-            <li>Complete the combination in order. The dots show which punch is next.</li>
+            <li>{t("A pad slides in. Hit it with the hand printed on the pad.")}</li>
+            <li>{t("Complete the combination in order. The dots show which punch is next.")}</li>
             <li>
-                            A green half means <strong>slip that way</strong> — the other half turns red. Do it before the window
+                            A green half means <strong>{t('slip that way')}</strong> — the other half turns red. Do it before the window
               closes. Wrong way or too slow = you get hit.
             </li>
           </ul>
           <p className="tiny muted">
-            Camera checks hand order and head direction. It cannot see the difference between a hook and a straight.
+            {t("Camera checks hand order and head direction. It cannot see the difference between a hook and a straight.")}
           </p>
           <button type="button" className="text-link" onClick={() => navigate('basics')}>
             Open the full numbers guide <IconArrowRight size={14} />
@@ -825,7 +815,7 @@ function LiveCamera({
       r.demoEnds = now + 3400;
       padKey.current += 1;
       setPadView({ kind: 'defence', side, key: padKey.current, demo: true });
-      setHint('This is a slip cue: green is safe, red is a hit.');
+      setHint(t('This is a slip cue: green is safe, red is a hit.'));
       coachAudio.speak('slip left. Move into the green.');
     };
 
@@ -858,7 +848,7 @@ function LiveCamera({
       r.nextKind = 'combo';
       padKey.current += 1;
       setPadView({ kind: 'miss', text, key: padKey.current });
-      setHint('That one landed. Reset your guard.');
+      setHint(t('That one landed. Reset your guard.'));
       setImpact(Date.now());
       setFlash(Date.now());
       coachAudio.impact();
@@ -881,7 +871,7 @@ function LiveCamera({
       r.step += 1;
       if (r.step >= combo.tokens.length) {
         r.stats.combos += 1;
-        setHint('Combination complete. Now the return — slip it.');
+        setHint(t('Combination complete. Now the return — slip it.'));
       } else {
         setHint(`Good. Next: ${PUNCHES[combo.tokens[r.step]]?.name ?? 'next'}.`);
       }
@@ -901,13 +891,13 @@ function LiveCamera({
         r.stats.slipsGood += 1;
         r.stats.streak += 1;
         r.stats.best = Math.max(r.stats.best, r.stats.streak);
-        setHint('Slipped it. Next combination.');
+        setHint(t('Slipped it. Next combination.'));
         setPadView(null);
         coachAudio.haptic([10, 25, 10]);
       } else {
         r.stats.misses += 1;
         r.stats.streak = 0;
-        setHint('That one landed. Reset your guard.');
+        setHint(t('That one landed. Reset your guard.'));
         padKey.current += 1;
         setPadView({ kind: 'miss', text: 'HIT TAKEN', key: padKey.current });
         setImpact(Date.now());
@@ -967,7 +957,7 @@ function LiveCamera({
     const start = async () => {
       try {
         if (!navigator.mediaDevices?.getUserMedia) {
-          throw new Error('This browser cannot open the camera. Try Safari on iOS or Chrome on Android.');
+          throw new Error(t('This browser cannot open the camera. Try Safari on iOS or Chrome on Android.'));
         }
         // Shadowboxing and pads face the athlete; floor drills are better with the rear camera.
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -1024,7 +1014,11 @@ function LiveCamera({
 
           ctx.lineCap = 'round';
           ctx.lineWidth = 3 * dpr;
-          ctx.strokeStyle = 'rgba(255, 59, 35, 0.92)';
+          // Canvas cannot read a CSS variable, so the skeleton follows the
+          // accent the athlete picked instead of the red the app shipped with.
+          ctx.strokeStyle =
+            getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#ff3b23';
+          ctx.globalAlpha = 0.92;
           for (const [a, b] of POSE_CONNECTIONS) {
             const pa = landmarks[a];
             const pb = landmarks[b];
@@ -1036,6 +1030,7 @@ function LiveCamera({
             ctx.stroke();
           }
 
+          ctx.globalAlpha = 1;
           ctx.fillStyle = '#ffffff';
           for (const lm of landmarks) {
             if ((lm.visibility ?? 1) < 0.3) continue;
@@ -1068,7 +1063,7 @@ function LiveCamera({
               } catch {
                 /* already gone */
               }
-              setHint('Switching to the on-device CPU tracker…');
+              setHint(t('Switching to the on-device CPU tracker…'));
               void loadPoseLandmarker('CPU')
                 .then((next) => {
                   if (!cancelled && !finished.current) landmarkerRef.current = next;
@@ -1077,7 +1072,7 @@ function LiveCamera({
                 .catch(() => {
                   if (!cancelled) {
                     setPhase('error');
-                    setError('The on-device tracker could not start. Check your connection for the first load, then try again.');
+                    setError(t('The on-device tracker could not start. Check your connection for the first load, then try again.'));
                   }
                 });
             }
@@ -1130,15 +1125,15 @@ function LiveCamera({
 
           if (drill.mode === 'reps') {
             if (!frame.fullBody) {
-              setHint('Step back until your feet are in frame.');
+              setHint(t('Step back until your feet are in frame.'));
               return;
             }
             if (frame.framing === 'far') {
-              setHint('Move closer — you are too far away to measure the angle.');
+              setHint(t('Move closer — you are too far away to measure the angle.'));
               return;
             }
             if (frame.framing === 'close') {
-              setHint('Step back a little — the camera is too close.');
+              setHint(t('Step back a little — the camera is too close.'));
               return;
             }
             if (!armedRef.current) return;
@@ -1338,26 +1333,26 @@ function LiveCamera({
   const elapsed = timed ? Math.max(0, target - remaining) : remaining;
   const progress = timed ? (elapsed / target) * 100 : (reps / target) * 100;
   const rate = useMemo(() => punchRate(shadow.current), [punches]);
-  const trackLabel = noPose ? 'NO BODY' : framing === 'far' && (!armed || drill.mode === 'reps') ? 'MOVE CLOSER' : 'TRACKING';
+  const trackLabel = noPose ? t('NO BODY') : framing === 'far' && (!armed || drill.mode === 'reps') ? t('MOVE CLOSER') : t('TRACKING');
   const activePad = padView?.kind === 'pad' ? padView : null;
 
   if (phase === 'error') {
     return (
       <div className="camera-screen">
         <div className="camera-done">
-          <span className="eyebrow">Camera unavailable</span>
-          <h1 className="display camera-done-title">No camera, no problem.</h1>
+          <span className="eyebrow">{t("Camera unavailable")}</span>
+          <h1 className="display camera-done-title">{t("No camera, no problem.")}</h1>
           <p className="small muted">{error}</p>
           <div className="camera-done-actions">
             <button type="button" className="btn btn-primary" onClick={onCancel}>
-              Try again
+              {t('Try again')}
             </button>
             <button type="button" className="btn btn-ghost" onClick={onCancel}>
-              Back to drills
+              {t("Back to drills")}
             </button>
           </div>
           <p className="tiny muted">
-            You can still run this work on the timer: strength sessions and boxing rounds never need the camera.
+            {t("You can still run this work on the timer: strength sessions and boxing rounds never need the camera.")}
           </p>
         </div>
       </div>
@@ -1373,7 +1368,7 @@ function LiveCamera({
       {impact > 0 && <div key={impact} className="camera-impact" aria-hidden />}
 
       <header className="camera-live-top">
-        <button type="button" className="camera-round-btn" aria-label="Close camera" onClick={onCancel}>
+        <button type="button" className="camera-round-btn" aria-label={t('Close camera')} onClick={onCancel}>
           <IconClose size={19} />
         </button>
         <div className="camera-live-title">
@@ -1382,20 +1377,20 @@ function LiveCamera({
         </div>
         <span
           className={`camera-live-dot${phase === 'live' && !noPose ? ' is-on' : ''}`}
-          aria-label={phase === 'live' ? (noPose ? 'No body detected' : 'Tracking') : 'Loading'}
+          aria-label={phase === 'live' ? (noPose ? t('No body detected') : t('Tracking')) : t('Loading')}
         >
-          {phase === 'live' ? trackLabel : 'LOADING'}
+          {phase === 'live' ? trackLabel : t('LOADING')}
         </span>
       </header>
 
       {phase !== 'live' && (
         <div className="camera-loading">
           <span className="camera-spinner" aria-hidden />
-          <p className="display">{phase === 'loading' ? 'Waking up the coach.' : 'Opening the camera.'}</p>
+          <p className="display">{phase === 'loading' ? t('Waking up the coach.') : t('Opening the camera.')}</p>
           <p className="tiny muted">
             {phase === 'loading'
-              ? 'Loading the on-device pose model. The first time is the slowest — it is about 20 MB.'
-              : 'Your browser will ask for camera permission.'}
+              ? t('Loading the on-device pose model. The first time is the slowest — it is about 20 MB.')
+              : t('Your browser will ask for camera permission.')}
           </p>
         </div>
       )}
@@ -1403,11 +1398,11 @@ function LiveCamera({
       {phase === 'live' && !armed && count === null && (
         <div className="camera-ready">
           <span className="camera-ready-ring" aria-hidden />
-          <p className="display">Step into frame.</p>
+          <p className="display">{t("Step into frame.")}</p>
           <p className="tiny muted">
             {drill.mode === 'reps'
-              ? 'The round starts when the camera can see your whole body. Nothing is counted before then.'
-              : 'The round starts when the camera can see your shoulders and hips. Nothing is counted before then.'}
+              ? t('The round starts when the camera can see your whole body. Nothing is counted before then.')
+              : t('The round starts when the camera can see your shoulders and hips. Nothing is counted before then.')}
           </p>
         </div>
       )}
@@ -1424,7 +1419,7 @@ function LiveCamera({
       {noPose && phase === 'live' && armed && (
         <div className="camera-nopose">
           <IconCamera size={18} />
-          <span>No body detected — step back into frame.</span>
+          <span>{t("No body detected — step back into frame.")}</span>
         </div>
       )}
 
@@ -1432,14 +1427,14 @@ function LiveCamera({
         <>
           <div className="pad-hud" aria-live="polite">
             <span className="eyebrow">
-              {padView?.kind === 'defence' ? 'Defence' : padView?.kind === 'miss' ? 'Reset' : 'Combination'}
+              {padView?.kind === 'defence' ? t('Defence') : padView?.kind === 'miss' ? t('Reset') : t('Combination')}
             </span>
             <span className="display pad-hud-call">
               {padView?.kind === 'pad'
                 ? padView.combo.notation.replace(/-/g, '–')
                 : padView?.kind === 'defence'
                   ? `SLIP ${padView.side.toUpperCase()}`
-                  : 'GUARD UP'}
+                  : t('GUARD UP')}
             </span>
             {padView?.kind === 'pad' && (
               <span className="pad-dots" aria-label={`Punch ${padView.step + 1} of ${padView.combo.tokens.length}`}>
@@ -1465,7 +1460,7 @@ function LiveCamera({
                 >
                   <span className="pad-face">
                     <span className="pad-letter">L</span>
-                    <span className="pad-word">LEFT</span>
+                    <span className="pad-word">{t("LEFT")}</span>
                   </span>
                 </span>
               )}
@@ -1479,7 +1474,7 @@ function LiveCamera({
                 >
                   <span className="pad-face">
                     <span className="pad-letter">R</span>
-                    <span className="pad-word">RIGHT</span>
+                    <span className="pad-word">{t("RIGHT")}</span>
                   </span>
                 </span>
               )}
@@ -1494,13 +1489,13 @@ function LiveCamera({
           {padView?.kind === 'defence' && (
             <>
               <div key={padView.key} className={`slip-zone slip-${padView.side}`}>
-                <span className="slip-zone-tag">{padView.demo ? 'EXAMPLE' : 'SAFE'}</span>
+                <span className="slip-zone-tag">{padView.demo ? t('EXAMPLE') : 'SAFE'}</span>
                 <span className="slip-zone-arrow" aria-hidden>
                   {padView.side === 'left' ? '←' : '→'}
                 </span>
                 <span className="display slip-zone-title">SLIP {padView.side.toUpperCase()}</span>
                 <span className="slip-zone-sub">
-                  {padView.demo ? 'Green is safe. Red is a hit.' : 'Move your head into the green'}
+                  {padView.demo ? t('Green is safe. Red is a hit.') : 'Move your head into the green'}
                 </span>
               </div>
               <div
@@ -1508,8 +1503,8 @@ function LiveCamera({
                 aria-hidden
               >
                 <span className="slip-danger-x">✕</span>
-                <span className="display slip-danger-title">{padView.demo ? 'HIT' : "DON'T"}</span>
-                <span className="slip-danger-sub">wrong side</span>
+                <span className="display slip-danger-title">{padView.demo ? t('HIT') : t("DON'T")}</span>
+                <span className="slip-danger-sub">{t('wrong side')}</span>
               </div>
             </>
           )}
@@ -1536,17 +1531,17 @@ function LiveCamera({
             <div>
               <IconCheck size={15} />
               <span className="display">{padStats.combos}</span>
-              <span className="tiny muted">combos</span>
+              <span className="tiny muted">{t('combos')}</span>
             </div>
             <div>
               <IconShield size={15} />
               <span className="display">{padStats.streak}</span>
-              <span className="tiny muted">streak</span>
+              <span className="tiny muted">{t('streak')}</span>
             </div>
             <div>
               <IconTimer size={15} />
               <span className="display">{remaining}s</span>
-              <span className="tiny muted">left</span>
+              <span className="tiny muted">{t('left')}</span>
             </div>
           </>
         ) : timed ? (
@@ -1554,17 +1549,17 @@ function LiveCamera({
             <div>
               <IconGlove size={15} />
               <span className="display">{punches}</span>
-              <span className="tiny muted">punches</span>
+              <span className="tiny muted">{t('punches')}</span>
             </div>
             <div>
               <IconShield size={15} />
               <span className="display">{guard}%</span>
-              <span className="tiny muted">hands up</span>
+              <span className="tiny muted">{t('hands up')}</span>
             </div>
             <div>
               <IconTimer size={15} />
               <span className="display">{remaining}s</span>
-              <span className="tiny muted">left · {rate}/min</span>
+              <span className="tiny muted">{t('left · {rate}/min', { rate })}</span>
             </div>
           </>
         ) : (
@@ -1572,19 +1567,19 @@ function LiveCamera({
             <div>
               <IconCheck size={15} />
               <span className="display">{Math.max(0, target - reps)}</span>
-              <span className="tiny muted">to go</span>
+              <span className="tiny muted">{t('to go')}</span>
             </div>
             <div>
               <IconTimer size={15} />
               <span className="display">
                 {Math.floor(elapsed / 60)}:{(elapsed % 60).toString().padStart(2, '0')}
               </span>
-              <span className="tiny muted">time</span>
+              <span className="tiny muted">{t('time')}</span>
             </div>
             <div>
               <IconCheck size={15} />
               <span className="display">{target}</span>
-              <span className="tiny muted">target</span>
+              <span className="tiny muted">{t('target')}</span>
             </div>
           </>
         )}

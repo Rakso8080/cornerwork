@@ -1,4 +1,4 @@
-import type { ClassKind, ClassRsvp } from '../types';
+import type { ClassKind, ClassRsvp } from '../types.ts';
 
 export interface QueuedClassPlan {
   key: string;

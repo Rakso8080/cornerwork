@@ -1,8 +1,14 @@
 import { useMemo, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
-import { useStore } from '../lib/store';
+import { useStore } from '../lib/store.tsx';
 
-const COLORS = ['#ff3b23', '#ffd166', '#4ade80', '#60a5fa', '#f472b6', '#ffffff'];
+const COLORS = ['#ffd166', '#4ade80', '#60a5fa', '#f472b6', '#ffffff'];
+
+/** The first piece always wears the accent the athlete picked. */
+function palette(): string[] {
+  const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+  return accent ? [accent, ...COLORS] : COLORS;
+}
 
 /** Deterministic pseudo-random so the pieces do not jump between renders. */
 function rand(seed: number): number {
@@ -12,6 +18,7 @@ function rand(seed: number): number {
 
 export default function Confetti({ count = 42 }: { count?: number }) {
   const { state } = useStore();
+  const colors = useMemo(palette, []);
   const pieces = useMemo(
     () =>
       Array.from({ length: count }, (_, index) => ({
@@ -23,10 +30,10 @@ export default function Confetti({ count = 42 }: { count?: number }) {
         spin: 240 + rand(index + 80) * 720,
         width: 5 + rand(index + 100) * 5,
         height: 9 + rand(index + 120) * 9,
-        color: COLORS[index % COLORS.length],
+        color: colors[index % colors.length],
         round: index % 5 === 0,
       })),
-    [count],
+    [count, colors],
   );
 
   if ((state.settings.motion ?? 'full') === 'reduced') return null;

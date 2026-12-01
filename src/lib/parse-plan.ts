@@ -1,7 +1,8 @@
-import type { CustomBlock, CustomWorkout, SessionPlan } from '../types';
-import { EXERCISES, exerciseAliases, type Exercise } from '../data/strength';
-import { MAX_BLOCKS, MAX_BLOCK_SEC, MAX_ROUNDS, MIN_BLOCK_SEC, MIN_ROUNDS, blankBlock } from './custom';
-import { clamp, uid } from './format';
+import type { CustomBlock, CustomWorkout, SessionPlan } from '../types.ts';
+// Explicit .ts keeps the Node test loader able to follow this module.
+import { EXERCISES, exerciseAliases, type Exercise } from '../data/strength.ts';
+import { MAX_BLOCKS, MAX_BLOCK_SEC, MAX_ROUNDS, MIN_BLOCK_SEC, MIN_ROUNDS, blankBlock } from './custom.ts';
+import { clamp, uid } from './format.ts';
 
 export interface ParsedBlock {
   label: string;
@@ -79,6 +80,8 @@ function isHeading(raw: string): boolean {
   if (/[:：]\s*$/.test(text) && words.length <= 6 && !/\d/.test(text)) return true;
   if (/^(day|week)\s*\d+\b/i.test(text) && words.length <= 4) return true;
   if (/^(mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun)(day)?\b/i.test(text) && words.length <= 4) return true;
+  // Persian day and section headings: "روز اول", "هفته ۲", "جلسه سوم".
+  if (/^(?:روز|هفته|جلسه|تمرین|بخش|هفتهٔ)/.test(text) && words.length <= 4) return true;
   if (words.length > 4) return false;
   if (EXERCISE_HEADING.test(text)) return false;
   if (/\b(day|session|workout)\b/i.test(text)) return true;
@@ -100,8 +103,8 @@ function cleanHeading(raw: string): string {
 
 function parseRest(text: string): { restSec?: number; rest: string } {
   const patterns = [
-    /(?:rest(?:ing)?\s*(?:for\s*)?|after\s*(?:each\s*set\s*)?)(\d{1,3})\s*(s|sec|secs|seconds|m|min|mins|minutes)?/i,
-    /(\d{1,3})\s*(s|sec|secs|seconds|m|min|mins|minutes)\s*(?:rest|between\s*sets|of\s*rest)/i,
+    /(?:rest(?:ing)?\s*(?:for\s*)?|after\s*(?:each\s*set\s*)?)(\d{1,3})\s*(minutes|mins|min|seconds|secs|sec|m|s)?\b/i,
+    /(\d{1,3})\s*(minutes|mins|min|seconds|secs|sec|m|s)\s*(?:rest|between\s*sets|of\s*rest)/i,
   ];
   for (const pattern of patterns) {
     const match = text.match(pattern);
@@ -116,7 +119,7 @@ function parseRest(text: string): { restSec?: number; rest: string } {
 }
 
 function parseTimed(text: string): { seconds?: number; timed: string } {
-  const match = text.match(/(\d{1,3}(?:\.\d)?)\s*(s|sec|secs|seconds|m|min|mins|minutes)\b/i);
+  const match = text.match(/(\d{1,3}(?:\.\d)?)\s*(minutes|mins|min|seconds|secs|sec|m|s)\b/i);
   if (!match) return { timed: '' };
   const value = Number(match[1]);
   const unit = match[2].toLowerCase();
@@ -332,12 +335,39 @@ export function mergeParsedWorkouts(workouts: ParsedWorkout[]): ParsedWorkout[] 
   });
 }
 
+/**
+ * Persian and Arabic-Indic digits, plus the words a Persian athlete actually
+ * types, rewritten into the tokens the reader below already understands. The
+ * reader was written against Latin text, so this is where it learns Persian:
+ * "۴ ست ۱۲ تکرار، استراحت ۹۰ ثانیه" becomes "4 sets 12 reps, rest 90 s".
+ */
+export function normalizePlanText(input: string): string {
+  return input
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/\u066B/g, '.') // Arabic decimal separator
+    .replace(/\u066C/g, ',')
+    .replace(/\u060C/g, ',')
+    .replace(/\u066D|\u066A/g, '*')
+    .replace(/\u0640/g, '') // tatweel, which some keyboards insert
+    .replace(/\u200f|\u200e|\u061c/g, '') // direction marks inside pasted text
+    .replace(/\u0627\u0633\u062a\u0631\u0627\u062d\u062a/g, 'rest')
+    .replace(/\u062a\u06a9\u0631\u0627\u0631/g, 'reps')
+    .replace(/(?<![\u0600-\u06FF])ست(?:\u200cها)?(?![\u0600-\u06FF])/g, 'sets')
+    .replace(/\u062b\u0627\u0646\u06cc\u0647/g, 's')
+    .replace(/\u062f\u0642\u06cc\u0642\u0647/g, 'min')
+    .replace(/\u0647\u0631\s+\u067e\u0627/g, 'each leg')
+    .replace(/\u0647\u0631\s+\u0637\u0631\u0641/g, 'each side')
+    .replace(/(?<![\u0600-\u06FF])دوره?(?![\u0600-\u06FF])/g, 'rounds');
+}
+
 /** Read a pasted plan into one workout per detected day or section. */
 export function parsePlanText(input: string): ParsedWorkout[] {
+  const source = normalizePlanText(input);
   const groups: { name: string; blocks: ParsedBlock[] }[] = [];
   let current: { name: string; blocks: ParsedBlock[] } = { name: '', blocks: [] };
 
-  for (const raw of input.split(/\r?\n/)) {
+  for (const raw of source.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
     if (isHeading(line)) {

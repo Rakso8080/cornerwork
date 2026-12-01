@@ -1,6 +1,6 @@
-import type { AppState, CustomWorkout, RivalSnapshot } from '../types';
-import { computeStats } from './stats';
-import { workoutFromPayload } from './custom';
+import type { AppState, CustomWorkout, RivalSnapshot } from '../types.ts';
+import { computeStats } from './stats.ts';
+import { workoutFromPayload } from './custom.ts';
 
 /**
  * Rival cards travel as a compact base64url string, either pasted straight in

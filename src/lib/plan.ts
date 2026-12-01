@@ -1,4 +1,4 @@
-import type { SessionPlan } from '../types';
+import type { SessionPlan } from '../types.ts';
 
 const KEY = 'cornerwork.plan';
 let active: SessionPlan | null = null;

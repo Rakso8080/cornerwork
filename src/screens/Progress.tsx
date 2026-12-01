@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import type { LoggedSet, SessionRecord, SessionType } from '../types';
+import type { LoggedSet, SessionRecord, SessionType } from '../types.ts';
 import {
   ACHIEVEMENTS,
   bestLifts,
@@ -7,13 +7,17 @@ import {
   strengthVolume,
   weeklySetsByCategory,
   type BestLift,
-} from '../lib/stats';
-import { useStore } from '../lib/store';
-import { attendanceInsight } from '../lib/classes';
-import { addDays, clock, relativeDate, shortDate, startOfWeek } from '../lib/format';
-import { Chip, Modal, PageHead, ProgressBar, Ring, SectionHead, Segmented, Stepper } from '../components/ui';
-import { IconBolt, IconDumbbell, IconGlove, IconMobility, IconTarget, IconTimer } from '../components/Icons';
-import LiftProgress from '../components/LiftProgress';
+} from '../lib/stats.ts';
+import { useStore } from '../lib/store.tsx';
+import { t, tr, useT, localeFor } from '../lib/i18n.ts';
+import { attendanceInsight } from '../lib/classes.ts';
+import { kgToLb, lbToKg, targetsFor, weekNutrition, weightFromUnit, weightInUnit } from '../lib/nutrition.ts';
+import { latestWeight, upsertWeight, weightChange, weightSeries } from '../lib/weights.ts';
+
+import { addDays, clock, dayKey, minutes, relativeDate, shortDate, startOfWeek } from '../lib/format.ts';
+import { Chip, Modal, PageHead, ProgressBar, Ring, SectionHead, Segmented, Stepper } from '../components/ui.tsx';
+import { IconBolt, IconDumbbell, IconGlove, IconMobility, IconTarget, IconTimer } from '../components/Icons.tsx';
+import LiftProgress from '../components/LiftProgress.tsx';
 
 const TYPE_META: Record<SessionType, { label: string; icon: typeof IconGlove }> = {
   boxing: { label: 'Boxing', icon: IconGlove },
@@ -55,6 +59,8 @@ export default function Progress({
   initialTab?: string;
 }) {
   const { state, setGoals, update } = useStore();
+  const [weightDraft, setWeightDraft] = useState('');
+  useT();
   const stats = useMemo(() => computeStats(state), [state]);
   const [recapStatus, setRecapStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const weekRecap = useMemo(() => {
@@ -68,10 +74,24 @@ export default function Progress({
   }, [state.sessions]);
 
   const classInsight = useMemo(() => attendanceInsight(state.calendar), [state.calendar]);
+  const food = useMemo(() => weekNutrition(state.meals), [state.meals]);
+  const foodTarget = useMemo(() => targetsFor(state.nutrition), [state.nutrition]);
 
   const recapText = [
-    `Last 7 days: ${weekRecap.sessions} sessions · ${weekRecap.minutes} min · ${weekRecap.rounds} rounds`,
-    `Goal: ${state.goals.weeklyDays} days and ${state.goals.weeklyMinutes} min a week`,
+    t('Last 7 days: {sessions} sessions · {minutes} min · {rounds} rounds', {
+      sessions: weekRecap.sessions,
+      minutes: weekRecap.minutes,
+      rounds: weekRecap.rounds,
+    }),
+    t('This month: {sessions} sessions · {minutes} min · ~{kcal} kcal (estimate)', {
+      sessions: stats.thisMonth.sessions,
+      minutes: stats.thisMonth.minutes,
+      kcal: stats.thisMonth.kcal,
+    }),
+    t('Goal: {days} days and {minutes} min a week', {
+      days: state.goals.weeklyDays,
+      minutes: state.goals.weeklyMinutes,
+    }),
     `Level ${stats.level.index} · ${stats.count} sessions logged`,
   ].join('\n');
 
@@ -141,6 +161,11 @@ export default function Progress({
   const delta =
     previous30 > 2 ? Math.round(((stats.monthMinutes - previous30) / previous30) * 100) : null;
   const maxWeek = Math.max(10, ...stats.weekly.map((w) => w.minutes));
+  const maxMonth = Math.max(1, ...stats.monthly.map((m) => m.minutes));
+  const monthDelta =
+    stats.lastMonth.minutes > 0
+      ? Math.round(((stats.thisMonth.minutes - stats.lastMonth.minutes) / stats.lastMonth.minutes) * 100)
+      : null;
   const earned = new Set(
     ACHIEVEMENTS.filter((a) => a.earned(stats)).map((a) => a.id),
   );
@@ -157,19 +182,20 @@ export default function Progress({
   const visibleSessions = showAll ? filteredSessions : filteredSessions.slice(0, 8);
   const visibleLifts = showAllLifts ? lifts : lifts.slice(0, 6);
   const historyLabel = historyFilter === 'All' ? '' : ` ${TYPE_META[historyFilter].label}`;
-  const volumeLabel = [
-    volume.kg > 0 ? `${volume.kg.toLocaleString()} kg` : '',
-    volume.lb > 0 ? `${volume.lb.toLocaleString()} lb` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  // One number in the unit the athlete picked; the other unit's sets are converted.
+  const volumeUnit = state.settings.weightUnit ?? 'kg';
+  const volumeFigure =
+    volumeUnit === 'lb'
+      ? Math.round(volume.lb + kgToLb(volume.kg))
+      : Math.round(volume.kg + lbToKg(volume.lb));
+  const volumeLabel = volumeFigure > 0 ? `${volumeFigure.toLocaleString()} ${volumeUnit}` : '';
 
   return (
     <div className="screen">
       <PageHead
-        eyebrow="Progress"
-        title="Proof of work."
-        sub="Everything here comes from sessions you actually completed. No estimates, no invented numbers."
+        eyebrow={t('Progress')}
+        title={t('Proof of work.')}
+        sub={t('Everything here comes from sessions you actually completed. No estimates, no invented numbers.')}
       />
 
       <Segmented options={PROGRESS_TABS} value={tab} onChange={setTab} />
@@ -180,58 +206,196 @@ export default function Progress({
         <div className="level-row">
           <Ring progress={stats.level.progress} size={92} stroke={6}>
             <span className="display level-big">{stats.level.index}</span>
-            <span className="tiny muted">LEVEL</span>
+            <span className="tiny muted">{t('LVL')}</span>
           </Ring>
           <div className="level-info">
-            <span className="eyebrow">Current level</span>
+            <span className="eyebrow">{t('Current level')}</span>
             <p className="display level-name">{stats.level.name}</p>
             <p className="tiny muted">
-              {stats.xp} XP{stats.level.next ? ` · ${stats.level.toNext} to next` : ' · top level'}
+              {stats.level.next ? t('{xp} XP · {rest} to next', { xp: stats.xp, rest: stats.level.toNext }) : t('{xp} XP · top level', { xp: stats.xp })}
             </p>
+            <p className="tiny muted">{t('Long sessions pay more a minute — the second hour is worth double.')}</p>
             <ProgressBar value={Math.round(stats.level.progress * 100)} max={100} />
           </div>
         </div>
         <div className="insight-row">
           <span>
-            <strong>{stats.monthSessions}</strong> sessions this month
+            <strong>{stats.monthSessions}</strong>{' '}
+            {t(stats.monthSessions === 1 ? 'session this month' : 'sessions this month')}
           </span>
           <span>
-            <strong>{boxingMonth}</strong> boxing sessions
+            <strong>{boxingMonth}</strong>{' '}
+            {t(boxingMonth === 1 ? 'boxing session' : 'boxing sessions')}
           </span>
           {delta !== null && (
             <span className={delta >= 0 ? 'is-good' : 'is-warn-text'}>
               {delta >= 0 ? '+' : ''}
-              {delta}% training time vs previous 30 days
+              {t('{delta}% training time vs previous 30 days', { delta })}
             </span>
           )}
         </div>
       </section>
 
       <section className="card">
-        <SectionHead title="Last 7 days" action="Copy summary" onAction={() => void copyRecap()} />
+        <SectionHead title={t('Monthly summary')} />
         <div className="insight-row">
           <span>
-            <strong>{weekRecap.sessions}</strong> sessions
+            <strong>{stats.thisMonth.sessions}</strong>{' '}
+            {t(stats.thisMonth.sessions === 1 ? 'session' : 'sessions')}
           </span>
           <span>
-            <strong>{weekRecap.minutes}</strong> min
+            <strong>{stats.thisMonth.minutes}</strong> {t('min')}
           </span>
           <span>
-            <strong>{weekRecap.rounds}</strong> rounds
+            <strong>{stats.thisMonth.rounds}</strong> {t('rounds')}
+          </span>
+          <span>
+            <strong>{stats.thisMonth.days}</strong> {t(stats.thisMonth.days === 1 ? 'training day' : 'training days')}
+          </span>
+        </div>
+        <div className="goal-rows">
+          <div className="goal-row">
+            <span className="tiny muted">{t('Estimated calories')}</span>
+            <span className="small">
+              {t('{kcal} kcal · estimate', { kcal: stats.thisMonth.kcal.toLocaleString(localeFor()) })}
+            </span>
+          </div>
+        </div>
+        {monthDelta !== null && (
+          <p className={`tiny ${monthDelta >= 0 ? 'is-good' : 'is-warn-text'}`}>
+            {t('{delta}% vs last month', { delta: monthDelta > 0 ? `+${monthDelta}` : monthDelta })}
+          </p>
+        )}
+        <span className="eyebrow block mt-16">{t('Last 6 months')}</span>
+        <div className="mix mt-8">
+          {stats.monthly.map((month) => (
+            <div className="mix-row" key={month.key}>
+              <span className="mix-label">{month.label}</span>
+              <span className="mix-track" aria-hidden>
+                <span
+                  className="mix-fill"
+                  style={{ width: `${month.minutes ? Math.max(4, Math.round((month.minutes / maxMonth) * 100)) : 0}%` }}
+                />
+              </span>
+              <span className="mix-count tiny muted">
+                {t('{minutes} min · {kcal} kcal', {
+                  minutes: month.minutes,
+                  kcal: month.kcal.toLocaleString(localeFor()),
+                })}
+              </span>
+            </div>
+          ))}
+        </div>
+        <p className="tiny muted mt-12">
+          {t('Calories are estimated from a MET value per session type at a 75 kg reference weight, not measured. Read it as a rough trend.')}
+        </p>
+      </section>
+
+      <section className="card">
+        <SectionHead title={t('Body weight')} />
+        {(() => {
+          const series = weightSeries(state.weights, 90);
+          const latest = latestWeight(state.weights);
+          const change = weightChange(state.weights, 28);
+          const unit = state.settings.weightUnit;
+          const shown = latest ? weightInUnit(latest.kg, unit) : null;
+          const points = series.map((entry) => entry.kg);
+          const min = Math.min(...points);
+          const max = Math.max(...points);
+          const span = Math.max(0.5, max - min);
+          const path = series
+            .map((entry, index) => {
+              const x = series.length === 1 ? 50 : (index / (series.length - 1)) * 100;
+              const y = 30 - ((entry.kg - min) / span) * 26 - 2;
+              return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+            })
+            .join(' ');
+          return (
+            <>
+              <div className="weight-row">
+                <span className="display weight-now">
+                  {shown === null ? '—' : shown}
+                  <em>{unit}</em>
+                </span>
+                <span className="tiny muted">
+                  {change === null
+                    ? t('Log a second reading to see the trend.')
+                    : change === 0
+                      ? t('Steady over the last 28 days.')
+                      : t('{delta} {unit} over 28 days', {
+                          delta: `${change > 0 ? '+' : ''}${weightInUnit(Math.abs(change), unit) * (change < 0 ? -1 : 1)}`,
+                          unit,
+                        })}
+                </span>
+              </div>
+              {series.length > 1 && (
+                <svg className="weight-spark" viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label={t('Weight trend')}>
+                  <path d={path} fill="none" stroke="var(--accent)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+                </svg>
+              )}
+              <div className="combo-actions">
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  aria-label={t('Weight today')}
+                  placeholder={shown === null ? (unit === 'lb' ? '165' : '75') : String(shown)}
+                  value={weightDraft}
+                  onChange={(event) => setWeightDraft(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const value = Number(weightDraft.replace(',', '.'));
+                    if (!(value > 0)) return;
+                    const kg = weightFromUnit(value, unit);
+                    // The nutrition targets follow the newest reading.
+                    update({
+                      weights: upsertWeight(state.weights, dayKey(), kg),
+                      nutrition: { ...state.nutrition, weightKg: kg },
+                    });
+                    setWeightDraft('');
+                  }}
+                >
+                  {t('Log weight')}
+                </button>
+              </div>
+              <p className="tiny muted">
+                {t('Saved on this device. The first reading sets the baseline; nutrition targets follow the latest one.')}
+              </p>
+            </>
+          );
+        })()}
+      </section>
+
+      <section className="card">
+        <SectionHead title={t('Last 7 days')} action={t('Copy summary')} onAction={() => void copyRecap()} />
+        <div className="insight-row">
+          <span>
+            <strong>{weekRecap.sessions}</strong> {t(weekRecap.sessions === 1 ? 'session' : 'sessions')}
+          </span>
+          <span>
+            <strong>{weekRecap.minutes}</strong> {t('min')}
+          </span>
+          <span>
+            <strong>{weekRecap.rounds}</strong> {t('rounds')}
           </span>
         </div>
         <p className="tiny muted">
-          Weekly goal: {state.goals.weeklyDays} days and {state.goals.weeklyMinutes} min.{' '}
-          {weekRecap.sessions === 0 ? 'Nothing logged yet this week — one short session still counts.' : 'Keep the sessions steady rather than long.'}
+          {t('Weekly goal: {days} days and {minutes} min.', {
+            days: state.goals.weeklyDays,
+            minutes: state.goals.weeklyMinutes,
+          })}{' '}
+          {weekRecap.sessions === 0 ? t('Nothing logged yet this week — one short session still counts.') : t('Keep the sessions steady rather than long.')}
         </p>
         {recapStatus === 'copied' && (
           <p className="tiny accent-text" role="status">
-            Summary copied to the clipboard.
+            {t("Summary copied to the clipboard.")}
           </p>
         )}
         {recapStatus === 'failed' && (
           <div role="status">
-            <p className="tiny muted">Copying was blocked by the browser. Select the text below and copy it.</p>
+            <p className="tiny muted">{t("Copying was blocked by the browser. Select the text below and copy it.")}</p>
             <textarea
               className="input mt-12"
               readOnly
@@ -244,30 +408,27 @@ export default function Progress({
       </section>
 
       <section className="card">
-        <SectionHead title="Classes & gym" action="Open calendar" onAction={() => navigate('week/calendar')} />
+        <SectionHead title={t('Classes & gym')} action={t('Open calendar')} onAction={() => navigate('week/calendar')} />
         {classInsight.attended === 0 ? (
-          <p className="small muted">
-            No classes checked in yet. Add your weekly class in the calendar and tap “I was there” after it — it
-            counts as a session, keeps the streak and earns XP.
-          </p>
+          <p className="small muted">{t("No classes checked in yet. Add your weekly class in the calendar and tap “I was there” after it — it counts as a session, keeps the streak and earns XP.")}</p>
         ) : (
           <>
             <div className="insight-row">
               <span>
-                <strong>{classInsight.last30}</strong> in the last 30 days
+                <strong>{classInsight.last30}</strong> {t('in the last 30 days')}
               </span>
               <span>
-                <strong>{classInsight.minutes}</strong> class minutes
+                <strong>{classInsight.minutes}</strong> {t('class minutes')}
               </span>
               <span>
                 <strong>{classInsight.streakWeeks}</strong>{' '}
-                {classInsight.streakWeeks === 1 ? 'week' : 'weeks'} in a row
+                {tr(classInsight.streakWeeks === 1 ? 'week' : 'weeks')} {t('in a row')}
               </span>
             </div>
             <p className="tiny muted">
               {classInsight.showRate !== null
-                ? `You showed up to ${classInsight.showRate}% of the classes you said you would attend.`
-                : 'Answer “I’m going” on a class to see your show-up rate.'}
+                ? t('You showed up to {rate}% of the classes you said you would attend.', { rate: classInsight.showRate })
+                : t('Answer “I’m going” on a class to see your show-up rate.')}
               {classInsight.topPlace ? ` Most often at ${classInsight.topPlace}.` : ''}
               {classInsight.topCoach ? ` Coach ${classInsight.topCoach} sees you a lot.` : ''}
               {classInsight.upcoming > 0 ? ` ${classInsight.upcoming} coming up.` : ''}
@@ -278,11 +439,11 @@ export default function Progress({
 
       <div className="stat-grid">
         <div className="stat-box">
-          <span className="eyebrow">Total sessions</span>
+          <span className="eyebrow">{t("Total sessions")}</span>
           <span className="display stat-big">{stats.count}</span>
         </div>
         <div className="stat-box">
-          <span className="eyebrow">Training time</span>
+          <span className="eyebrow">{t("Training time")}</span>
           <span className="display stat-big">
             {Math.floor(stats.totalMinutes / 60)}
             <span className="stat-unit">h</span> {stats.totalMinutes % 60}
@@ -290,19 +451,19 @@ export default function Progress({
           </span>
         </div>
         <div className="stat-box">
-          <span className="eyebrow">Boxing rounds</span>
+          <span className="eyebrow">{t("Boxing rounds")}</span>
           <span className="display stat-big">{stats.totalRounds}</span>
         </div>
         <div className="stat-box">
-          <span className="eyebrow">Current streak</span>
+          <span className="eyebrow">{t("Current streak")}</span>
           <span className="display stat-big">{stats.streak}</span>
         </div>
       </div>
 
       <section className="card">
-        <SectionHead title="Training mix" />
+        <SectionHead title={t('Training mix')} />
         {stats.count === 0 ? (
-          <p className="small muted">Your mix appears after your first session — every type you train shows its share here.</p>
+          <p className="small muted">{t("Your mix appears after your first session — every type you train shows its share here.")}</p>
         ) : (
           <div className="mix">
             {MIX_TYPES.map((type) => {
@@ -330,8 +491,8 @@ export default function Progress({
       </section>
 
       <section className="card">
-        <SectionHead title="Weekly load" />
-        <div className="chart" role="img" aria-label="Training minutes over the last eight weeks">
+        <SectionHead title={t('Weekly load')} />
+        <div className="chart" role="img" aria-label={t("Training minutes over the last eight weeks")}>
           {stats.weekly.map((w) => (
             <div key={w.start} className="chart-col">
               <span className="chart-value tiny">{w.minutes > 0 ? w.minutes : ''}</span>
@@ -344,9 +505,9 @@ export default function Progress({
         </div>
         <div className="goal-rows">
           <div className="goal-row">
-            <span className="tiny muted">Weekly goal</span>
+            <span className="tiny muted">{t("Weekly goal")}</span>
             <span className="small">
-              {stats.weekMinutes} / {state.goals.weeklyMinutes} min
+              {stats.weekMinutes} / {minutes(state.goals.weeklyMinutes)}
             </span>
           </div>
           <ProgressBar value={stats.weekMinutes} max={state.goals.weeklyMinutes} />
@@ -354,25 +515,30 @@ export default function Progress({
       </section>
 
       <section className="card">
-        <SectionHead title="Last 30 days" />
-        <div className="heat" aria-label="Daily training over the last 30 days">
+        <SectionHead title={t('Last 30 days')} />
+        <div className="heat" aria-label={t("Daily training over the last 30 days")}>
           {stats.last30.map((d) => (
             <span
               key={d.date}
               className={`heat-cell${d.minutes > 0 ? ' is-on' : ''}${d.minutes >= 40 ? ' is-hard' : ''}`}
-              title={`${shortDate(d.date)} · ${d.minutes} min`}
+              title={`${shortDate(d.date)} · ${minutes(d.minutes)}`}
             />
           ))}
         </div>
         <p className="tiny muted mt-12">
-          {stats.last30.filter((d) => d.minutes > 0).length} training days in the last 30. Consistency compounds.
+          {t(
+            stats.last30.filter((d) => d.minutes > 0).length === 1
+              ? '{count} training day in the last 30. Consistency compounds.'
+              : '{count} training days in the last 30. Consistency compounds.',
+            { count: stats.last30.filter((d) => d.minutes > 0).length },
+          )}
         </p>
       </section>
 
       <section className="card">
-        <SectionHead title="Goals" />
+        <SectionHead title={t('Goals')} />
         <Stepper
-          label="Training days per week"
+          label={t('Training days per week')}
           value={state.goals.weeklyDays}
           onChange={(v) => setGoals({ weeklyDays: v })}
           min={1}
@@ -380,7 +546,7 @@ export default function Progress({
         />
         <div className="divider" />
         <Stepper
-          label="Minutes per week"
+          label={t('Minutes per week')}
           value={state.goals.weeklyMinutes}
           display={`${state.goals.weeklyMinutes}`}
           onChange={(v) => setGoals({ weeklyMinutes: v })}
@@ -390,7 +556,7 @@ export default function Progress({
         />
         <div className="divider" />
         <Stepper
-          label="Boxing rounds per week"
+          label={t('Boxing rounds per week')}
           value={state.goals.weeklyRounds}
           display={`${state.goals.weeklyRounds}`}
           onChange={(v) => setGoals({ weeklyRounds: v })}
@@ -399,7 +565,7 @@ export default function Progress({
           step={3}
         />
         <p className="tiny muted mt-12">
-          Goals are targets, not debts. If you are consistently missing them, lower the number before you add pressure.
+          {t("Goals are targets, not debts. If you are consistently missing them, lower the number before you add pressure.")}
         </p>
       </section>
 
@@ -409,29 +575,31 @@ export default function Progress({
       {tab === 'History' && (
         <>
       <section>
-        <SectionHead title="Personal records" />
+        <SectionHead title={t('Personal records')} />
         <div className="pr-grid">
           <div className="pr">
-            <span className="eyebrow">Longest session</span>
-            <span className="display pr-value">{stats.prLongestMin} min</span>
+            <span className="eyebrow">{t("Longest session")}</span>
+            <span className="display pr-value">{minutes(stats.prLongestMin)}</span>
           </div>
           <div className="pr">
-            <span className="eyebrow">Most rounds</span>
+            <span className="eyebrow">{t("Most rounds")}</span>
             <span className="display pr-value">{stats.prRounds}</span>
           </div>
           <div className="pr">
-            <span className="eyebrow">Best week</span>
-            <span className="display pr-value">{stats.bestWeekMinutes} min</span>
+            <span className="eyebrow">{t("Best week")}</span>
+            <span className="display pr-value">{minutes(stats.bestWeekMinutes)}</span>
           </div>
           <div className="pr">
-            <span className="eyebrow">Longest streak</span>
-            <span className="display pr-value">{stats.longestStreak} days</span>
+            <span className="eyebrow">{t("Longest streak")}</span>
+            <span className="display pr-value">{t('{count} days', { count: stats.longestStreak })}</span>
           </div>
         </div>
       </section>
 
       <section>
-        <SectionHead title={`Achievements · ${earned.size}/${ACHIEVEMENTS.length}`} />
+        <SectionHead
+          title={t('Achievements · {earned}/{total}', { earned: earned.size, total: ACHIEVEMENTS.length })}
+        />
         <div className="achievement-grid">
           {ACHIEVEMENTS.map((a) => {
             const isEarned = earned.has(a.id);
@@ -440,9 +608,9 @@ export default function Progress({
                 <span className="achievement-dot">
                   {isEarned ? <IconGlove size={16} /> : <IconTarget size={16} />}
                 </span>
-                <span className="achievement-name">{a.name}</span>
-                <span className="tiny muted block">{a.description}</span>
-                <span className="tiny achievement-tier">{a.tier}</span>
+                <span className="achievement-name">{tr(a.name)}</span>
+                <span className="tiny muted block">{tr(a.description)}</span>
+                <span className="tiny achievement-tier">{tr(a.tier)}</span>
               </div>
             );
           })}
@@ -456,27 +624,24 @@ export default function Progress({
         <>
           {!volumeLabel && lifts.length === 0 && (
             <section className="card">
-              <SectionHead title="Strength" />
-              <p className="small muted">
-                No sets logged yet. Run a strength session and log a few sets — best sets, estimated maxes and weekly
-                sets per muscle group appear here.
-              </p>
+              <SectionHead title={t('Strength')} />
+              <p className="small muted">{t("No sets logged yet. Run a strength session and log a few sets — best sets, estimated maxes and weekly sets per muscle group appear here.")}</p>
             </section>
           )}
       {(volumeLabel || lifts.length > 0) && (
         <section className="card strength-card">
-          <SectionHead title="Strength" />
+          <SectionHead title={t('Strength')} />
           {volumeLabel ? (
             <div className="strength-volume">
-              <span className="eyebrow">Lifted this week</span>
+              <span className="eyebrow">{t("Lifted this week")}</span>
               <p className="display strength-total">{volumeLabel}</p>
             </div>
           ) : weeklySets.length === 0 ? (
-            <p className="small muted">No sets logged this week yet.</p>
+            <p className="small muted">{t("No sets logged this week yet.")}</p>
           ) : null}
           {weeklySets.length > 0 && (
             <div className="strength-volume">
-              <span className="eyebrow">Sets this week · per muscle group</span>
+              <span className="eyebrow">{t("Sets this week · per muscle group")}</span>
               <div className="mix mt-8">
                 {weeklySets.map((row) => (
                   <div className="mix-row" key={row.category}>
@@ -495,7 +660,7 @@ export default function Progress({
           )}
           {lifts.length > 0 && (
             <>
-              <span className="eyebrow block mt-16">Movements</span>
+              <span className="eyebrow block mt-16">{t("Movements")}</span>
               <div className="lift-list">
                 {visibleLifts.map((lift) => (
                   <button
@@ -534,7 +699,7 @@ export default function Progress({
               )}
             </>
           )}
-          <p className="tiny muted mt-12">Best sets you logged. Tap one to see its trend.</p>
+          <p className="tiny muted mt-12">{t("Best sets you logged. Tap one to see its trend.")}</p>
         </section>
       )}
         </>
@@ -543,7 +708,7 @@ export default function Progress({
       {tab === 'History' && (
         <>
       <section>
-        <SectionHead title="Training history" />
+        <SectionHead title={t("Training history")} />
         {trainedTypes.length > 1 && (
           <div className="chip-wrap mt-8">
             <Chip
@@ -590,7 +755,7 @@ export default function Progress({
                   </span>
                   <span className="tiny muted block">
                     {meta.label} · {clock(s.durationSec)}
-                    {s.rounds > 0 ? ` · ${s.rounds} ${s.rounds === 1 ? 'round' : 'rounds'}` : ''}
+                    {s.rounds > 0 ? ` · ${s.rounds} ${s.rounds === 1 ? 'round' : t('rounds')}` : ''}
                   </span>
                   {s.exercises.length > 0 && (
                     <span className="tiny muted block history-exercises">
@@ -600,7 +765,7 @@ export default function Progress({
                   )}
                   {s.source === 'camera' ? (
                     <span className="tiny muted block">
-                      Camera counted
+                      {t('Camera counted')}
                       {s.reps ? ` · ${s.reps} reps` : ''}
                       {s.punches ? ` · ${s.punches} punches` : ''}
                       {s.skipped ? ` · ${s.skipped} skipped` : ''}
@@ -617,17 +782,17 @@ export default function Progress({
           )}
           {!stats.sessions.length && (
             <div className="empty">
-              <p className="display">No rounds logged yet.</p>
-              <p className="small muted">Your first session will appear here the moment you finish it.</p>
+              <p className="display">{t("No rounds logged yet.")}</p>
+              <p className="small muted">{t("Your first session will appear here the moment you finish it.")}</p>
               <button type="button" className="btn btn-primary" onClick={() => navigate('train')}>
-                Go train
+                {t('Go train')}
               </button>
             </div>
           )}
         </div>
         {filteredSessions.length > 8 && (
           <button type="button" className="btn btn-ghost btn-block mt-12" onClick={() => setShowAll((v) => !v)}>
-            {showAll ? 'Show less' : `Show all ${filteredSessions.length} sessions`}
+            {showAll ? t('Show less') : `Show all ${filteredSessions.length} sessions`}
           </button>
         )}
       </section>
@@ -637,14 +802,47 @@ export default function Progress({
 
       {tab === 'Overview' && (
         <>
+      <section className="card">
+        <SectionHead title={t('Nutrition')} action={t('Open food log')} onAction={() => navigate('meals')} />
+        {food.daysLogged === 0 ? (
+          <p className="small muted">
+            {t('No meals logged in the last week. A food log here tracks calories and protein against your own target — nothing is sent anywhere.')}
+          </p>
+        ) : (
+          <>
+            <div className="insight-row">
+              <span>
+                <strong>{food.averageKcal}</strong> {t('kcal a day')}
+              </span>
+              <span>
+                <strong>{foodTarget.kcal}</strong> {t('kcal target')}
+              </span>
+              <span>
+                <strong>{food.averageProtein} g</strong> {t('protein a day')}
+              </span>
+            </div>
+            <p className="tiny muted">
+              {t(
+                food.daysLogged === 1
+                  ? 'Average over {days} logged day. Training calories are not added back to the target.'
+                  : 'Average over {days} logged days. Training calories are not added back to the target.',
+                { days: food.daysLogged },
+              )}
+            </p>
+          </>
+        )}
+      </section>
+
       <section className="card recovery-card">
-        <span className="eyebrow">Recovery</span>
+        <span className="eyebrow">{t("Recovery")}</span>
         <p className="small">
-          <IconTimer size={15} /> Rest is where the adaptation happens. If you have trained hard for several days and
-          feel flat, take the mobility day.
+          <IconTimer size={15} />{' '}
+          {t(
+            'Rest is where the adaptation happens. If you have trained hard for several days and feel flat, take the mobility day.',
+          )}
         </p>
         <button type="button" className="text-link" onClick={() => navigate('train')}>
-          Open recovery flow →
+          {t("Open recovery flow →")}
         </button>
       </section>
         </>
@@ -657,7 +855,7 @@ export default function Progress({
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setDetail(null)}>
-              Close
+              {t("Close")}
             </button>
             <button type="button" className="btn btn-primary" onClick={saveNote} disabled={!detail}>
               Save note
@@ -669,7 +867,7 @@ export default function Progress({
           <>
             <div className="goal-rows">
               <div className="goal-row">
-                <span className="tiny muted">When</span>
+                <span className="tiny muted">{t("When")}</span>
                 <span className="small">
                   {new Date(detail.startedAt).toLocaleString(undefined, {
                     weekday: 'short',
@@ -681,21 +879,21 @@ export default function Progress({
                 </span>
               </div>
               <div className="goal-row">
-                <span className="tiny muted">Type</span>
+                <span className="tiny muted">{t("Type")}</span>
                 <span className="small">{(TYPE_META[detail.type] ?? TYPE_META.boxing).label}</span>
               </div>
               <div className="goal-row">
-                <span className="tiny muted">Duration</span>
+                <span className="tiny muted">{t("Duration")}</span>
                 <span className="small">{clock(detail.durationSec)}</span>
               </div>
               {detail.rounds > 0 && (
                 <div className="goal-row">
-                  <span className="tiny muted">Rounds</span>
+                  <span className="tiny muted">{t("Rounds")}</span>
                   <span className="small">{detail.rounds}</span>
                 </div>
               )}
               <div className="goal-row">
-                <span className="tiny muted">Level</span>
+                <span className="tiny muted">{t("Level")}</span>
                 <span className="small">
                   {detail.level}
                   {detail.focus ? ` · ${detail.focus}` : ''}
@@ -703,7 +901,7 @@ export default function Progress({
               </div>
               {detail.source === 'camera' && (
                 <div className="goal-row">
-                  <span className="tiny muted">Camera counted</span>
+                  <span className="tiny muted">{t("Camera counted")}</span>
                   <span className="small">
                     {[detail.reps ? `${detail.reps} reps` : '', detail.punches ? `${detail.punches} punches` : '', detail.skipped ? `${detail.skipped} skipped` : '']
                       .filter(Boolean)
@@ -715,7 +913,7 @@ export default function Progress({
 
             {detail.sets?.length ? (
               <div>
-                <span className="eyebrow">Sets logged</span>
+                <span className="eyebrow">{t("Sets logged")}</span>
                 <div className="logged-sets">
                   {groupLoggedSets(detail.sets).map((group) => (
                     <div className="logged-set-row" key={group.name}>
@@ -727,7 +925,7 @@ export default function Progress({
               </div>
             ) : detail.exercises.length > 0 ? (
               <div>
-                <span className="eyebrow">Work</span>
+                <span className="eyebrow">{t("Work")}</span>
                 <ul className="detail-list">
                   {detail.exercises.map((exercise) => (
                     <li key={exercise}>{exercise}</li>
@@ -737,16 +935,16 @@ export default function Progress({
             ) : null}
 
             <label className="field">
-              <span className="eyebrow">Session note</span>
+              <span className="eyebrow">{t("Session note")}</span>
               <textarea
                 className="input textarea"
                 rows={4}
-                placeholder="What worked? What felt off? What will you fix next time?"
+                placeholder={t("What worked? What felt off? What will you fix next time?")}
                 value={noteDraft}
                 onChange={(event) => setNoteDraft(event.target.value)}
               />
             </label>
-            <p className="tiny muted">Saving an empty note clears the one stored with this session.</p>
+            <p className="tiny muted">{t("Saving an empty note clears the one stored with this session.")}</p>
           </>
         )}
       </Modal>
@@ -754,10 +952,10 @@ export default function Progress({
       <Modal
         open={liftDetail !== null}
         onClose={() => setLiftDetail(null)}
-        title={liftDetail?.name ?? 'Movement'}
+        title={liftDetail?.name ?? t('Movement')}
         footer={
           <button type="button" className="btn btn-ghost btn-block" onClick={() => setLiftDetail(null)}>
-            Close
+            {t("Close")}
           </button>
         }
       >

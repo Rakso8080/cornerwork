@@ -1,13 +1,14 @@
 import { lazy, Suspense, useEffect, useRef } from 'react';
-import Layout from './components/Layout';
-import { useRoute } from './lib/router';
-import { coachAudio } from './lib/audio';
-import { useStore } from './lib/store';
-import { getActivePlan } from './lib/plan';
-import Onboarding from './screens/Onboarding';
-import Home from './screens/Home';
-import Train from './screens/Train';
-import Session from './screens/Session';
+import Layout from './components/Layout.tsx';
+import { useRoute } from './lib/router.ts';
+import { coachAudio } from './lib/audio.ts';
+import { useStore } from './lib/store.tsx';
+import { getActivePlan } from './lib/plan.ts';
+import Onboarding from './screens/Onboarding.tsx';
+import Home from './screens/Home.tsx';
+import Train from './screens/Train.tsx';
+import Session from './screens/Session.tsx';
+import { t } from './lib/i18n.ts';
 
 // Screens away from the first run are split so the start bundle stays small.
 const BoxingSetup = lazy(() => import('./screens/BoxingSetup'));
@@ -29,6 +30,7 @@ const Find = lazy(() => import('./screens/Find'));
 const Basics = lazy(() => import('./screens/Basics'));
 const Footwork = lazy(() => import('./screens/Footwork'));
 const Week = lazy(() => import('./screens/Week'));
+const Meals = lazy(() => import('./screens/Meals'));
 
 // The pose runtime is heavy and only needed when the camera is opened.
 const CameraCoach = lazy(() => import('./screens/CameraCoach'));
@@ -41,7 +43,7 @@ function isCircleTab(value: string | undefined): boolean {
 const screenFallback = (
   <div className="boot-screen">
     <span className="camera-spinner" aria-hidden />
-    <p className="small muted">Loading…</p>
+    <p className="small muted">{t("Loading…")}</p>
   </div>
 );
 
@@ -58,7 +60,9 @@ export default function App() {
   useEffect(() => {
     if (startApplied.current) return;
     startApplied.current = true;
-    if (!window.location.hash && (state.settings.startScreen ?? 'home') === 'train') navigate('train');
+    // Home is already the fallback; any other start screen is its own route.
+    const start = state.settings.startScreen ?? 'home';
+    if (!window.location.hash && start !== 'home') navigate(start);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -80,7 +84,7 @@ export default function App() {
 
   if (location.name === 'camera') {
     return (
-      <Suspense fallback={<div className="boot-screen"><span className="camera-spinner" aria-hidden /><p className="small muted">Loading camera coach…</p></div>}>
+      <Suspense fallback={<div className="boot-screen"><span className="camera-spinner" aria-hidden /><p className="small muted">{t("Loading camera coach…")}</p></div>}>
         <CameraCoach navigate={navigate} back={back} initialDrill={location.param} />
       </Suspense>
     );
@@ -118,6 +122,8 @@ export default function App() {
         return <Find navigate={navigate} back={back} />;
       case 'profile':
         return <Profile navigate={navigate} />;
+      case 'meals':
+        return <Meals navigate={navigate} />;
       case 'circle': {
         // #/circle/chats | #/circle/crews select a tab; anything else in that
         // slot is a friend or crew code from an invite link.
@@ -133,9 +139,17 @@ export default function App() {
         );
       }
       case 'chat':
-        return <Chat key={location.param} id={location.param ?? ''} navigate={navigate} back={back} />;
+        // A bare #/chat from an old share link belongs on the chat list; asking
+        // the server for an empty conversation id only produces a UUID error.
+        if (!location.param) {
+          return <Circle navigate={navigate} tab="chats" onTab={(next) => navigate(`circle/${next}`)} />;
+        }
+        return <Chat key={location.param} id={location.param} navigate={navigate} back={back} />;
       case 'crew':
-        return <Crew key={location.param} id={location.param ?? ''} navigate={navigate} back={back} />;
+        if (!location.param) {
+          return <Circle navigate={navigate} tab="crews" onTab={(next) => navigate(`circle/${next}`)} />;
+        }
+        return <Crew key={location.param} id={location.param} navigate={navigate} back={back} />;
       case 'custom':
         return <CustomWorkouts navigate={navigate} back={back} initialId={location.param} />;
       case 'import':

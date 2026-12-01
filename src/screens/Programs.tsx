@@ -1,10 +1,11 @@
 import { useMemo } from 'react';
-import { PROGRAMS, programById, programDays } from '../data/programs';
-import { useStore } from '../lib/store';
-import { makeProgramPlan } from '../lib/build';
-import { launch } from '../lib/start';
-import { PageHead, ProgressBar } from '../components/ui';
-import { IconArrowRight, IconCalendar, IconPlay } from '../components/Icons';
+import { PROGRAMS, programById, programDays } from '../data/programs.ts';
+import { useStore } from '../lib/store.tsx';
+import { makeProgramPlan } from '../lib/build.ts';
+import { launch } from '../lib/start.ts';
+import { PageHead, ProgressBar } from '../components/ui.tsx';
+import { IconArrowRight, IconCalendar, IconPlay } from '../components/Icons.tsx';
+import { t, tr } from '../lib/i18n.ts';
 
 export default function Programs({ navigate }: { navigate: (path: string) => void }) {
   const { state } = useStore();
@@ -24,16 +25,16 @@ export default function Programs({ navigate }: { navigate: (path: string) => voi
   return (
     <div className="screen">
       <PageHead
-        eyebrow="Training programs"
-        title="Don't guess. Follow a plan."
-        sub="Four-week blocks with a clear job each session, and recovery built in."
+        eyebrow={t('Training programs')}
+        title={t("Don't guess. Follow a plan.")}
+        sub={t('Four-week blocks with a clear job each session, and recovery built in.')}
       />
 
       {active && (
         <section className="card active-program">
           <div className="row-between">
             <div>
-              <span className="eyebrow accent-text">Active program</span>
+              <span className="eyebrow accent-text">{t('Active program')}</span>
               <h3 className="display active-program-name">{active.name}</h3>
             </div>
             <span className="chip chip-static">
@@ -50,10 +51,10 @@ export default function Programs({ navigate }: { navigate: (path: string) => voi
               className="btn btn-primary"
               onClick={() => launch(makeProgramPlan(active, activeProgress.next, state), navigate)}
             >
-              <IconPlay size={15} /> Continue
+              <IconPlay size={15} /> {t('Continue')}
             </button>
             <button type="button" className="btn btn-ghost" onClick={() => navigate(`program/${active.id}`)}>
-              Open plan
+              {t('Open plan')}
             </button>
           </div>
         </section>
@@ -75,32 +76,33 @@ export default function Programs({ navigate }: { navigate: (path: string) => voi
                   <IconCalendar size={20} />
                 </span>
                 <span className="program-meta">
-                  <span className="eyebrow">{program.weeks} weeks · {program.level}</span>
+                  <span className="eyebrow">
+                    {t('{count} weeks', { count: program.weeks })} · {tr(program.level)}
+                  </span>
                   <span className="display program-name">{program.name}</span>
                 </span>
-                {isActive && <span className="chip chip-static is-accent">Active</span>}
+                {isActive && <span className="chip chip-static is-accent">{t('Active')}</span>}
               </div>
               <p className="small muted">{program.tagline}</p>
               <div className="chip-wrap">
                 {program.focus.map((f) => (
                   <span key={f} className="chip chip-static">
-                    {f}
+                    {tr(f)}
                   </span>
                 ))}
-                <span className="chip chip-static">{days.length} sessions</span>
+                <span className="chip chip-static">
+                  {t('{count} sessions', { count: days.length })}
+                </span>
               </div>
               <span className="program-cta">
-                {isActive ? 'Open plan' : 'View program'} <IconArrowRight size={16} />
+                {isActive ? t('Open plan') : t('View program')} <IconArrowRight size={16} />
               </span>
             </button>
           );
         })}
       </div>
 
-      <p className="tiny muted center">
-        Programs adapt to your equipment. If a day does not fit your setup, use the train tab and pick something
-        equivalent.
-      </p>
+      <p className="tiny muted center">{t("Programs adapt to your equipment. If a day does not fit your setup, use the train tab and pick something equivalent.")}</p>
     </div>
   );
 }

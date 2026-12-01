@@ -1,11 +1,12 @@
-import { COMBINATIONS, PUNCHES, describeNotation } from '../data/combinations';
-import { TECHNIQUES } from '../data/techniques';
-import { useStore } from '../lib/store';
-import { makeComboPlan, makeShadowboxPlan } from '../lib/build';
-import { launch } from '../lib/start';
-import TechniqueFigure from '../components/TechniqueFigure';
-import { PageHead } from '../components/ui';
-import { IconArrowRight, IconPlay } from '../components/Icons';
+import { COMBINATIONS, PUNCHES, describeNotation } from '../data/combinations.ts';
+import { TECHNIQUES } from '../data/techniques.ts';
+import { useStore } from '../lib/store.tsx';
+import { makeComboPlan, makeShadowboxPlan } from '../lib/build.ts';
+import { launch } from '../lib/start.ts';
+import TechniqueFigure from '../components/TechniqueFigure.tsx';
+import { PageHead } from '../components/ui.tsx';
+import { IconArrowRight, IconPlay } from '../components/Icons.tsx';
+import { t } from '../lib/i18n.ts';
 
 export default function TechniqueDetail({
   id,
@@ -21,7 +22,7 @@ export default function TechniqueDetail({
   if (!technique) {
     return (
       <div className="screen">
-        <PageHead title="Not found" sub="That technique is not in the library." onBack={back} />
+        <PageHead title={t('Not found')} sub={t('That technique is not in the library.')} onBack={back} />
       </div>
     );
   }
@@ -60,7 +61,7 @@ export default function TechniqueDetail({
       </button>
 
       <section className="card">
-        <span className="eyebrow">How to throw it</span>
+        <span className="eyebrow">{t('How to throw it')}</span>
         <ol className="step-list">
           {technique.steps.map((s) => (
             <li key={s}>{s}</li>
@@ -70,7 +71,7 @@ export default function TechniqueDetail({
 
       <div className="two-col">
         <section className="card">
-          <span className="eyebrow">Common mistakes</span>
+          <span className="eyebrow">{t('Common mistakes')}</span>
           <ul className="bullet-list is-warn">
             {technique.mistakes.map((m) => (
               <li key={m}>{m}</li>
@@ -78,7 +79,7 @@ export default function TechniqueDetail({
           </ul>
         </section>
         <section className="card">
-          <span className="eyebrow">Coach&apos;s tips</span>
+          <span className="eyebrow">{t("Coach's tips")}</span>
           <ul className="bullet-list is-good">
             {technique.tips.map((t) => (
               <li key={t}>{t}</li>
@@ -88,13 +89,13 @@ export default function TechniqueDetail({
       </div>
 
       <section className="card cue-card">
-        <span className="eyebrow">Say it in the round</span>
+        <span className="eyebrow">{t('Say it in the round')}</span>
         <p className="display cue-text">“{technique.cue}”</p>
       </section>
 
       {related.length > 0 && (
         <section>
-          <span className="eyebrow">Combinations that use it</span>
+          <span className="eyebrow">{t('Combinations that use it')}</span>
           <div className="stack mt-12">
             {related.map((c) => (
               <button
@@ -115,10 +116,7 @@ export default function TechniqueDetail({
         </section>
       )}
 
-      <p className="disclaimer">
-        If a movement causes sharp pain, stop. Technique descriptions are general guidance, not individual medical or
-        coaching advice.
-      </p>
+      <p className="disclaimer">{t("If a movement causes sharp pain, stop. Technique descriptions are general guidance, not individual medical or coaching advice.")}</p>
     </div>
   );
 }

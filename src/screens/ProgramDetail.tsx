@@ -1,11 +1,13 @@
 import { useMemo } from 'react';
-import { programById, programDays } from '../data/programs';
-import { useStore } from '../lib/store';
-import { makeProgramPlan } from '../lib/build';
-import { launch } from '../lib/start';
-import { PageHead, ProgressBar } from '../components/ui';
-import { IconCheck, IconPlay } from '../components/Icons';
-import { IconTimer } from '../components/Icons';
+import { programById, programDays } from '../data/programs.ts';
+import { useStore } from '../lib/store.tsx';
+import { makeProgramPlan } from '../lib/build.ts';
+import { launch } from '../lib/start.ts';
+import { PageHead, ProgressBar } from '../components/ui.tsx';
+import { IconCheck, IconPlay } from '../components/Icons.tsx';
+import { IconTimer } from '../components/Icons.tsx';
+import { t, tr } from '../lib/i18n.ts';
+import { minutes } from '../lib/format.ts';
 
 const TYPE_LABEL: Record<string, string> = {
   boxing: 'Boxing',
@@ -38,7 +40,7 @@ export default function ProgramDetail({
   );
 
   if (!program) {
-    return <PageHead title="Program not found" onBack={back} />;
+    return <PageHead title={t('Program not found')} onBack={back} />;
   }
 
   const days = programDays(program);
@@ -75,14 +77,14 @@ export default function ProgramDetail({
         <p className="small">{program.description}</p>
         <div className="program-progress">
           <div className="row-between">
-            <span className="eyebrow">Progress</span>
+            <span className="eyebrow">{t('Progress')}</span>
             <span className="tiny muted">{done.size} of {days.length}</span>
           </div>
           <ProgressBar value={done.size} max={days.length} />
         </div>
         <div className="combo-actions">
           <button type="button" className="btn btn-primary" onClick={() => startDay(nextIndex)}>
-            <IconPlay size={15} /> {isActive ? `Continue · Day ${nextIndex + 1}` : 'Start program'}
+            <IconPlay size={15} /> {isActive ? `Continue · Day ${nextIndex + 1}` : t('Start program')}
           </button>
           {isActive && (
             <button type="button" className="btn btn-ghost" onClick={stopProgram}>
@@ -92,7 +94,7 @@ export default function ProgramDetail({
         </div>
         {!isActive && (
           <p className="tiny muted mt-12">
-            Starting the program pins your daily recommendation to the plan. You can leave at any time.
+            {t('Starting the program pins your daily recommendation to the plan. You can leave at any time.')}
           </p>
         )}
       </div>
@@ -115,12 +117,12 @@ export default function ProgramDetail({
                     <span className="day-main">
                       <span className="day-title">{day.title}</span>
                       <span className="tiny muted block">
-                        {TYPE_LABEL[day.type] ?? day.type} · {day.minutes} min
+                        {tr(TYPE_LABEL[day.type] ?? day.type)} · {minutes(day.minutes)}
                       </span>
                       <span className="tiny muted block day-detail">{day.detail}</span>
                     </span>
                     {complete ? (
-                      <span className="day-check" aria-label="Completed">
+                      <span className="day-check" aria-label={t('Completed')}>
                         <IconCheck size={15} />
                       </span>
                     ) : (
@@ -141,7 +143,7 @@ export default function ProgramDetail({
       </div>
 
       <p className="tiny muted center">
-        Plan a rest day when life gets busy. Skipping a session is not failure — forcing a bad one is.
+        {t('Plan a rest day when life gets busy. Skipping a session is not failure — forcing a bad one is.')}
       </p>
     </div>
   );

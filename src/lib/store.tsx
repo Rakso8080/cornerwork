@@ -8,23 +8,61 @@ import type {
   ClassSchedule,
   CustomWorkout,
   Goals,
+  NutritionProfile,
   Profile,
   Rival,
   SessionRecord,
   Settings,
   WeekPlan,
-} from '../types';
-import { mergeScheduleCalendar } from './schedule';
-import { dayKey } from './format';
+} from '../types.ts';
+import { mergeScheduleCalendar } from './schedule.ts';
+import { detectLang, dirFor, setLang, t } from './i18n.ts';
+import { overlappingClass } from './classes.ts';
+import { dayKey } from './format.ts';
+import { pruneMeals, sanitizeFavourites } from './nutrition.ts';
+import { sanitizeWeights } from './weights.ts';
+import {
+  DEFAULT_TIMER,
+  HOME_CARDS,
+  applyAppearance,
+  isContrast,
+  isDensity,
+  isTextScale,
+  isTheme,
+  normalizeHex,
+  sanitizeHomeCards,
+  sanitizeTimer,
+  watchColorScheme,
+  type AppearanceRoot,
+  type MetaTag,
+} from './theme.ts';
 
 const STORAGE_KEY = 'cornerwork.state.v1';
 const BACKUP_KEY = 'cornerwork.backup.v1';
+const EXPORT_KEY = 'cornerwork.exported.v1';
 /** The rolling local snapshot is written at most this often. */
 const BACKUP_MIN_GAP_MS = 15_000;
 
 export interface LocalBackup {
   savedAt: string;
   state: AppState;
+}
+
+/** When a manual export was last downloaded, so Profile can nudge before it is too late. */
+export function lastExportAt(): string | null {
+  try {
+    return localStorage.getItem(EXPORT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function noteExport(): void {
+  try {
+    localStorage.setItem(EXPORT_KEY, new Date().toISOString());
+  } catch {
+    /* the stamp is only a reminder */
+  }
 }
 
 /** The last automatic snapshot of this device's data, if one was written. */
@@ -65,12 +103,27 @@ const DEFAULT_SETTINGS: Settings = {
   chatStyle: 'bubbles',
   chatTextSize: 'normal',
   motion: 'full',
+  textScale: 'normal',
+  density: 'comfortable',
+  contrast: 'normal',
+  homeCards: [...HOME_CARDS],
+  timerDefaults: { ...DEFAULT_TIMER },
+  bellWarning: true,
+  // First run follows the phone's language; the setting overrides it from then on.
+  language: detectLang(),
 };
 
 const DEFAULT_GOALS: Goals = {
   weeklyDays: 3,
   weeklyMinutes: 90,
   weeklyRounds: 20,
+};
+
+const DEFAULT_NUTRITION: NutritionProfile = {
+  activity: 'moderate',
+  goal: 'maintain',
+  rateKgPerWeek: 0,
+  proteinGPerKg: 1.8,
 };
 
 const DEFAULT_ATHLETE: Athlete = {
@@ -88,6 +141,8 @@ function freshState(): AppState {
     goals: { ...DEFAULT_GOALS },
     sessions: [],
     checkins: [],
+    meals: [],
+    nutrition: { ...DEFAULT_NUTRITION },
     athlete: { ...DEFAULT_ATHLETE },
     rivals: [],
     customWorkouts: [],
@@ -95,6 +150,29 @@ function freshState(): AppState {
     classSchedules: [],
     pinnedChats: [],
     aches: [],
+    weights: [],
+    favouriteMeals: [],
+  };
+}
+
+/**
+ * Settings arrive from older saves and from backup files, so every new field is
+ * validated here: an unknown theme or a half-typed colour falls back to the
+ * default instead of leaving the app with no accent at all.
+ */
+function normalizeSettings(parsed: Partial<Settings> | undefined): Settings {
+  const merged: Settings = { ...DEFAULT_SETTINGS, ...(parsed ?? {}) };
+  return {
+    ...merged,
+    theme: isTheme(merged.theme) ? merged.theme : 'dark',
+    textScale: isTextScale(merged.textScale) ? merged.textScale : 'normal',
+    density: isDensity(merged.density) ? merged.density : 'comfortable',
+    contrast: isContrast(merged.contrast) ? merged.contrast : 'normal',
+    homeCards: sanitizeHomeCards(merged.homeCards),
+    timerDefaults: sanitizeTimer(merged.timerDefaults),
+    bellWarning: merged.bellWarning !== false,
+    accentHex: normalizeHex(merged.accentHex) ?? undefined,
+    volume: Math.min(1, Math.max(0, Number.isFinite(merged.volume) ? merged.volume : 0.8)),
   };
 }
 
@@ -107,18 +185,35 @@ function normalizeState(parsed: Partial<AppState>): AppState {
     version: 1,
     onboarded: parsed.onboarded === true,
     profile: { ...DEFAULT_PROFILE, ...(parsed.profile ?? {}) },
-    settings: { ...DEFAULT_SETTINGS, ...(parsed.settings ?? {}) },
+    settings: normalizeSettings(parsed.settings),
     // Older saves have no accent; normalise so the CSS attribute is always set.
     goals: { ...DEFAULT_GOALS, ...(parsed.goals ?? {}) },
     athlete: { ...DEFAULT_ATHLETE, ...(parsed.athlete ?? {}) },
     sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
     checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
+    nutrition: { ...DEFAULT_NUTRITION, ...(parsed.nutrition ?? {}) },
+    // Older saves have no food log, and a stray entry that is not a meal is
+    // dropped rather than left for the totals to trip over. Pruned to the last
+    // 400 days: a food log grows faster than a session list.
+    meals: Array.isArray(parsed.meals)
+      ? pruneMeals(
+          parsed.meals.filter(
+            (meal) =>
+              meal &&
+              typeof meal.id === 'string' &&
+              typeof meal.at === 'string' &&
+              Number.isFinite(meal.kcal),
+          ),
+        )
+      : [],
     rivals: Array.isArray(parsed.rivals) ? parsed.rivals : [],
     customWorkouts: Array.isArray(parsed.customWorkouts) ? parsed.customWorkouts : [],
     calendar: Array.isArray(parsed.calendar) ? parsed.calendar : [],
     classSchedules: Array.isArray(parsed.classSchedules) ? parsed.classSchedules : [],
     pinnedChats: Array.isArray(parsed.pinnedChats) ? parsed.pinnedChats.filter((id) => typeof id === 'string') : [],
     aches: Array.isArray(parsed.aches) ? parsed.aches : [],
+    weights: sanitizeWeights(parsed.weights),
+    favouriteMeals: sanitizeFavourites(parsed.favouriteMeals),
     weekPlan: parsed.weekPlan,
   };
 }
@@ -153,18 +248,18 @@ export function parseBackup(raw: string): BackupResult {
   try {
     value = JSON.parse(raw);
   } catch {
-    return { ok: false, error: 'That file is not valid JSON.' };
+    return { ok: false, error: t('That file is not valid JSON.') };
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return { ok: false, error: 'That file is not a CORNERWORK backup.' };
+    return { ok: false, error: t('That file is not a CORNERWORK backup.') };
   }
   const data = value as Record<string, unknown>;
   if (data.version !== 1) {
-    return { ok: false, error: 'That backup comes from a different version of CORNERWORK.' };
+    return { ok: false, error: t('That backup comes from a different version of CORNERWORK.') };
   }
   for (const key of ['sessions', 'customWorkouts', 'checkins'] as const) {
     if (!Array.isArray(data[key])) {
-      return { ok: false, error: 'That file is missing part of a CORNERWORK backup.' };
+      return { ok: false, error: t('That file is missing part of a CORNERWORK backup.') };
     }
   }
   const profile = data.profile;
@@ -176,10 +271,10 @@ export function parseBackup(raw: string): BackupResult {
     !Array.isArray((profile as Record<string, unknown>).equipment) ||
     typeof (profile as Record<string, unknown>).daysPerWeek !== 'number'
   ) {
-    return { ok: false, error: 'That file does not contain a CORNERWORK profile.' };
+    return { ok: false, error: t('That file does not contain a CORNERWORK profile.') };
   }
   if (!(data.sessions as unknown[]).every(looksLikeSession)) {
-    return { ok: false, error: 'The training history in that file is damaged.' };
+    return { ok: false, error: t('The training history in that file is damaged.') };
   }
   return { ok: true, state: normalizeState(data as Partial<AppState>) };
 }
@@ -226,6 +321,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setReady(true);
   }, []);
 
+  // Ask the browser to keep this device's data out of automatic eviction. The
+  // request is a one-time, best-effort call: iOS Safari has no such API, and a
+  // refused request just means the export reminder in Profile stays useful.
+  useEffect(() => {
+    try {
+      const request = navigator.storage?.persist?.();
+      if (request) void request.catch(() => undefined);
+    } catch {
+      /* persistence is a bonus, never a requirement */
+    }
+  }, []);
+
   // Weekly habits fill the calendar as time moves forward, without writing
   // anything when there is nothing new.
   useEffect(() => {
@@ -254,19 +361,46 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = state.settings.theme;
-    root.dataset.accent = state.settings.accent ?? 'corner';
-    root.dataset.chat = state.settings.chatStyle ?? 'bubbles';
-    root.dataset.chatText = state.settings.chatTextSize ?? 'normal';
-    root.dataset.motion = state.settings.motion ?? 'full';
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
     const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', state.settings.theme === 'dark' ? '#08090b' : '#f3f3f1');
+
+    // Everything the appearance owns lives in applyAppearance, so the change
+    // event below and the initial paint cannot drift apart.
+    const apply = () =>
+      applyAppearance(
+        root as unknown as AppearanceRoot,
+        state.settings,
+        media.matches,
+        meta as unknown as MetaTag | null,
+      );
+
+    apply();
+    const language = state.settings.language ?? detectLang();
+    setLang(language);
+    root.lang = language === 'nb' ? 'nb-NO' : language === 'fa' ? 'fa-IR' : 'en';
+    root.dir = dirFor(language);
+
+    // Only a live listener when the theme is actually following the system.
+    if (state.settings.theme !== 'system') return;
+    // Coming back to the app re-checks too, so a theme changed while it was in
+    // the background is picked up even if the event was missed.
+    return watchColorScheme(
+      media as unknown as { addEventListener(t: string, l: () => void): void; removeEventListener(t: string, l: () => void): void },
+      document as unknown as { addEventListener(t: string, l: () => void): void; removeEventListener(t: string, l: () => void): void },
+      apply,
+      [window as unknown as { addEventListener(t: string, l: () => void): void; removeEventListener(t: string, l: () => void): void }],
+    );
   }, [
     state.settings.theme,
     state.settings.accent,
+    state.settings.accentHex,
+    state.settings.textScale,
+    state.settings.density,
+    state.settings.contrast,
     state.settings.chatStyle,
     state.settings.chatTextSize,
     state.settings.motion,
+    state.settings.language,
   ]);
 
   const update = useCallback((patch: Partial<AppState>) => {
@@ -331,7 +465,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logSession = useCallback((record: SessionRecord) => {
-    setState((s) => ({ ...s, sessions: [record, ...s.sessions].slice(0, 500) }));
+    setState((s) => {
+      const sessions = [record, ...s.sessions].slice(0, 500);
+      // A class check-in creates its own record; anything else that overlaps a
+      // booked class counts as showing up, so the calendar stops asking.
+      if (record.planId.startsWith('class:')) return { ...s, sessions };
+      const match = overlappingClass(record, s.calendar);
+      if (!match) return { ...s, sessions };
+      const calendar = s.calendar.map((event) =>
+        event.id === match.id
+          ? { ...event, attendedAt: record.endedAt, rsvp: 'going' as const, sessionId: record.id }
+          : event,
+      );
+      return { ...s, sessions, calendar };
+    });
   }, []);
 
   const startProgram = useCallback((id: string) => {

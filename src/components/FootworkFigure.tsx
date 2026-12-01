@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { FootworkPattern } from '../data/footwork';
-import type { Stance } from '../types';
+import type { FootworkPattern } from '../data/footwork.ts';
+import { tr } from '../lib/i18n.ts';
+import type { Stance } from '../types.ts';
 
 type Point = [number, number];
 
@@ -144,7 +145,7 @@ export default function FootworkFigure({
           FORWARD ↑
         </text>
         <text className="footwork-phase" x="296" y="30" textAnchor="end">
-          {pose.phase} · {phase}
+          {tr(pose.phase)} · {tr(phase)}
         </text>
 
         {/* Start and finish outlines: the step is readable even when the

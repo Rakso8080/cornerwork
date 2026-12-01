@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { tr } from '../lib/i18n.ts';
 
 /**
  * An animated two-pose movement diagram. Joint positions are interpolated, so
@@ -421,7 +422,7 @@ export default function MotionFigure({
   const phase = t < 0.12 ? 'START' : t > 0.88 ? 'END' : t > 0.5 ? 'RETURN' : 'MOVE';
 
   return (
-    <div className={`motion-figure${compact ? ' is-compact' : ''}`} data-phase={phase}>
+    <div className={`motion-figure${compact ? ' is-compact' : ''}`} data-phase={tr(phase)}>
       <svg viewBox="0 0 320 210" role="img" aria-label={`${label ?? exerciseId} movement diagram`}>
         <defs>
           <linearGradient id={`motion-floor-${gradientId}`} x1="0" y1="0" x2="1" y2="0">
@@ -455,7 +456,7 @@ export default function MotionFigure({
       </svg>
       {!compact && (
         <div className="figure-caption">
-          <span className="eyebrow">{config.caption}</span>
+          <span className="eyebrow">{tr(config.caption)}</span>
           {label && <span className="tiny muted">{label}</span>}
         </div>
       )}

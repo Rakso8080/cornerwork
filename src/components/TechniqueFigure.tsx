@@ -1,5 +1,6 @@
 import { useId } from 'react';
-import type { Demo } from '../data/techniques';
+import { tr } from '../lib/i18n.ts';
+import type { Demo } from '../data/techniques.ts';
 
 const MOTION: Record<Demo, string> = {
   jab: 'M158 92 Q212 80 276 82',
@@ -113,7 +114,7 @@ export default function TechniqueFigure({ demo, level }: { demo: Demo; level?: s
         </circle>
       </svg>
       <div className="figure-caption">
-        <span className="eyebrow">{LABEL[demo]}</span>
+        <span className="eyebrow">{tr(LABEL[demo])}</span>
         {level && <span className="tiny muted">{level}</span>}
       </div>
       <span className="figure-progress" aria-hidden>

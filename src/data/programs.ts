@@ -1,4 +1,4 @@
-import type { Level, SessionType } from '../types';
+import type { Level, SessionType } from '../types.ts';
 
 export type ProgramSessionType = SessionType | 'recovery';
 

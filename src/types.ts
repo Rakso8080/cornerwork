@@ -541,6 +541,10 @@ export interface ClassSchedule {
   shared?: boolean;
   /** Dates you deliberately skipped, so regenerating does not bring them back. */
   skipped?: string[];
+  /** Last date the habit runs, inclusive. Absent means it keeps going. */
+  endsOn?: string;
+  /** On a break: nothing is generated until it is resumed. */
+  paused?: boolean;
   createdAt: string;
 }
 
@@ -584,14 +588,37 @@ export interface Ache {
   createdAt: string;
 }
 
+export type Lang = 'en' | 'nb' | 'fa';
 export type ChatStyle = 'bubbles' | 'compact' | 'flat';
 export type ChatTextSize = 'small' | 'normal' | 'large';
 export type MotionPref = 'full' | 'reduced';
-export type StartScreen = 'home' | 'train';
+export type StartScreen = 'home' | 'train' | 'progress' | 'meals';
+export type Theme = 'dark' | 'light' | 'system';
+export type TextScale = 'small' | 'normal' | 'large';
+export type Density = 'comfortable' | 'compact';
+export type Contrast = 'normal' | 'high';
+/** Optional blocks on Home; the weekly goal and check-in always show. */
+export type HomeCard = 'food' | 'classes' | 'chat' | 'quick';
+
+/** The timer opens on these values, so a favourite setup survives a reload. */
+export interface TimerDefaults {
+  rounds: number;
+  workSec: number;
+  restSec: number;
+}
 
 export interface Settings {
-  theme: 'dark' | 'light';
+  theme: Theme;
   accent: Accent;
+  /** A custom accent, as #rrggbb. Cleared when a preset is chosen. */
+  accentHex?: string;
+  textScale: TextScale;
+  density: Density;
+  contrast: Contrast;
+  homeCards: HomeCard[];
+  timerDefaults: TimerDefaults;
+  /** The 10-second warning bell before a round ends. */
+  bellWarning: boolean;
   sound: boolean;
   voice: boolean;
   haptics: boolean;
@@ -601,6 +628,7 @@ export interface Settings {
   chatStyle: ChatStyle;
   chatTextSize: ChatTextSize;
   motion: MotionPref;
+  language: Lang;
 }
 
 export interface Goals {
@@ -609,11 +637,64 @@ export interface Goals {
   weeklyRounds: number;
 }
 
+/** One logged meal or snack. Every number is an estimate, kept as entered. */
+export interface MealEntry {
+  id: string;
+  /** ISO timestamp of when it was eaten. */
+  at: string;
+  name: string;
+  grams?: number;
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  source: 'ai' | 'manual' | 'quick';
+}
+
+export type NutritionGoal = 'lose' | 'maintain' | 'gain';
+export type NutritionSex = 'female' | 'male';
+export type ActivityLevel = 'low' | 'light' | 'moderate' | 'high';
+
+/**
+ * What the calorie target is built from. Everything except the three choices is
+ * optional: without a weight the app still shows a sane default target and says
+ * that it is a default.
+ */
+export interface NutritionProfile {
+  weightKg?: number;
+  heightCm?: number;
+  age?: number;
+  sex?: NutritionSex;
+  activity: ActivityLevel;
+  goal: NutritionGoal;
+  /** kg per week; negative for loss. Guidance only, the target uses fixed steps. */
+  rateKgPerWeek: number;
+  proteinGPerKg: number;
+}
+
 export interface Checkin {
   date: string;
   energy: number;
   soreness: number;
   stress: number;
+}
+
+/** One body-weight reading per day; a second reading on the same day wins. */
+export interface WeightEntry {
+  /** Day key, YYYY-MM-DD. */
+  date: string;
+  kg: number;
+}
+
+/** A meal the athlete logs often, kept for one-tap reuse. */
+export interface FavouriteMeal {
+  id: string;
+  name: string;
+  kcal: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  grams?: number;
 }
 
 export interface AppState {
@@ -624,6 +705,9 @@ export interface AppState {
   goals: Goals;
   sessions: SessionRecord[];
   checkins: Checkin[];
+  /** Food log, oldest first. Pruned to the last 400 days on load. */
+  meals: MealEntry[];
+  nutrition: NutritionProfile;
   program?: { id: string; startedAt: string };
   athlete: Athlete;
   rivals: Rival[];
@@ -636,6 +720,10 @@ export interface AppState {
   pinnedChats: string[];
   /** Niggles logged on this device, each with the date it is worth revisiting. */
   aches: Ache[];
+  /** Body weight over time, oldest first, at most one entry per day. */
+  weights: WeightEntry[];
+  /** Meals saved for one-tap logging. */
+  favouriteMeals: FavouriteMeal[];
 }
 
 export type RouteName =
@@ -660,4 +748,5 @@ export type RouteName =
   | 'import'
   | 'find'
   | 'week'
-  | 'camera';
+  | 'camera'
+  | 'meals';

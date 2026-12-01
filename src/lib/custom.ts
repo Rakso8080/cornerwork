@@ -1,6 +1,6 @@
-import type { CustomBlock, CustomWorkout, SessionPlan } from '../types';
-import { clamp, uid } from './format';
-import { PREP_SECONDS } from './build';
+import type { CustomBlock, CustomWorkout, SessionPlan } from '../types.ts';
+import { clamp, uid } from './format.ts';
+import { PREP_SECONDS } from './build.ts';
 
 export const MAX_BLOCKS = 40;
 export const MIN_BLOCK_SEC = 5;

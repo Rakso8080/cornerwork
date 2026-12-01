@@ -1,25 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { Location } from '../lib/router';
-import type { CircleNotification, ConversationSummary } from '../types';
-import { useStore } from '../lib/store';
-import { useSocial } from '../lib/social';
-import { computeStats } from '../lib/stats';
-import { calendarEventTitle, classReminderBody, dueClassReminder } from '../lib/classes';
-import { buildStamp, remoteBuild } from '../lib/version';
-import { IconBell, IconCalendar, IconChat, IconChart, IconFlame, IconGlove, IconHome, IconSearch, IconUser, IconUsers } from './Icons';
+import type { Location } from '../lib/router.ts';
+import type { CircleNotification, ConversationSummary, Lang } from '../types.ts';
+import { useStore } from '../lib/store.tsx';
+import { useSocial } from '../lib/social.tsx';
+import { computeStats } from '../lib/stats.ts';
+import { LANG_OPTIONS, t, tr, useT } from '../lib/i18n.ts';
+import { calendarEventTitle, classReminderBody, dueClassReminder } from '../lib/classes.ts';
+import { buildStamp, remoteBuild } from '../lib/version.ts';
+import { IconBell, IconCalendar, IconChat, IconChart, IconFlame, IconGlove, IconHome, IconSearch, IconUser, IconUsers } from './Icons.tsx';
 
 // Programs stays in the sidebar but not the phone tab bar: five tabs is the
 // limit that still reads at a glance, and Programs is one tap from Home/Train.
+// English keys, translated at render: evaluating t() here would freeze the
+// labels at import time and leave them in the wrong language after a switch.
 const NAV = [
   { key: 'home', label: 'Home', icon: IconHome },
   { key: 'train', label: 'Train', icon: IconGlove },
   { key: 'circle', label: 'Circle', icon: IconUsers },
   { key: 'programs', label: 'Programs', icon: IconCalendar, desktopOnly: true },
+  { key: 'meals', label: 'Food', icon: IconFlame, desktopOnly: true },
   { key: 'progress', label: 'Progress', icon: IconChart },
   { key: 'profile', label: 'Profile', icon: IconUser },
 ];
 
 const TAB_NAV = NAV.filter((item) => !item.desktopOnly);
+
+// Two-letter codes keep the switcher narrow enough for the phone topbar.
+const LANG_CODE: Record<Lang, string> = { en: 'EN', nb: 'NB', fa: 'فا' };
 
 interface InAppNotice {
   key: string;
@@ -33,57 +40,57 @@ function notificationNotice(notification: CircleNotification): InAppNotice | nul
     case 'friend_request':
       return {
         key: notification.id,
-        title: 'New friend request',
-        body: `${notification.actorName || 'Someone'} wants to join your Circle.`,
+        title: t('New friend request'),
+        body: t('{name} wants to join your Circle.', { name: notification.actorName || t('Someone') }),
         path: 'circle',
       };
     case 'friend_accepted':
       return {
         key: notification.id,
-        title: 'Friend added',
-        body: `${notification.actorName || 'Someone'} accepted your Circle request.`,
+        title: t('Friend added'),
+        body: t('{name} accepted your Circle request.', { name: notification.actorName || t('Someone') }),
         path: 'circle',
       };
     case 'crew_invite':
       return {
         key: notification.id,
-        title: 'Crew invite',
-        body: `${notification.actorName || 'Someone'} invited you to a crew.`,
+        title: t('Crew invite'),
+        body: t('{name} invited you to a crew.', { name: notification.actorName || t('Someone') }),
         path: 'circle',
       };
     case 'coach_invite':
       return {
         key: notification.id,
-        title: 'Coach invite',
-        body: `${notification.actorName || 'Someone'} invited you to coach a crew.`,
+        title: t('Coach invite'),
+        body: t('{name} invited you to coach a crew.', { name: notification.actorName || t('Someone') }),
         path: 'circle',
       };
     case 'pact':
       return {
         key: notification.id,
-        title: 'Weekly pact',
-        body: 'The pact week closed. See how the crew did — a count, not a ranking.',
+        title: t('Weekly pact'),
+        body: t('The pact week closed. See how the crew did — a count, not a ranking.'),
         path: 'circle',
       };
     case 'class_rsvp':
       return {
         key: notification.id,
-        title: 'Class plan shared',
-        body: `${notification.actorName || 'A friend'} updated a class or gym plan.`,
+        title: t('Class plan shared'),
+        body: t('{name} updated a class or gym plan.', { name: notification.actorName || t('A friend') }),
         path: 'week/calendar',
       };
     case 'class_reminder':
       return {
         key: notification.id,
-        title: 'Class soon',
-        body: 'A class you said you are going to starts soon. Open the calendar for the time and place.',
+        title: t('Class soon'),
+        body: t('A class you said you are going to starts soon. Open the calendar for the time and place.'),
         path: 'week/calendar',
       };
     case 'digest':
       return {
         key: notification.id,
-        title: 'Your morning Circle summary',
-        body: 'Alerts were held during quiet hours. Open Circle to catch up.',
+        title: t('Your morning Circle summary'),
+        body: t('Alerts were held during quiet hours. Open Circle to catch up.'),
         path: 'circle',
       };
     default:
@@ -98,6 +105,80 @@ function isActive(location: Location, key: string) {
   if (key === 'programs') return ['programs', 'program'].includes(location.name);
   if (key === 'circle') return ['circle', 'chat', 'crew'].includes(location.name);
   return location.name === key;
+}
+
+/**
+ * Language picker: two-letter code on a button, three languages in a small
+ * list. It sits in the phone topbar and in the desktop sidebar footer so the
+ * choice is always one tap away, never buried in Profile.
+ */
+function LangPicker() {
+  const { state, setSettings } = useStore();
+  const active = state.settings.language ?? 'en';
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: PointerEvent) => {
+      if (!wrap.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const activeLabel = LANG_OPTIONS.find((option) => option.value === active)?.label ?? 'English';
+
+  return (
+    <div className="lang-pick" ref={wrap}>
+      <button
+        type="button"
+        className={`icon-btn lang-btn${open ? ' is-open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={t('Language: {name}', { name: activeLabel })}
+        title={t('Language')}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="lang-code">{LANG_CODE[active]}</span>
+      </button>
+      {open && (
+        <div className="lang-menu" role="listbox" aria-label={t('Language')}>
+          {LANG_OPTIONS.map((option) => {
+            const on = option.value === active;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="option"
+                aria-selected={on}
+                className={`lang-option${on ? ' is-on' : ''}`}
+                lang={option.value}
+                onClick={() => {
+                  setSettings({ language: option.value });
+                  setOpen(false);
+                }}
+              >
+                <span>{option.label}</span>
+                {on && (
+                  <span className="lang-check" aria-hidden>
+                    ✓
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function Wordmark({ compact = false }: { compact?: boolean }) {
@@ -128,6 +209,9 @@ export default function Layout({
   navigate: (path: string) => void;
 }) {
   const { state } = useStore();
+  // The switcher lives here, so the shell itself has to re-render on a language
+  // change instead of waiting for the next navigation.
+  useT();
   const { configured, session, conversations, notifications, crewInvites, conversationsLoading } = useSocial();
   const stats = computeStats(state);
   const messageUnread = conversations.reduce((sum, conversation) => sum + conversation.unread, 0);
@@ -220,8 +304,8 @@ export default function Layout({
     } catch {
       /* storage blocked: the in-app notice still appears once */
     }
-    const title = `${calendarEventTitle(classReminder)} soon`;
-    const body = classReminderBody(classReminder) || 'Your class is coming up.';
+    const title = t('{title} soon', { title: calendarEventTitle(classReminder) });
+    const body = classReminderBody(classReminder) || t('Your class is coming up.');
     showNotice({ key, title, body, path: 'week/calendar' });
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
       try {
@@ -249,8 +333,8 @@ export default function Layout({
     if (location.name === 'chat' && location.param === fresh.id) return;
     showNotice({
       key: `message-${fresh.lastMessage.id}`,
-      title: fresh.kind === 'crew' ? fresh.title : `New message from ${fresh.title}`,
-      body: fresh.lastMessage.body || 'Sent you a message.',
+      title: fresh.kind === 'crew' ? fresh.title : t('New message from {name}', { name: fresh.title }),
+      body: fresh.lastMessage.body || t('Sent you a message.'),
       path: `chat/${fresh.id}`,
     });
   }, [configured, conversations, conversationsLoading, location.name, location.param, session, showNotice]);
@@ -260,13 +344,14 @@ export default function Layout({
       <aside className="sidebar">
         <div className="sidebar-brand">
           <Wordmark />
-          <span className="tiny muted">Your corner, everywhere.</span>
+          <span className="tiny muted">{t('Your corner, everywhere.')}</span>
         </div>
-        <nav className="sidebar-nav" aria-label="Primary">
+        <nav className="sidebar-nav" aria-label={t('Primary')}>
           {NAV.map((item) => {
             const Icon = item.icon;
             const active = isActive(location, item.key);
             const count = item.key === 'circle' ? circleBadge : 0;
+            const label = tr(item.label);
             return (
               <button
                 key={item.key}
@@ -274,25 +359,26 @@ export default function Layout({
                 className={`nav-item${active ? ' is-on' : ''}`}
                 onClick={() => navigate(item.key)}
                 aria-current={active ? 'page' : undefined}
-                aria-label={count ? `${item.label}, ${count} unread` : undefined}
+                aria-label={count ? t('{label}, {count} unread', { label, count }) : undefined}
               >
                 <Icon size={20} />
-                <span>{item.label}</span>
+                <span>{label}</span>
                 {count > 0 && <span className="nav-badge">{count > 9 ? '9+' : count}</span>}
               </button>
             );
           })}
         </nav>
         <div className="sidebar-foot">
+          <LangPicker />
           <div className="sidebar-streak">
             <IconFlame size={18} />
             <div>
               <span className="display sidebar-streak-value">{stats.streak}</span>
-              <span className="tiny muted">day streak</span>
+              <span className="tiny muted">{t('day streak')}</span>
             </div>
           </div>
           <div className="sidebar-level">
-            <span className="eyebrow">Level {stats.level.index} · {stats.level.name}</span>
+            <span className="eyebrow">{t('Level {index} · {name}', { index: stats.level.index, name: stats.level.name })}</span>
             <div className="bar">
               <span className="bar-fill accent" style={{ width: `${Math.round(stats.level.progress * 100)}%` }} />
             </div>
@@ -304,31 +390,32 @@ export default function Layout({
       <div className="main">
         {updateReady && !dismissedUpdate && (
           <div className="update-banner" role="status">
-            <span>A newer CORNERWORK build is ready.</span>
+            <span>{t('A newer CORNERWORK build is ready.')}</span>
             <span className="update-banner-actions">
               <button type="button" className="btn btn-primary btn-sm" onClick={() => window.location.reload()}>
-                Reload
+                {t('Reload')}
               </button>
               <button
                 type="button"
                 className="text-link"
                 onClick={() => setDismissedUpdate(true)}
               >
-                Later
+                {t('Later')}
               </button>
             </span>
           </div>
         )}
         <header className="topbar">
-          <button type="button" className="topbar-brand" onClick={() => navigate('home')} aria-label="Cornerwork home">
+          <button type="button" className="topbar-brand" onClick={() => navigate('home')} aria-label={t('Cornerwork home')}>
             <Wordmark compact />
           </button>
           <div className="topbar-right">
+            <LangPicker />
             <button
               type="button"
               className="icon-btn"
-              aria-label="Find anything"
-              title="Find anything"
+              aria-label={t('Find anything')}
+              title={t('Find anything')}
               onClick={() => navigate('find')}
             >
               <IconSearch size={19} />
@@ -336,8 +423,8 @@ export default function Layout({
             <button
               type="button"
               className="icon-btn"
-              aria-label={messageUnread ? `Messages, ${messageUnread} unread` : 'Messages'}
-              title="Messages"
+              aria-label={messageUnread ? t('Messages, {count} unread', { count: messageUnread }) : t('Messages')}
+              title={t('Messages')}
               onClick={() => navigate('circle/chats')}
             >
               <span className="bottomnav-icon">
@@ -375,7 +462,7 @@ export default function Layout({
             <button
               type="button"
               className="inapp-notice-close"
-              aria-label="Dismiss notification"
+              aria-label={t('Dismiss notification')}
               onClick={hideNotice}
             >
               ×
@@ -383,11 +470,12 @@ export default function Layout({
           </div>
         )}
 
-        <nav className="bottomnav" aria-label="Primary">
+        <nav className="bottomnav" aria-label={t('Primary')}>
           {TAB_NAV.map((item) => {
             const Icon = item.icon;
             const active = isActive(location, item.key);
             const count = item.key === 'circle' ? circleBadge : 0;
+            const label = tr(item.label);
             return (
               <button
                 key={item.key}
@@ -395,13 +483,13 @@ export default function Layout({
                 className={`bottomnav-item${active ? ' is-on' : ''}`}
                 onClick={() => navigate(item.key)}
                 aria-current={active ? 'page' : undefined}
-                aria-label={count ? `${item.label}, ${count} unread` : undefined}
+                aria-label={count ? t('{label}, {count} unread', { label, count }) : undefined}
               >
                 <span className="bottomnav-icon">
                   <Icon size={21} />
                   {count > 0 && <span className="bottomnav-badge">{count > 9 ? '9+' : count}</span>}
                 </span>
-                <span>{item.label}</span>
+                <span>{label}</span>
               </button>
             );
           })}

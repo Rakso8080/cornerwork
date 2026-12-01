@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lightenPlan, readiness } from '../src/lib/readiness.ts';
 import { parseResumeSnapshot } from '../src/lib/resume.ts';
+import { xpFor } from '../src/lib/format.ts';
+import { computeStats } from '../src/lib/stats.ts';
 import {
   attendanceInsight,
   classMinutes,
@@ -10,11 +12,13 @@ import {
   dueClassReminder,
   friendsAt,
   nextClassEvent,
+  overlappingClass,
   pendingClassCheckin,
   xpForClass,
 } from '../src/lib/classes.ts';
-import { mergeScheduleCalendar, scheduleDates } from '../src/lib/schedule.ts';
+import { mergeScheduleCalendar, scheduleDates, skipAdvice } from '../src/lib/schedule.ts';
 import { parseTimetable } from '../src/lib/timetable.ts';
+import { parseIcsSchedules } from '../src/lib/ics.ts';
 import type {
   AppState,
   CalendarEvent,
@@ -259,4 +263,747 @@ test('attendance insight reports shows, rate and the weekly streak', () => {
   assert.equal(insight.streakWeeks, 2);
   assert.equal(insight.topPlace, 'The Ring');
   assert.equal(insight.topCoach, 'Mia');
+});
+
+test('a weekly habit can pause or end on a date', () => {
+  assert.deepEqual(scheduleDates(weeklySchedule({ endsOn: '2026-12-07' }), new Date(2026, 10, 30), 14), [
+    '2026-11-30',
+    '2026-12-02',
+    '2026-12-07',
+  ]);
+  assert.deepEqual(scheduleDates(weeklySchedule({ paused: true }), new Date(2026, 10, 30), 14), []);
+  assert.equal(mergeScheduleCalendar([weeklySchedule({ paused: true })], [], new Date(2026, 10, 30)).length, 0);
+});
+
+test('a habit skipped more than kept gets a gentler suggestion', () => {
+  const hint = skipAdvice(
+    weeklySchedule({
+      skipped: ['2026-11-16', '2026-11-18', '2026-11-23', '2026-11-25'],
+    }),
+    new Date(2026, 11, 4),
+  );
+  assert.deepEqual(hint, { skipped: 4, total: 8 });
+  assert.equal(skipAdvice(weeklySchedule({ skipped: ['2026-12-02'] }), new Date(2026, 11, 4)), null);
+  assert.equal(skipAdvice(weeklySchedule(), new Date(2026, 11, 4)), null);
+});
+
+test('a logged session that overlaps a class marks it attended', () => {
+  const event = classEvent({ date: '2026-12-04', start: '18:00', duration: 60 });
+  const session = {
+    startedAt: new Date('2026-12-04T18:05:00').toISOString(),
+    endedAt: new Date('2026-12-04T18:55:00').toISOString(),
+    durationSec: 3000,
+  };
+  assert.equal(overlappingClass(session, [event])?.id, 'class-1');
+  assert.equal(
+    overlappingClass(
+      {
+        startedAt: new Date('2026-12-04T17:40:00').toISOString(),
+        endedAt: new Date('2026-12-04T18:05:00').toISOString(),
+        durationSec: 1500,
+      },
+      [event],
+    ),
+    null,
+  );
+  assert.equal(
+    overlappingClass(
+      {
+        startedAt: new Date('2026-12-04T19:30:00').toISOString(),
+        endedAt: new Date('2026-12-04T20:10:00').toISOString(),
+        durationSec: 2400,
+      },
+      [event],
+    ),
+    null,
+  );
+  assert.equal(overlappingClass(session, [{ ...event, rsvp: 'not-going' }]), null);
+  assert.equal(overlappingClass(session, [{ ...event, attendedAt: '2026-12-04T19:00:00Z' }]), null);
+});
+
+test('a calendar file becomes weekly habits with times and an end date', () => {
+  const report = parseIcsSchedules(
+    [
+      'BEGIN:VCALENDAR',
+      'BEGIN:VEVENT',
+      'SUMMARY:Boxing class',
+      'DTSTART;TZID=Europe/Oslo:20261202T180000',
+      'DTEND;TZID=Europe/Oslo:20261202T193000',
+      'RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL=20261216T235959Z',
+      'LOCATION:The Ring',
+      'END:VEVENT',
+      'BEGIN:VEVENT',
+      'SUMMARY:Gym',
+      'DTSTART:20261203T070000',
+      'DURATION:PT45M',
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n'),
+  );
+  assert.equal(report.drafts.length, 2);
+  assert.deepEqual(report.drafts[0].weekdays, [1, 3]);
+  assert.equal(report.drafts[0].start, '18:00');
+  assert.equal(report.drafts[0].duration, 90);
+  assert.equal(report.drafts[0].location, 'The Ring');
+  assert.equal(report.drafts[0].endsOn, '2026-12-16');
+  assert.equal(report.drafts[0].type, 'class');
+  assert.equal(report.drafts[1].type, 'gym');
+  assert.deepEqual(report.drafts[1].weekdays, [4]);
+  assert.equal(report.drafts[1].duration, 45);
+});
+
+test('a longer, harder session earns more XP per minute', () => {
+  assert.equal(xpFor(30, 0, 1), 65);
+  assert.equal(xpFor(60, 0, 1), 110);
+  assert.equal(xpFor(90, 0, 1), 200);
+  assert.equal(xpFor(150, 0, 1), 425);
+  // Three half-hours are still worth less than one 90-minute class.
+  assert.ok(xpFor(90, 0, 1) > xpFor(30, 0, 1) * 3);
+  assert.ok(xpFor(90, 0, 1) / 90 > xpFor(30, 0, 1) / 30);
+  // Rounds and the session itself add on top of time.
+  assert.ok(xpFor(60, 10, 1) > xpFor(60, 0, 1));
+  assert.equal(xpForClass(90), 200);
+});
+
+test('stats add XP per session so a long session keeps its higher rate', () => {
+  const record = (id: string, minutes: number) => ({
+    id,
+    planId: 'plan',
+    title: 'Session',
+    type: 'boxing' as const,
+    startedAt: '2026-11-20T18:00:00.000Z',
+    endedAt: '2026-11-20T19:00:00.000Z',
+    durationSec: minutes * 60,
+    rounds: 0,
+    exercises: [],
+  });
+  const twoHoursInTwo = { sessions: [record('a', 60), record('b', 60)], calendar: [] } as unknown as AppState;
+  const twoHoursAtOnce = { sessions: [record('c', 120)], calendar: [] } as unknown as AppState;
+  assert.equal(computeStats(twoHoursInTwo).xp, xpFor(60, 0, 1) * 2);
+  assert.ok(computeStats(twoHoursAtOnce).xp > computeStats(twoHoursInTwo).xp);
+});
+
+// The dictionary is keyed by the English source text, so every phrase a screen
+// asks for is present by construction. These guards catch the rest: empty
+// strings, and a Norwegian value that drops or renames a {placeholder}.
+test('every Norwegian phrase is filled in and keeps its placeholders', async () => {
+  const { NB } = await import('../src/lib/i18n-nb.ts');
+  const table = NB as Record<string, string>;
+  const holes = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort().join(',');
+  for (const [key, value] of Object.entries(table)) {
+    assert.ok(value.trim().length > 0, `empty Norwegian for "${key}"`);
+    assert.equal(holes(value), holes(key), `placeholder mismatch for "${key}"`);
+  }
+});
+
+test('calorie estimate scales with minutes and weight and stays a rough figure', async () => {
+  const { estimateKcal, REFERENCE_WEIGHT_KG } = await import('../src/lib/calories.ts');
+  assert.equal(estimateKcal(0, 'boxing'), 0);
+  assert.equal(estimateKcal(60, 'boxing'), Math.round(9.5 * REFERENCE_WEIGHT_KG));
+  assert.equal(estimateKcal(30, 'boxing'), Math.round((9.5 * REFERENCE_WEIGHT_KG) / 2));
+  assert.ok(estimateKcal(60, 'boxing', 100) > estimateKcal(60, 'boxing', 75));
+  assert.ok(estimateKcal(60, 'recovery') < estimateKcal(60, 'conditioning'));
+});
+
+test('the monthly summary buckets sessions by calendar month and estimates calories', async () => {
+  const { computeStats } = await import('../src/lib/stats.ts');
+  const now = new Date();
+  const inMonth = (offset: number) =>
+    new Date(now.getFullYear(), now.getMonth() + offset, 5, 18, 0, 0).toISOString();
+  const session = (id: string, offset: number, minutes: number) => ({
+    id,
+    planId: 'plan',
+    title: 'Session',
+    type: 'boxing' as const,
+    startedAt: inMonth(offset),
+    endedAt: inMonth(offset),
+    durationSec: minutes * 60,
+    rounds: 4,
+    exercises: [],
+  });
+
+  const empty = computeStats({ sessions: [], calendar: [] } as unknown as AppState);
+  assert.equal(empty.monthly.length, 6);
+  assert.equal(empty.thisMonth.sessions, 0);
+  assert.equal(empty.thisMonth.kcal, 0);
+
+  const stats = computeStats({
+    sessions: [session('a', 0, 30), session('b', 0, 15), session('c', -1, 60)],
+    calendar: [],
+  } as unknown as AppState);
+  assert.equal(stats.thisMonth.sessions, 2);
+  assert.equal(stats.thisMonth.minutes, 45);
+  assert.equal(stats.thisMonth.rounds, 8);
+  assert.equal(stats.thisMonth.days, 1);
+  assert.equal(stats.lastMonth.sessions, 1);
+  assert.equal(stats.lastMonth.minutes, 60);
+  assert.ok(stats.thisMonth.kcal > 0);
+  assert.ok(stats.lastMonth.kcal > stats.thisMonth.kcal);
+});
+
+test('the calorie target follows Mifflin-St Jeor and the goal step', async () => {
+  const { basalMetabolicRate, targetsFor } = await import('../src/lib/nutrition.ts');
+  const base = {
+    weightKg: 80,
+    heightCm: 180,
+    age: 30,
+    sex: 'male' as const,
+    activity: 'moderate' as const,
+    goal: 'maintain' as const,
+    rateKgPerWeek: 0,
+    proteinGPerKg: 1.8,
+  };
+  const bmr = basalMetabolicRate(base, 80);
+  assert.equal(bmr, 10 * 80 + 6.25 * 180 - 5 * 30 + 5);
+
+  const maintain = targetsFor(base);
+  assert.equal(maintain.maintenance, Math.round(bmr * 1.55));
+  assert.equal(maintain.kcal, maintain.maintenance);
+  assert.equal(maintain.protein, Math.round(80 * 1.8));
+  assert.equal(maintain.estimated, false);
+
+  assert.equal(targetsFor({ ...base, goal: 'lose' }).kcal, Math.max(1200, maintain.maintenance - 400));
+  assert.equal(targetsFor({ ...base, goal: 'gain' }).kcal, maintain.maintenance + 300);
+  assert.ok(targetsFor({ ...base, sex: 'female' }).maintenance < maintain.maintenance);
+
+  // A very light athlete is never sent below the floor.
+  const tiny = targetsFor({ ...base, weightKg: 45, heightCm: 150, age: 60, goal: 'lose' });
+  assert.ok(tiny.kcal >= 1200);
+  assert.equal(targetsFor({ ...base, weightKg: undefined }).estimated, true);
+});
+
+test('day totals, week average and an empty log stay free of NaN', async () => {
+  const { dayTotals, totalsOf, weekNutrition } = await import('../src/lib/nutrition.ts');
+  const { dayKey } = await import('../src/lib/format.ts');
+  const now = new Date();
+  const at = (daysAgo: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo, 12, 0, 0).toISOString();
+  const meal = (id: string, daysAgo: number, kcal: number, protein: number) => ({
+    id,
+    at: at(daysAgo),
+    name: 'Test meal',
+    kcal,
+    protein,
+    carbs: 0,
+    fat: 0,
+    source: 'manual' as const,
+  });
+
+  const meals = [meal('a', 0, 500, 30), meal('b', 0, 300, 10), meal('c', 3, 700, 40)];
+  const today = dayTotals(meals, dayKey());
+  assert.deepEqual([today.kcal, today.protein, today.count], [800, 40, 2]);
+  assert.deepEqual(totalsOf([]), { kcal: 0, protein: 0, carbs: 0, fat: 0, count: 0 });
+
+  const week = weekNutrition(meals);
+  assert.equal(week.daysLogged, 2);
+  assert.equal(week.averageKcal, 750);
+  assert.equal(week.averageProtein, 40);
+  assert.equal(weekNutrition([]).averageKcal, 0);
+});
+
+test('AI meal answers are clamped and junk items dropped', async () => {
+  const { sanitizeMealItems } = await import('../src/lib/nutrition.ts');
+  const items = sanitizeMealItems([
+    { name: 'Toast with cheese', kcal: 320, protein: 16, carbs: 30, fat: 14 },
+    { name: 'Absurd portion', kcal: 90000, protein: -5, carbs: 5000, fat: 100000, grams: 99999 },
+    { name: '', kcal: 200 },
+    { name: 'Not a number', kcal: 'lots' },
+    null,
+    'nope',
+  ]);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].kcal, 320);
+  assert.equal(items[1].kcal, 3000);
+  assert.equal(items[1].protein, 0);
+  assert.equal(items[1].carbs, 400);
+  assert.equal(items[1].fat, 400);
+  assert.equal(items[1].grams, 2000);
+  assert.deepEqual(sanitizeMealItems('nonsense'), []);
+});
+
+test('settings survive old saves, junk values and a half-typed colour', async () => {
+  const { normalizeHex, resolveTheme, sanitizeHomeCards, sanitizeTimer, shiftAccent } = await import(
+    '../src/lib/theme.ts'
+  );
+  assert.equal(normalizeHex('#FF3B23'), '#ff3b23');
+  assert.equal(normalizeHex('f00'), '#ff0000');
+  assert.equal(normalizeHex(' #0A0 '), '#00aa00');
+  assert.equal(normalizeHex('#ff3b2'), null);
+  assert.equal(normalizeHex('red'), null);
+  assert.equal(normalizeHex(undefined), null);
+
+  assert.equal(resolveTheme('system', true), 'dark');
+  assert.equal(resolveTheme('system', false), 'light');
+  assert.equal(resolveTheme('light', true), 'light');
+  assert.equal(resolveTheme('dark', false), 'dark');
+
+  // A dark theme lifts the colour, a light theme deepens it.
+  assert.notEqual(shiftAccent('#ff3b23', 'dark'), '#ff3b23');
+  assert.notEqual(shiftAccent('#ff3b23', 'light'), '#ff3b23');
+
+  // Only known Home blocks, always in the app's own order.
+  assert.deepEqual(sanitizeHomeCards(['chat', 'bogus', 'food']), ['food', 'chat']);
+  assert.deepEqual(sanitizeHomeCards('nope'), ['quick', 'food', 'classes', 'chat']);
+  assert.deepEqual(sanitizeHomeCards([]), []);
+
+  assert.deepEqual(sanitizeTimer({ rounds: 99, workSec: 5, restSec: -30 }), { rounds: 20, workSec: 30, restSec: 0 });
+  assert.deepEqual(sanitizeTimer({ rounds: 5, workSec: 120, restSec: 30 }), { rounds: 5, workSec: 120, restSec: 30 });
+  assert.deepEqual(sanitizeTimer({ rounds: 'x' }), { rounds: 3, workSec: 180, restSec: 60 });
+});
+
+test('weight and height convert without drifting', async () => {
+  const { cmToFtIn, ftInToCm, kgToLb, lbToKg, weightFromUnit, weightInUnit } = await import(
+    '../src/lib/nutrition.ts'
+  );
+  assert.equal(Math.round(kgToLb(75)), 165);
+  assert.equal(Math.round(lbToKg(165)), 75);
+  assert.equal(weightInUnit(75, 'kg'), 75);
+  assert.equal(weightInUnit(75, 'lb'), 165);
+  assert.equal(weightFromUnit(165, 'lb'), 74.8);
+  assert.equal(weightFromUnit(82, 'kg'), 82);
+
+  assert.deepEqual(cmToFtIn(178), { ft: 5, inch: 10 });
+  assert.equal(ftInToCm(5, 10), 178);
+  assert.equal(ftInToCm(cmToFtIn(183).ft, cmToFtIn(183).inch), 183);
+});
+
+test('a colour-scheme change repaints the app without a reload', async () => {
+  const { applyAppearance, watchColorScheme } = await import('../src/lib/theme.ts');
+
+  const props = new Map<string, string>();
+  const root = {
+    dataset: {} as Record<string, string | undefined>,
+    style: {
+      setProperty: (name: string, value: string) => props.set(name, value),
+      removeProperty: (name: string) => props.delete(name),
+    },
+  };
+  const meta = {
+    content: '',
+    setAttribute(_name: string, value: string) {
+      meta.content = value;
+    },
+  };
+  const settings = {
+    theme: 'system' as const,
+    accent: 'corner',
+    accentHex: '#7B4DFF',
+    textScale: 'large' as const,
+    density: 'compact' as const,
+    contrast: 'high' as const,
+  };
+
+  // A stand-in for MediaQueryList: matches flips, then the change event fires.
+  let dark = true;
+  class FakeMedia extends EventTarget {
+    get matches() {
+      return dark;
+    }
+  }
+  const media = new FakeMedia();
+  const doc = new EventTarget();
+
+  const paint = () => applyAppearance(root, settings, media.matches, meta);
+  let repaints = 0;
+  const stop = watchColorScheme(media, doc, () => {
+    repaints += 1;
+    paint();
+  });
+
+  paint();
+  assert.equal(root.dataset.theme, 'dark');
+  assert.equal(meta.content, '#08090b');
+  assert.equal(root.dataset.accent, 'custom');
+  assert.equal(props.get('--accent-custom'), '#7b4dff');
+  assert.equal(root.dataset.text, 'large');
+  assert.equal(root.dataset.density, 'compact');
+  assert.equal(root.dataset.contrast, 'high');
+  const darkHot = props.get('--accent-custom-hot');
+
+  // The OS flips to light: the listener repaints, nothing is reloaded.
+  dark = false;
+  media.dispatchEvent(new Event('change'));
+  assert.equal(repaints, 1);
+  assert.equal(root.dataset.theme, 'light');
+  assert.equal(meta.content, '#f3f3f1');
+  assert.notEqual(props.get('--accent-custom-hot'), darkHot);
+
+  // A flip that happened while the app was backgrounded is caught on return.
+  dark = true;
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(repaints, 2);
+  assert.equal(root.dataset.theme, 'dark');
+  assert.equal(meta.content, '#08090b');
+
+  // Once the setting leaves "system", the watcher is gone.
+  stop();
+  dark = false;
+  media.dispatchEvent(new Event('change'));
+  doc.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(root.dataset.theme, 'dark');
+
+  // A preset clears the custom colour instead of leaving it behind.
+  applyAppearance(root, { ...settings, accentHex: undefined }, true, meta);
+  assert.equal(root.dataset.accent, 'corner');
+  assert.equal(props.has('--accent-custom'), false);
+  assert.equal(props.has('--accent-custom-hot'), false);
+});
+
+test('next load steps up only when every set cleared eight reps', async () => {
+  const { platesPerSide, restSecondsFor, roundToStep, suggestNextLoad, warmupSets } = await import(
+    '../src/lib/training.ts'
+  );
+  const session = (id: string, at: string, sets: { weight: number; reps: number; unit?: 'kg' | 'lb' }[]) =>
+    ({
+      id,
+      title: 'Strength',
+      type: 'strength',
+      startedAt: at,
+      durationSec: 1800,
+      planId: 'p',
+      xp: 0,
+      sets: sets.map((set, index) => ({
+        exerciseId: 'goblet-squat',
+        name: 'Goblet squat',
+        setIndex: index + 1,
+        unit: set.unit ?? 'kg',
+        weight: set.weight,
+        reps: set.reps,
+      })),
+    }) as never;
+
+  const easy = suggestNextLoad(
+    [session('a', '2026-11-01T10:00:00.000Z', [{ weight: 60, reps: 8 }, { weight: 60, reps: 9 }])],
+    'goblet-squat',
+  );
+  assert.deepEqual(easy && { weight: easy.weight, reason: easy.reason, unit: easy.unit }, {
+    weight: 62.5,
+    reason: 'progress',
+    unit: 'kg',
+  });
+
+  const hard = suggestNextLoad(
+    [session('b', '2026-11-01T10:00:00.000Z', [{ weight: 60, reps: 8 }, { weight: 60, reps: 5 }])],
+    'goblet-squat',
+  );
+  assert.equal(hard?.reason, 'hold');
+  assert.equal(hard?.weight, 60);
+
+  // The newest session wins, and a skipped set is ignored.
+  const mixed = suggestNextLoad(
+    [
+      session('old', '2026-10-01T10:00:00.000Z', [{ weight: 40, reps: 12 }]),
+      session('new', '2026-11-01T10:00:00.000Z', [{ weight: 70, reps: 8 }]),
+    ],
+    'goblet-squat',
+  );
+  assert.equal(mixed?.from, 70);
+  assert.equal(suggestNextLoad([], 'goblet-squat'), null);
+  assert.equal(suggestNextLoad([session('c', '2026-11-01T10:00:00.000Z', [{ weight: 0, reps: 8 }])], 'goblet-squat'), null);
+
+  assert.equal(roundToStep(61.2, 'kg'), 60);
+  assert.equal(roundToStep(62.4, 'kg'), 62.5);
+  assert.equal(roundToStep(103, 'lb'), 105);
+
+  const plates = platesPerSide(100, 'kg');
+  assert.equal(plates.bar, 20);
+  assert.deepEqual(plates.perSide, [25, 15]);
+  assert.equal(plates.left, 0);
+  const odd = platesPerSide(101.5, 'kg');
+  assert.ok(odd.left > 0);
+  assert.equal(platesPerSide(45, 'lb').bar, 45);
+
+  assert.deepEqual(warmupSets(100, 'kg'), [40, 60, 80]);
+  assert.deepEqual(warmupSets(22.5, 'kg'), []);
+  assert.equal(restSecondsFor('barbell-bench-press'), 120);
+  assert.equal(restSecondsFor('bicep-curl'), 75);
+  assert.equal(restSecondsFor(), 90);
+});
+
+test('body weight keeps one reading per day and reports the trend', async () => {
+  const { latestWeight, sanitizeWeights, upsertWeight, weightChange, weightSeries } = await import(
+    '../src/lib/weights.ts'
+  );
+  let list = upsertWeight([], '2026-11-01', 82.44);
+  assert.deepEqual(list, [{ date: '2026-11-01', kg: 82.4 }]);
+  list = upsertWeight(list, '2026-11-01', 81.9);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].kg, 81.9);
+  list = upsertWeight(list, '2026-10-30', 83);
+  assert.deepEqual(list.map((entry) => entry.date), ['2026-10-30', '2026-11-01']);
+  assert.equal(upsertWeight(list, '2026-11-02', 5).length, 2);
+  assert.equal(upsertWeight(list, 'not-a-date', 80).length, 2);
+
+  assert.deepEqual(
+    sanitizeWeights([
+      { date: '2026-11-01', kg: 80 },
+      { date: '2026-11-01', kg: 79 },
+      { date: 'x', kg: 80 },
+      { date: '2026-11-03', kg: 'heavy' },
+      null,
+    ]),
+    [{ date: '2026-11-01', kg: 79 }],
+  );
+  assert.deepEqual(sanitizeWeights('nope'), []);
+  assert.equal(latestWeight(list)?.date, '2026-11-01');
+
+  const recent = weightSeries(
+    [
+      { date: '2020-01-01', kg: 90 },
+      { date: '2026-11-01', kg: 80 },
+    ],
+    90,
+  );
+  assert.deepEqual(recent.map((entry) => entry.date), ['2026-11-01']);
+  assert.equal(weightSeries([{ date: '2026-11-01', kg: 80 }], 5).length, 0);
+  assert.equal(weightChange([{ date: '2026-11-20', kg: 85 }, { date: '2026-12-01', kg: 81 }], 28), -4);
+  // With only one reading inside the window it measures from the very first one.
+  assert.equal(weightChange([{ date: '2026-11-20', kg: 85 }, { date: '2026-12-01', kg: 81 }], 5), -4);
+  assert.equal(weightChange([{ date: '2026-12-01', kg: 81 }], 28), null);
+  assert.equal(weightChange([], 28), null);
+});
+
+test('the AI ceiling rolls over at midnight', async () => {
+  const { AI_DAILY_CAP, aiCallsLeft, consumeAiCall, rollUsage } = await import('../src/lib/quota.ts');
+  assert.deepEqual(rollUsage({ day: '2026-01-01', count: 7 }, '2026-12-01'), { day: '2026-12-01', count: 0 });
+  assert.deepEqual(rollUsage(null, '2026-12-01'), { day: '2026-12-01', count: 0 });
+  assert.equal(aiCallsLeft(null), AI_DAILY_CAP);
+  let usage = consumeAiCall({ day: '2026-12-01', count: 19 }, AI_DAILY_CAP);
+  assert.equal(aiCallsLeft(usage), 0);
+  usage = consumeAiCall(usage, AI_DAILY_CAP);
+  assert.equal(usage.count, AI_DAILY_CAP);
+});
+
+test('a barcode answer becomes a meal-sized portion', async () => {
+  const { isValidBarcode, mealFromOpenFoodFacts } = await import('../src/lib/food.ts');
+  assert.equal(isValidBarcode('7038010000850'), true);
+  assert.equal(isValidBarcode('123'), false);
+
+  const food = mealFromOpenFoodFacts(
+    {
+      status: 1,
+      product: {
+        product_name: 'Skyr jordbær',
+        serving_quantity: '150',
+        nutriments: {
+          'energy-kcal_100g': '63',
+          proteins_100g: '11',
+          carbohydrates_100g: '4',
+          fat_100g: '0.2',
+        },
+      },
+    },
+    '7038010000850',
+  );
+  assert.deepEqual(food, {
+    code: '7038010000850',
+    name: 'Skyr jordbær',
+    grams: 150,
+    kcal: 95,
+    protein: 16.5,
+    carbs: 6,
+    fat: 0.3,
+  });
+
+  assert.equal(mealFromOpenFoodFacts({ status: 0 }), null);
+  assert.equal(mealFromOpenFoodFacts({ product: { product_name: 'X' } }), null);
+  assert.equal(mealFromOpenFoodFacts(null), null);
+});
+
+test('saved meals round-trip through a favourite', async () => {
+  const { favouriteFromMeal, mealFromFavourite, sanitizeFavourites } = await import('../src/lib/nutrition.ts');
+  const meal = {
+    id: 'm1',
+    at: '2026-12-01T08:00:00.000Z',
+    name: 'Cheese sandwich',
+    grams: 120,
+    kcal: 320,
+    protein: 16,
+    carbs: 30,
+    fat: 14,
+    source: 'manual' as const,
+  };
+  const favourite = favouriteFromMeal(meal);
+  assert.equal(favourite.name, 'Cheese sandwich');
+  assert.equal(favourite.kcal, 320);
+  const back = mealFromFavourite(favourite, 'm2', '2026-12-02T08:00:00.000Z');
+  assert.equal(back.kcal, 320);
+  assert.equal(back.grams, 120);
+  assert.equal(back.source, 'quick');
+  assert.equal(back.id, 'm2');
+
+  assert.deepEqual(sanitizeFavourites([{ name: '  ', kcal: 200 }, { name: 'Toast', kcal: 0 }]), []);
+  const kept = sanitizeFavourites([
+    { name: 'Toast', kcal: 200, protein: 6, carbs: 24, fat: 8 },
+    { name: 'Toast', kcal: 200, protein: 6, carbs: 24, fat: 8 },
+  ]);
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0].name, 'Toast');
+});
+
+test('Persian covers every phrase and keeps the placeholders', async () => {
+  const { FA } = await import('../src/lib/i18n-fa.ts');
+  const { NB } = await import('../src/lib/i18n-nb.ts');
+  const table = FA as Record<string, string>;
+  const holes = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort().join(',');
+  const missing = Object.keys(NB).filter((key) => !(key in table));
+  assert.deepEqual(missing, [], `missing Persian for ${missing.slice(0, 5).join(', ')}`);
+  for (const [key, value] of Object.entries(table)) {
+    assert.ok(value.trim().length > 0, `empty Persian for "${key}"`);
+    assert.equal(holes(value), holes(key), `placeholder mismatch for "${key}"`);
+  }
+  // No stray keys: types catch them, but a typo in the table would still be dead weight.
+  const unknown = Object.keys(table).filter((key) => !(key in NB));
+  assert.deepEqual(unknown, []);
+});
+
+test('the language can be switched to Persian and back', async () => {
+  const { dirFor, isRtl, setLang, t, tr, localeFor, speechLang } = await import('../src/lib/i18n.ts');
+  setLang('fa');
+  assert.equal(isRtl(), true);
+  assert.equal(dirFor(), 'rtl');
+  assert.equal(localeFor(), 'fa-IR');
+  assert.equal(speechLang(), 'fa-IR');
+  assert.equal(t('Home'), 'خانه');
+  assert.equal(t('Level {index} · {name}', { index: 2, name: 'قدرت' }), 'سطح 2 · قدرت');
+  // A runtime string that is not in the table still comes back unchanged.
+  assert.equal(tr('Goblet squat'), 'Goblet squat');
+  setLang('nb');
+  assert.equal(dirFor(), 'ltr');
+  assert.equal(t('Home'), 'Hjem');
+  setLang('en');
+  assert.equal(t('Home'), 'Home');
+});
+
+test('Persian text is understood by the local plan reader', async () => {
+  const { normalizePlanText, parsePlanText } = await import('../src/lib/parse-plan.ts');
+  assert.equal(
+    normalizePlanText('اسکات ۴ ست ۱۲ تکرار استراحت ۹۰ ثانیه'),
+    'اسکات 4 sets 12 reps rest 90 s',
+  );
+  const workouts = parsePlanText('روز اول\nاسکات ۴ ست ۱۲ تکرار استراحت ۹۰ ثانیه\nپرس سینه ۳×۸ استراحت ۲ دقیقه');
+  assert.equal(workouts.length, 1);
+  assert.equal(workouts[0].name, 'روز اول');
+  const [squat, bench] = workouts[0].blocks;
+  assert.equal(squat.label, 'اسکات');
+  assert.equal(squat.sets, 4);
+  assert.equal(squat.reps, '12');
+  assert.equal(squat.restSec, 90);
+  assert.equal(bench.label, 'پرس سینه');
+  assert.equal(bench.sets, 3);
+  assert.equal(bench.reps, '8');
+  assert.equal(bench.restSec, 120);
+});
+
+test('the Persian request actually reaches the coach and the plan writer', async () => {
+  const { languageInstruction, planRequest } = await import('../src/lib/ai.ts');
+  const persian = languageInstruction('fa');
+  assert.match(persian, /Persian \(Farsi\)/);
+  assert.match(persian, /right to left/);
+  assert.notEqual(persian, languageInstruction('en'));
+  assert.notEqual(persian, languageInstruction('nb'));
+
+  const messages = planRequest('سه راند کیسه، هر راند سه دقیقه', {
+    level: 'Beginner',
+    equipment: ['none'],
+    goal: 'Boxing technique',
+    limitations: '',
+    minutes: 30,
+  }, 'fa');
+  assert.equal(messages[0].role, 'system');
+  assert.match(messages[0].content, /Persian \(Farsi\)/);
+  assert.match(messages[0].content, /right to left/);
+  // The athlete's own words are passed through untouched, not transliterated.
+  assert.match(messages[1].content, /سه راند کیسه، هر راند سه دقیقه/);
+
+  const english = planRequest('three bag rounds', {
+    level: 'Beginner',
+    equipment: ['none'],
+    goal: 'Boxing technique',
+    limitations: '',
+    minutes: 30,
+  }, 'en');
+  assert.doesNotMatch(english[0].content, /Answer in Persian/);
+});
+
+test('AI errors are shown in the selected language', async () => {
+  const { setLang, t } = await import('../src/lib/i18n.ts');
+  setLang('fa');
+  assert.equal(t('The AI request failed.'), 'درخواست هوش مصنوعی شکست خورد.');
+  assert.equal(t('{count} min', { count: 45 }), '45 دقیقه');
+  setLang('nb');
+  assert.equal(t('The AI request failed.'), 'AI-forespørselen feilet.');
+  assert.equal(t('{count} min', { count: 45 }), '45 min');
+  setLang('en');
+});
+
+test('Persian input matches regardless of Arabic letter forms and digits', async () => {
+  const { foldText, matchesText } = await import('../src/lib/search.ts');
+  // Arabic yeh/kaf typed on an Arabic keyboard must find the Persian spelling.
+  assert.equal(foldText('کیک'), foldText('كيك'));
+  assert.equal(foldText('می‌روم'), foldText('میروم'));
+  assert.equal(foldText('تمرین ۳'), 'تمرین 3');
+  assert.equal(foldText('آرام'), foldText('ارام'));
+  assert.ok(matchesText('Technique library', 'LIBRARY'));
+  assert.ok(matchesText('Boxing technique', 'تکنیک') === false);
+  assert.ok(matchesText('جَب', 'جب'));
+  assert.ok(matchesText(undefined, '') === true);
+  assert.ok(matchesText(undefined, 'jab') === false);
+});
+
+test('the interface layer holds no hardcoded English labels', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  // Authored training content (punch names, SQL file names in setup notes) and
+  // TypeScript generics are allowed to stay English on purpose.
+  const allowed = new Set([
+    'jab', 'cross', 'lead hook', 'rear hook', 'lead uppercut', 'rear uppercut',
+    'Promise', 'supabase/social.sql', 'supabase/chat.sql', 'CORNERWORK', 'CORNER', 'WORK',
+  ]);
+  const pattern = />\s*([A-Za-z][A-Za-z0-9 .,!?'’&/+%:–—-]{2,})\s*</g;
+  const offenders: string[] = [];
+  for (const dir of ['src/screens', 'src/components']) {
+    for (const file of fs.readdirSync(dir)) {
+      if (!file.endsWith('.tsx')) continue;
+      const lines = fs.readFileSync(path.join(dir, file), 'utf8').split('\n');
+      lines.forEach((line, index) => {
+        pattern.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = pattern.exec(line))) {
+          const label = match[1].trim();
+          if (allowed.has(label)) continue;
+          offenders.push(`${dir}/${file}:${index + 1} "${label}"`);
+        }
+      });
+    }
+  }
+  assert.deepEqual(offenders, [], `Wrap these in t():\n${offenders.join('\n')}`);
+});
+
+test('returning to the window re-reads the system theme', async () => {
+  const { watchColorScheme } = await import('../src/lib/theme.ts');
+  let dark = false;
+  class FakeMedia extends EventTarget {
+    get matches() {
+      return dark;
+    }
+  }
+  const media = new FakeMedia();
+  const doc = new EventTarget();
+  const win = new EventTarget();
+
+  let paints = 0;
+  const stop = watchColorScheme(media, doc, () => {
+    paints += 1;
+  }, [win]);
+
+  // Some platforms flip the theme without a media-query event; focus catches up.
+  dark = true;
+  win.dispatchEvent(new Event('focus'));
+  assert.equal(paints, 1);
+
+  stop();
+  win.dispatchEvent(new Event('focus'));
+  media.dispatchEvent(new Event('change'));
+  assert.equal(paints, 1);
 });

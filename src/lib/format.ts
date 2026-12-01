@@ -1,3 +1,5 @@
+import { localeFor, t } from './i18n.ts';
+
 export const pad = (n: number) => String(Math.max(0, Math.floor(n))).padStart(2, '0');
 
 export function clock(totalSeconds: number): string {
@@ -10,8 +12,16 @@ export function clockMs(ms: number): string {
 }
 
 export function minutesLabel(seconds: number): string {
-  const m = Math.round(seconds / 60);
-  return `${m} min`;
+  return minutes(Math.round(seconds / 60));
+}
+
+/**
+ * "45 min" with the unit translated, so a Persian screen never reads "45 min".
+ * Latin digits are kept on purpose: the timer, the logs and the charts share
+ * them, and mixing Persian numerals into a countdown hurts no one but the eye.
+ */
+export function minutes(count: number): string {
+  return t('{count} min', { count: Math.max(0, Math.round(count)) });
 }
 
 export function sessionMinutes(seconds: number): number {
@@ -50,14 +60,14 @@ export function addDays(d: Date, n: number): Date {
 }
 
 export function shortDate(d: string): string {
-  return new Date(d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+  return new Date(d).toLocaleDateString(localeFor(), { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
 export function relativeDate(d: string): string {
   const diff = daysBetween(d, new Date());
-  if (diff === 0) return 'Today';
-  if (diff === 1) return 'Yesterday';
-  if (diff < 7) return `${diff} days ago`;
+  if (diff === 0) return t('Today');
+  if (diff === 1) return t('Yesterday');
+  if (diff < 7) return t('{count} days ago', { count: diff });
   return shortDate(d);
 }
 
@@ -67,20 +77,24 @@ export function lastSeenLabel(value?: string | null): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   const diff = Date.now() - date.getTime();
-  if (diff < 60_000) return 'Last seen just now';
-  if (diff < 3_600_000) return `Last seen ${Math.max(1, Math.round(diff / 60_000))} min ago`;
+  if (diff < 60_000) return t('Last seen just now');
+  if (diff < 3_600_000) return t('Last seen {count} min ago', { count: Math.max(1, Math.round(diff / 60_000)) });
   const today = new Date();
   if (date.toDateString() === today.toDateString()) {
-    return `Last seen ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    return t('Last seen {date}', {
+      date: date.toLocaleTimeString(localeFor(), { hour: '2-digit', minute: '2-digit' }),
+    });
   }
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  if (date.toDateString() === yesterday.toDateString()) return 'Last seen yesterday';
-  return `Last seen ${date.toLocaleDateString([], { day: 'numeric', month: 'short' })}`;
+  if (date.toDateString() === yesterday.toDateString()) return t('Last seen yesterday');
+  return t('Last seen {date}', {
+    date: date.toLocaleDateString(localeFor(), { day: 'numeric', month: 'short' }),
+  });
 }
 
 export function todayLabel(): string {
-  return new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  return new Date().toLocaleDateString(localeFor(), { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
 export function uid(prefix = 'id'): string {
@@ -106,8 +120,18 @@ export const LEVELS = [
   { min: 4000, name: 'Pound for pound' },
 ];
 
-export function xpFor(minutes: number, rounds: number, sessions: number): number {
-  return Math.round(minutes * 1.5 + rounds * 4 + sessions * 20);
+/**
+ * XP for training time and work. A minute is worth more the longer you keep
+ * going: the first hour pays 1.5 XP a minute, the second hour 3, and anything
+ * past two hours 4.5, so a 90-minute class is worth far more than three quick
+ * half-hours. Rounds add 5 each and logging a session adds 20.
+ */
+export function xpFor(minutes: number, rounds = 0, sessions = 1): number {
+  const time = Math.max(0, Math.min(600, minutes));
+  const firstHour = Math.min(time, 60) * 1.5;
+  const secondHour = Math.min(Math.max(time - 60, 0), 60) * 3;
+  const rest = Math.max(time - 120, 0) * 4.5;
+  return Math.round(firstHour + secondHour + rest + Math.max(0, rounds) * 5 + sessions * 20);
 }
 
 export function levelFor(xp: number) {

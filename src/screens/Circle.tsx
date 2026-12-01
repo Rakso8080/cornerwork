@@ -1,3 +1,4 @@
+import { localeFor, t, tr } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import type {
@@ -10,12 +11,13 @@ import type {
   MessageSearchHit,
   OwnerInbox,
   Rival,
-} from '../types';
-import { useStore } from '../lib/store';
-import { circleInviteLink, extractFriendCode, socialConfigured, useSocial, type AlertResult } from '../lib/social';
-import { decodeSnapshot } from '../lib/share';
-import { lastSeenLabel, relativeDate, uid } from '../lib/format';
-import { HighlightedText, Modal, PageHead, SectionHead } from '../components/ui';
+} from '../types.ts';
+import { useStore } from '../lib/store.tsx';
+import { circleInviteLink, extractFriendCode, socialConfigured, useSocial, type AlertResult } from '../lib/social.tsx';
+import { decodeSnapshot } from '../lib/share.ts';
+import { lastSeenLabel, minutes as formatMinutes, relativeDate, uid } from '../lib/format.ts';
+import { clearMuteSnooze, readMuteSnoozes, snoozeMute } from '../lib/muteSnooze.ts';
+import { HighlightedText, Modal, PageHead, SectionHead } from '../components/ui.tsx';
 import {
   IconArrowRight,
   IconBell,
@@ -26,9 +28,13 @@ import {
   IconQr,
   IconSend,
   IconShield,
+  IconTimer,
   IconTrash,
   IconUsers,
-} from '../components/Icons';
+} from '../components/Icons.tsx';
+import Avatar from './circle/Avatar.tsx';
+import ChatsTab from './circle/ChatsTab.tsx';
+import CrewsTab from './circle/CrewsTab.tsx';
 
 export type CircleTab = 'friends' | 'chats' | 'crews';
 
@@ -38,36 +44,18 @@ export function isCircleTab(value?: string): value is CircleTab {
   return !!value && (CIRCLE_TABS as string[]).includes(value);
 }
 
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((word) => word[0]?.toUpperCase())
-    .join('');
-}
-
-function Avatar({ name, avatar, size = 48 }: { name: string; avatar?: string; size?: number }) {
-  if (avatar) return <img className="avatar avatar-img" src={avatar} alt="" width={size} height={size} />;
-  return (
-    <span className="avatar" style={{ width: size, height: size, fontSize: size * 0.36 }} aria-hidden>
-      {initials(name) || '?'}
-    </span>
-  );
-}
-
 function heatCells(minutes: number[]) {
   return Array.from({ length: 30 }, (_, index) => minutes[index] ?? 0);
 }
 
 function Heat({ minutes }: { minutes: number[] }) {
   return (
-    <div className="consistency-grid circle-heat" aria-label="Training over the last 30 days">
+    <div className="consistency-grid circle-heat" aria-label={t('Training over the last 30 days')}>
       {heatCells(minutes).map((value, index) => (
         <span
           key={index}
           className={`heat-cell${value > 0 ? ' is-on' : ''}${value >= 40 ? ' is-hard' : ''}`}
-          title={`${value} min`}
+          title={formatMinutes(value)}
         />
       ))}
     </div>
@@ -110,15 +98,6 @@ function notificationText(notification: CircleNotification) {
     default:
       return `${notification.actorName || 'Someone'} sent you a Circle request.`;
   }
-}
-
-function conversationPreview(conversation: ConversationSummary, myId?: string) {
-  const last = conversation.lastMessage;
-  if (!last) return conversation.kind === 'crew' ? 'No messages yet' : 'Say hello';
-  const myName = conversation.members.find((member) => member.id === myId)?.name;
-  const prefix =
-    myName && last.senderName === myName ? 'You: ' : last.senderName ? `${last.senderName}: ` : '';
-  return `${prefix}${last.body}`;
 }
 
 export default function Circle({
@@ -237,10 +216,10 @@ export default function Circle({
 
   const ownStats = useMemo(
     () => [
-      { label: 'min this week', value: me?.weekMinutes ?? 0 },
-      { label: 'day streak', value: me?.streak ?? 0 },
-      { label: 'sessions', value: me?.sessions ?? 0 },
-      { label: 'rounds', value: me?.totalRounds ?? 0 },
+      { label: t('min this week'), value: me?.weekMinutes ?? 0 },
+      { label: t('day streak'), value: me?.streak ?? 0 },
+      { label: t('sessions'), value: me?.sessions ?? 0 },
+      { label: t('rounds'), value: me?.totalRounds ?? 0 },
     ],
     [me],
   );
@@ -250,7 +229,7 @@ export default function Circle({
   const copy = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
-      setMessage({ tone: 'ok', text: `${label} copied.` });
+      setMessage({ tone: 'ok', text: t('{label} copied.', { label }) });
     } catch {
       setMessage({ tone: 'error', text: 'Copying was blocked. Select the code and copy it manually.' });
     }
@@ -262,7 +241,7 @@ export default function Circle({
     const text = `Add me on CORNERWORK. My Circle code is ${me.friendCode}.`;
     if (navigator.share) {
       try {
-        await navigator.share({ title: 'CORNERWORK Circle', text, url });
+        await navigator.share({ title: t('CORNERWORK Circle'), text, url });
         return;
       } catch {
         /* cancelled — fall through to copying */
@@ -298,7 +277,14 @@ export default function Circle({
 
   const blockSelected = async () => {
     if (!selected) return;
-    if (!window.confirm(`Block ${selected.name}? Your direct chat and friendship will be removed, and you will leave any crew you share.`)) return;
+    if (
+      !window.confirm(
+        t('Block {name}? Your direct chat and friendship will be removed, and you will leave any crew you share.', {
+          name: selected.name,
+        }),
+      )
+    )
+      return;
     setBusy(true);
     const result = await social.blockUser(selected.id);
     setBusy(false);
@@ -319,7 +305,7 @@ export default function Circle({
   };
 
   const rotate = async () => {
-    if (!window.confirm('Rotate your code? Every old invite link stops working.')) return;
+    if (!window.confirm(t('Rotate your code? Every old invite link stops working.'))) return;
     setBusy(true);
     const result = await social.rotateCode();
     setBusy(false);
@@ -355,22 +341,22 @@ export default function Circle({
       addedAt: new Date().toISOString(),
     };
     addRival(entry);
-    setMessage({ tone: 'ok', text: `${legacyIncoming.name}'s old snapshot was saved.` });
+    setMessage({ tone: 'ok', text: t("{name}'s old snapshot was saved.", { name: legacyIncoming.name }) });
   };
 
   if (!socialConfigured) {
     return (
       <div className="screen">
         <PageHead
-          eyebrow="Circle"
-          title="Your people."
-          sub="A shared Circle so friend requests arrive on both phones."
+          eyebrow={t('Circle')}
+          title={t('Your people.')}
+          sub={t('A shared Circle so friend requests arrive on both phones.')}
         />
         <section className="card circle-empty">
           <span className="empty-icon">
             <IconUsers size={26} />
           </span>
-          <p className="display">Cloud Circle is not connected.</p>
+          <p className="display">{t('Cloud Circle is not connected.')}</p>
           <p className="small muted">
             This build needs a Supabase project. Add <code>VITE_SUPABASE_URL</code> and{' '}
             <code>VITE_SUPABASE_ANON_KEY</code>, run <code>supabase/social.sql</code> and{' '}
@@ -385,12 +371,12 @@ export default function Circle({
   return (
     <div className="screen">
       <PageHead
-        eyebrow="Circle"
-        title="Your people."
-        sub="Private chats, small crews and shared training. No feed, no discovery, no rankings."
+        eyebrow={t('Circle')}
+        title={t('Your people.')}
+        sub={t('Private chats, small crews and shared training. No feed, no discovery, no rankings.')}
       />
 
-      <div className="seg circle-tabs" role="tablist" aria-label="Circle sections">
+      <div className="seg circle-tabs" role="tablist" aria-label={t('Circle sections')}>
         <button
           type="button"
           role="tab"
@@ -398,7 +384,7 @@ export default function Circle({
           className={`seg-item${tab === 'friends' ? ' is-on' : ''}`}
           onClick={() => onTab('friends')}
         >
-          Friends
+          {t('Friends')}
         </button>
         <button
           type="button"
@@ -407,7 +393,7 @@ export default function Circle({
           className={`seg-item${tab === 'chats' ? ' is-on' : ''}`}
           onClick={() => onTab('chats')}
         >
-          Chats {messageUnread > 0 ? `· ${messageUnread}` : ''}
+          {t('Chats')} {messageUnread > 0 ? `· ${messageUnread}` : ''}
         </button>
         <button
           type="button"
@@ -416,7 +402,7 @@ export default function Circle({
           className={`seg-item${tab === 'crews' ? ' is-on' : ''}`}
           onClick={() => onTab('crews')}
         >
-          Crews {social.crewInvites.length > 0 ? `· ${social.crewInvites.length}` : ''}
+          {t('Crews')} {social.crewInvites.length > 0 ? `· ${social.crewInvites.length}` : ''}
         </button>
       </div>
 
@@ -429,26 +415,33 @@ export default function Circle({
       {social.loading && (
         <section className="card circle-loading" aria-live="polite">
           <span className="camera-spinner" aria-hidden />
-          <p className="small muted">Setting up your Circle card…</p>
+          <p className="small muted">{t('Setting up your Circle card…')}</p>
         </section>
       )}
 
       {social.error && (
         <section className="card circle-error">
-          <span className="eyebrow accent-text">Circle needs attention</span>
+          <span className="eyebrow accent-text">{t('Circle needs attention')}</span>
           <p className="small">{social.error}</p>
+          {social.error.includes('supabase/') && (
+            <ol className="install-steps mt-12">
+              <li>{t('Open the SQL Editor in your Supabase project.')}</li>
+              <li>{t('Run supabase/social.sql, then supabase/chat.sql.')}</li>
+              <li>{t('Reload CORNERWORK and open Circle again.')}</li>
+            </ol>
+          )}
           <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => void social.refresh()}>
-            Try again
+            {t('Try again')}
           </button>
         </section>
       )}
 
       {!social.loading && !me && !social.error && (
         <section className="card circle-error">
-          <span className="eyebrow accent-text">Circle is not ready</span>
-          <p className="small">Refresh to start your Circle card.</p>
+          <span className="eyebrow accent-text">{t('Circle is not ready')}</span>
+          <p className="small">{t('Refresh to start your Circle card.')}</p>
           <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => void social.refresh()}>
-            Try again
+            {t('Try again')}
           </button>
         </section>
       )}
@@ -498,14 +491,14 @@ export default function Circle({
 
       {tab === 'friends' && social.session && (ownerInbox.status === 'unclaimed' || ownerInbox.status === 'ok') && (
         <section className="card owner-review">
-          <SectionHead title="Owner review" />
+          <SectionHead title={t('Owner review')} />
           {ownerInbox.status === 'unclaimed' && (
             <>
               <p className="small muted">
-                Reports stay private. The first device to claim review access sees them; every other account never does.
+                {t("Reports stay private. The first device to claim review access sees them; every other account never does.")}
               </p>
               <button type="button" className="btn btn-ghost btn-sm mt-12" disabled={ownerBusy} onClick={() => void claimOwner()}>
-                Make this device the reviewer
+                {t("Make this device the reviewer")}
               </button>
             </>
           )}
@@ -521,25 +514,22 @@ export default function Circle({
                       <span className="tiny muted block">
                         {report.reason} · {relativeDate(report.createdAt)}
                       </span>
-                      {report.messageId && <span className="tiny muted block">about a specific message</span>}
+                      {report.messageId && <span className="tiny muted block">{t('about a specific message')}</span>}
                       {report.details && <span className="small block">{report.details}</span>}
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="small muted">No open reports.</p>
+              <p className="small muted">{t('No open reports.')}</p>
             ))}
         </section>
       )}
 
       {tab === 'friends' && social.session && (
         <section className="card">
-          <SectionHead title="Your Circle data" />
-          <p className="small muted">
-            Delete your Circle card, chats, voice notes and crew membership from Supabase. Training history on this
-            device stays where it is, and crews with other members are handed to the longest-standing member.
-          </p>
+          <SectionHead title={t('Your Circle data')} />
+          <p className="small muted">{t("Delete your Circle card, chats, voice notes and crew membership from Supabase. Training history on this device stays where it is, and crews with other members are handed to the longest-standing member.")}</p>
           <button
             type="button"
             className="text-link danger-text mt-12"
@@ -548,7 +538,7 @@ export default function Circle({
               setDeleteOpen(true);
             }}
           >
-            Delete my Circle data
+            {t("Delete my Circle data")}
           </button>
         </section>
       )}
@@ -589,12 +579,12 @@ export default function Circle({
       <Modal
         open={Boolean(selected)}
         onClose={() => setSelected(null)}
-        title={selected?.name ?? 'Circle card'}
+        title={selected?.name ?? t('Circle card')}
         footer={
           selected ? (
             <div className="modal-actions friend-modal-actions">
               <button type="button" className="btn btn-ghost" onClick={() => setSelected(null)}>
-                Close
+                {t("Close")}
               </button>
               <button
                 type="button"
@@ -604,10 +594,10 @@ export default function Circle({
                   setSelected(null);
                 }}
               >
-                <IconShield size={14} /> Report
+                <IconShield size={14} /> {t('Report')}
               </button>
               <button type="button" className="btn btn-danger" disabled={busy} onClick={() => void blockSelected()}>
-                <IconTrash size={14} /> Block
+                <IconTrash size={14} /> {t('Block')}
               </button>
             </div>
           ) : null
@@ -625,18 +615,15 @@ export default function Circle({
         )}
       </Modal>
 
-      <Modal open={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete Circle data?">
-        <p className="small">
-          Your Circle card, chats, voice notes and crew membership are removed from Supabase. This cannot be undone.
-          Training history on this device stays.
-        </p>
+      <Modal open={deleteOpen} onClose={() => setDeleteOpen(false)} title={t('Delete Circle data?')}>
+        <p className="small">{t("Your Circle card, chats, voice notes and crew membership are removed from Supabase. This cannot be undone. Training history on this device stays.")}</p>
         <label className="field mt-12">
-          <span>Type DELETE to confirm</span>
-          <input value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} placeholder="DELETE" />
+          <span>{t('Type DELETE to confirm')}</span>
+          <input value={deleteConfirm} onChange={(event) => setDeleteConfirm(event.target.value)} placeholder={t("DELETE")} />
         </label>
         <div className="modal-actions">
           <button type="button" className="btn btn-ghost" onClick={() => setDeleteOpen(false)}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button
             type="button"
@@ -644,22 +631,22 @@ export default function Circle({
             disabled={deleteBusy || deleteConfirm.trim().toUpperCase() !== 'DELETE'}
             onClick={() => void wipeCircle()}
           >
-            {deleteBusy ? 'Deleting…' : 'Delete everything'}
+            {deleteBusy ? t('Deleting…') : t('Delete everything')}
           </button>
         </div>
       </Modal>
 
-      <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Your Circle QR">
+      <Modal open={qrOpen} onClose={() => setQrOpen(false)} title={t('Your Circle QR')}>
         {me?.friendCode ? (
           <div className="qr-card">
             <div className="qr-code-wrap">
               <QRCodeSVG value={circleInviteLink(me.friendCode)} size={214} bgColor="#ffffff" fgColor="#111111" />
             </div>
             <p className="display qr-code-label">{me.friendCode}</p>
-            <p className="small muted">They scan this with CORNERWORK, then send a request. You still choose to accept.</p>
+            <p className="small muted">{t('They scan this with CORNERWORK, then send a request. You still choose to accept.')}</p>
             <div className="circle-actions">
               <button type="button" className="btn btn-primary" onClick={() => void copy(circleInviteLink(me.friendCode!), 'Invite link')}>
-                Copy invite link
+                {t("Copy invite link")}
               </button>
               <button
                 type="button"
@@ -674,7 +661,7 @@ export default function Circle({
             </div>
           </div>
         ) : (
-          <p className="small muted">Your code is still loading.</p>
+          <p className="small muted">{t('Your code is still loading.')}</p>
         )}
       </Modal>
 
@@ -698,7 +685,7 @@ export default function Circle({
             return;
           }
           setCodeInput(code);
-          setMessage({ tone: 'ok', text: `Code ${code} scanned. Tap Send request when ready.` });
+          setMessage({ tone: 'ok', text: t('Code {code} scanned. Tap Send request when ready.', { code }) });
         }}
       />
 
@@ -715,39 +702,39 @@ export default function Circle({
       <Modal
         open={Boolean(reportTarget)}
         onClose={() => setReportTarget(null)}
-        title={`Report ${reportTarget?.name ?? 'person'}`}
+        title={t('Report {name}', { name: reportTarget?.name ?? t('person') })}
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setReportTarget(null)}>
-              Cancel
+              {t('Cancel')}
             </button>
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void report()}>
-              Send report
+              {t('Send report')}
             </button>
           </div>
         }
       >
         <p className="small muted">
-          Reports are private. Blocking is immediate and removes your direct chat with this person.
+          {t("Reports are private. Blocking is immediate and removes your direct chat with this person.")}
         </p>
         <label className="field">
-          <span className="eyebrow">Reason</span>
+          <span className="eyebrow">{t('Reason')}</span>
           <select className="input" value={reportReason} onChange={(event) => setReportReason(event.target.value)}>
-            <option value="harassment">Harassment or threats</option>
-            <option value="spam">Spam</option>
-            <option value="impersonation">Impersonation</option>
-            <option value="inappropriate">Inappropriate content</option>
-            <option value="other">Something else</option>
+            <option value="harassment">{t("Harassment or threats")}</option>
+            <option value="spam">{t("Spam")}</option>
+            <option value="impersonation">{t("Impersonation")}</option>
+            <option value="inappropriate">{t("Inappropriate content")}</option>
+            <option value="other">{t("Something else")}</option>
           </select>
         </label>
         <label className="field">
-          <span className="eyebrow">What happened?</span>
+          <span className="eyebrow">{t('What happened?')}</span>
           <textarea
             className="input"
             rows={3}
             maxLength={1000}
             value={reportDetails}
-            placeholder="Optional, but helpful."
+            placeholder={t('Optional, but helpful.')}
             onChange={(event) => setReportDetails(event.target.value)}
           />
         </label>
@@ -755,13 +742,13 @@ export default function Circle({
 
       {legacyIncoming && (
         <section className="card circle-incoming">
-          <span className="eyebrow accent-text">Old shared card</span>
+          <span className="eyebrow accent-text">{t('Old shared card')}</span>
           <p className="small">
             This link contains a one-way snapshot from {legacyIncoming.name}. It will not receive updates or notify
             either of you.
           </p>
           <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={saveLegacy}>
-            Save the old snapshot
+            {t("Save the old snapshot")}
           </button>
         </section>
       )}
@@ -771,7 +758,7 @@ export default function Circle({
           <button type="button" className="circle-legacy-toggle" onClick={() => setShowLegacy((value) => !value)}>
             <span>
               <span className="mini-title">Older saved cards · {state.rivals.length}</span>
-              <span className="tiny muted block">One-way snapshots from the old Circle</span>
+              <span className="tiny muted block">{t('One-way snapshots from the old Circle')}</span>
             </span>
             <IconArrowRight size={16} />
           </button>
@@ -783,7 +770,10 @@ export default function Circle({
                   <span className="list-main">
                     <span className="mini-title">{rival.name}</span>
                     <span className="tiny muted block">
-                      From {relativeDate(rival.snapshot.at)} · {rival.snapshot.weekMinutes} min that week
+                      {t('From {date} · {minutes} min that week', {
+                        date: relativeDate(rival.snapshot.at),
+                        minutes: rival.snapshot.weekMinutes,
+                      })}
                     </span>
                   </span>
                   <button type="button" className="text-link" onClick={() => removeLegacy(rival)}>
@@ -817,16 +807,16 @@ function PresenceCard({
   const mine = presence.find((entry) => entry.userId === me.id);
   return (
     <section className="card presence-card">
-      <SectionHead title="At the gym" />
+      <SectionHead title={t('At the gym')} />
       <p className="small muted">
-        Opt in only when you want company. Accepted friends see this for the next 15–240 minutes; it clears itself.
+        {t('Opt in only when you want company. Accepted friends see this for the next 15–240 minutes; it clears itself.')}
       </p>
       {mine ? (
         <div className="presence-now">
           <span className="presence-dot" aria-hidden />
           <span>
             You are visible at <strong>{mine.gym}</strong> until{' '}
-            {new Date(mine.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.
+            {new Date(mine.until).toLocaleTimeString(localeFor(), { hour: 'numeric', minute: '2-digit' })}.
           </span>
           <button type="button" className="text-link danger-text" disabled={busy} onClick={onCheckOut}>
             Turn off
@@ -836,7 +826,7 @@ function PresenceCard({
         <div className="chip-wrap presence-actions">
           {[60, 90, 120].map((minutes) => (
             <button key={minutes} type="button" className="chip" disabled={busy} onClick={() => onCheckIn(minutes)}>
-              I&apos;m in for {minutes} min
+              {t('I&apos;m in for {minutes} min', { minutes })}
             </button>
           ))}
         </div>
@@ -856,7 +846,7 @@ function PresenceCard({
                     <span className="tiny muted block">{entry.gym}</span>
                   </span>
                   <span className="tiny muted">
-                    until {new Date(entry.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    until {new Date(entry.until).toLocaleTimeString(localeFor(), { hour: 'numeric', minute: '2-digit' })}
                   </span>
                 </div>
               );
@@ -931,7 +921,7 @@ function FriendsTab({
           <div className="circle-person">
             <Avatar name={me.name} avatar={me.avatar} size={62} />
             <div>
-              <span className="eyebrow">Your Circle card</span>
+              <span className="eyebrow">{t('Your Circle card')}</span>
               <p className="display circle-name">{me.name}</p>
               <p className="tiny muted">
                 {[me.stance, me.weightClass, me.gym].filter(Boolean).join(' · ') ||
@@ -939,7 +929,7 @@ function FriendsTab({
               </p>
             </div>
           </div>
-          <span className="level-badge">LVL {me.level}</span>
+          <span className="level-badge">{t('LVL')} {me.level}</span>
         </div>
 
         <div className="my-card-stats circle-stats-4">
@@ -953,35 +943,32 @@ function FriendsTab({
 
         <div className="circle-actions">
           <button type="button" className="btn btn-primary" onClick={onShareInvite}>
-            <IconArrowRight size={15} /> Share invite
+            <IconArrowRight size={15} /> {t('Share invite')}
           </button>
           <button type="button" className="btn btn-ghost" onClick={onOpenQr}>
             <IconQr size={15} /> QR
           </button>
           <button type="button" className="btn btn-ghost" onClick={onCopyCode}>
-            Copy code
+            {t('Copy code')}
           </button>
         </div>
         <div className="circle-code-line">
-          <span className="eyebrow">Your code</span>
+          <span className="eyebrow">{t('Your code')}</span>
           <strong className="circle-code display">{me.friendCode}</strong>
           <span className="tiny muted">
-            Anyone with this code can ask to join. You still choose whether to accept.
+            {t("Anyone with this code can ask to join. You still choose whether to accept.")}
           </span>
           <button type="button" className="text-link circle-code-rotate" onClick={onRotate}>
-            Rotate code
+            {t('Rotate code')}
           </button>
         </div>
       </section>
 
       <section className="card">
-        <SectionHead title="Add a friend" />
-        <p className="small muted">
-          Ask for their six-character code, scan their QR, or open the invite link they send. One request, then you both
-          see the same cards.
-        </p>
+        <SectionHead title={t('Add a friend')} />
+        <p className="small muted">{t("Ask for their six-character code, scan their QR, or open the invite link they send. One request, then you both see the same cards.")}</p>
         <label className="field">
-          <span className="eyebrow">Friend code or invite link</span>
+          <span className="eyebrow">{t('Friend code or invite link')}</span>
           <input
             className="input circle-code-input"
             value={codeInput}
@@ -989,7 +976,7 @@ function FriendsTab({
             autoCapitalize="characters"
             autoCorrect="off"
             spellCheck={false}
-            placeholder="e.g. 7KQ4M2"
+            placeholder={t('e.g. 7KQ4M2')}
             onChange={(event) => {
               setCodeInput(event.target.value);
               setMessage(null);
@@ -1011,14 +998,16 @@ function FriendsTab({
             onClick={() => void sendRequest()}
             disabled={!codeInput.trim() || busystate}
           >
-            <IconPlus size={15} /> Send request
+            <IconPlus size={15} /> {t("Send request")}
           </button>
           <button type="button" className="btn btn-ghost" onClick={onOpenScanner}>
-            <IconQr size={15} /> Scan QR
+            <IconQr size={15} /> {t('Scan QR')}
           </button>
           {social.outgoing.length > 0 && (
             <span className="tiny muted">
-              Waiting on {social.outgoing.map((request) => request.profile.name).join(', ')}
+              {t('Waiting on {names}', {
+                names: social.outgoing.map((request) => request.profile.name).join(', '),
+              })}
             </span>
           )}
         </div>
@@ -1027,13 +1016,13 @@ function FriendsTab({
             <button type="button" className="text-link circle-alert-link" onClick={onEnableAlerts}>
               <IconBell size={14} />{' '}
               {alerts.permission === 'unsupported'
-                ? 'In-app alerts only'
+                ? t('In-app alerts only')
                 : alerts.permission === 'granted'
-                  ? 'Finish phone alerts'
-                  : 'Turn on phone alerts'}
+                  ? t('Finish phone alerts')
+                  : t('Turn on phone alerts')}
             </button>
             {alerts.permission === 'granted' && !alerts.subscribed && (
-              <p className="tiny muted">On iPhone, add CORNERWORK to your Home Screen first, then try again.</p>
+              <p className="tiny muted">{t('On iPhone, add CORNERWORK to your Home Screen first, then try again.')}</p>
             )}
           </>
         )}
@@ -1041,8 +1030,8 @@ function FriendsTab({
 
       {social.incoming.length > 0 && (
         <section className="card">
-          <SectionHead title={`Requests · ${social.incoming.length}`} />
-          <p className="small muted">Someone wants to see your progress. Accept only people you know.</p>
+          <SectionHead title={`${t('Requests')} · ${social.incoming.length}`} />
+          <p className="small muted">{t('Someone wants to see your progress. Accept only people you know.')}</p>
           <div className="circle-requests">
             {social.incoming.map((request) => (
               <div className="circle-request" key={request.friendshipId}>
@@ -1079,8 +1068,8 @@ function FriendsTab({
 
       <section>
         <SectionHead
-          title={`Your circle${social.friends.length ? ` · ${social.friends.length}` : ''}`}
-          action={social.friends.length ? 'Chats' : undefined}
+          title={`${t('Your Circle')}${social.friends.length ? ` · ${social.friends.length}` : ''}`}
+          action={social.friends.length ? t('Chats') : undefined}
           onAction={onOpenChats}
         />
         {social.friends.length ? (
@@ -1090,7 +1079,7 @@ function FriendsTab({
                 <button
                   type="button"
                   className="friend-card-main"
-                  aria-label={`Open ${friend.name}'s profile and stats`}
+                  aria-label={t('Open {name} profile and stats', { name: friend.name })}
                   onClick={() => onSelectFriend(friend)}
                 >
                   <span className="friend-card-top">
@@ -1098,40 +1087,40 @@ function FriendsTab({
                     <span className="list-main">
                       <span className="mini-title">{friend.name}</span>
                       <span className="tiny muted block">
-                        {friend.statsShared === false ? friend.gym || 'No gym listed' : subtitle(friend)}
+                        {friend.statsShared === false ? friend.gym || t('No gym listed') : subtitle(friend)}
                       </span>
                     </span>
                     <IconArrowRight size={16} />
                   </span>
                   {friend.statsShared === false ? (
-                    <p className="tiny muted friend-card-empty">No training totals shared yet.</p>
+                    <p className="tiny muted friend-card-empty">{t('No training totals shared yet.')}</p>
                   ) : (
                     <>
                       <span className="friend-stats">
                         <span>
                           <span className="display">{friend.weekMinutes}</span>
-                          <span className="tiny muted">min this week</span>
+                          <span className="tiny muted">{t('min this week')}</span>
                         </span>
                         <span>
                           <span className="display">{friend.streak}</span>
-                          <span className="tiny muted">day streak</span>
+                          <span className="tiny muted">{t('day streak')}</span>
                         </span>
                         <span>
                           <span className="display">{friend.sessions}</span>
-                          <span className="tiny muted">sessions</span>
+                          <span className="tiny muted">{t('sessions')}</span>
                         </span>
                       </span>
                       <Heat minutes={friend.last30} />
                     </>
                   )}
-                  <span className="friend-updated">Updated {relativeDate(friend.updatedAt)}</span>
+                  <span className="friend-updated">{t('Updated {date}', { date: relativeDate(friend.updatedAt) })}</span>
                 </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm friend-chat-btn"
                   onClick={() => onOpenChat(friend.id)}
                 >
-                  <IconSend size={14} /> Message
+                  <IconSend size={14} /> {t('Message')}
                 </button>
               </div>
             ))}
@@ -1141,18 +1130,15 @@ function FriendsTab({
             <span className="empty-icon">
               <IconGlove size={26} />
             </span>
-            <p className="display">Your corner is quiet.</p>
-            <p className="small muted">
-              Share your code with a training partner. When they ask to join, you will get a request here — not a one-way
-              snapshot.
-            </p>
+            <p className="display">{t("Your corner is quiet.")}</p>
+            <p className="small muted">{t("Share your code with a training partner. When they ask to join, you will get a request here — not a one-way snapshot.")}</p>
           </section>
         )}
       </section>
 
       {social.notifications.some((notification) => notification.type === 'friend_request' || notification.type === 'friend_accepted') && (
         <section className="card">
-          <SectionHead title="Recent Circle activity" />
+          <SectionHead title={t("Recent Circle activity")} />
           <div className="circle-activity">
             {social.notifications
               .filter((notification) => notification.type === 'friend_request' || notification.type === 'friend_accepted')
@@ -1171,33 +1157,33 @@ function FriendsTab({
       )}
 
       <section className="card">
-        <SectionHead title="How your Circle works" />
+        <SectionHead title={t("How your Circle works")} />
         <ul className="circle-points">
           <li>
-            <IconCheck size={15} /> Friends must accept before cards are visible.
+            <IconCheck size={15} /> {t('Friends must accept before cards are visible.')}
           </li>
           <li>
-            <IconUsers size={15} /> Chats are only between accepted friends; crews are invite-only.
+            <IconUsers size={15} /> {t('Chats are only between accepted friends; crews are invite-only.')}
           </li>
           <li>
-            <IconBell size={15} /> Phone alerts can arrive when the app is closed; in-app badges work everywhere.
+            <IconBell size={15} /> {t('Phone alerts can arrive when the app is closed; in-app badges work everywhere.')}
           </li>
           <li>
-            <IconCheck size={15} /> No feed, no rankings, no public profile.
+            <IconCheck size={15} /> {t('No feed, no rankings, no public profile.')}
           </li>
         </ul>
-        <p className="tiny muted">Still on a one-way card from the old Circle? Add your friend&apos;s code above for live updates.</p>
+        <p className="tiny muted">{t("Still on a one-way card from the old Circle? Add your friend's code above for live updates.")}</p>
       </section>
 
       {legacyIncoming && (
         <section className="card circle-incoming">
-          <span className="eyebrow accent-text">Old shared card</span>
+          <span className="eyebrow accent-text">{t('Old shared card')}</span>
           <p className="small">
             This link contains a one-way snapshot from {legacyIncoming.name}. It will not receive updates or notify
             either of you.
           </p>
           <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={saveLegacy}>
-            Save the old snapshot
+            {t("Save the old snapshot")}
           </button>
         </section>
       )}
@@ -1207,7 +1193,7 @@ function FriendsTab({
           <button type="button" className="circle-legacy-toggle" onClick={() => setShowLegacy((value) => !value)}>
             <span>
               <span className="mini-title">Older saved cards · {rivals.length}</span>
-              <span className="tiny muted block">One-way snapshots from the old Circle</span>
+              <span className="tiny muted block">{t('One-way snapshots from the old Circle')}</span>
             </span>
             <IconArrowRight size={16} />
           </button>
@@ -1219,7 +1205,10 @@ function FriendsTab({
                   <span className="list-main">
                     <span className="mini-title">{rival.name}</span>
                     <span className="tiny muted block">
-                      From {relativeDate(rival.snapshot.at)} · {rival.snapshot.weekMinutes} min that week
+                      {t('From {date} · {minutes} min that week', {
+                        date: relativeDate(rival.snapshot.at),
+                        minutes: rival.snapshot.weekMinutes,
+                      })}
                     </span>
                   </span>
                   <button type="button" className="text-link" onClick={() => removeLegacy(rival)}>
@@ -1231,331 +1220,6 @@ function FriendsTab({
           )}
         </section>
       )}
-    </>
-  );
-}
-
-function ChatsTab({
-  conversations,
-  myId,
-  loading,
-  chatError,
-  onOpen,
-  friends,
-  onMessageFriend,
-  onOpenCrews,
-}: {
-  conversations: ConversationSummary[];
-  myId?: string;
-  loading: boolean;
-  chatError: string;
-  onOpen: (id: string) => void;
-  friends: CircleProfile[];
-  onMessageFriend: (peerId: string) => void;
-  onOpenCrews: () => void;
-}) {
-  const social = useSocial();
-  const { state } = useStore();
-  const pinnedChats = state.pinnedChats ?? [];
-  const [muteBusyId, setMuteBusyId] = useState('');
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<MessageSearchHit[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState('');
-
-  const ordered = useMemo(() => {
-    if (!pinnedChats.length) return conversations;
-    const rank = (chatId: string) => {
-      const index = pinnedChats.indexOf(chatId);
-      return index === -1 ? Number.MAX_SAFE_INTEGER : index;
-    };
-    return [...conversations].sort((a, b) => rank(a.id) - rank(b.id));
-  }, [conversations, pinnedChats]);
-
-  const toggleMute = async (conversation: ConversationSummary) => {
-    if (muteBusyId) return;
-    setMuteBusyId(conversation.id);
-    await social.setConversationMuted(conversation.id, !conversation.muted);
-    setMuteBusyId('');
-  };
-
-
-  useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setResults([]);
-      setSearching(false);
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      setSearching(true);
-      void social
-        .searchMessages(trimmed)
-        .then((hits) => {
-          if (cancelled) return;
-          setResults(hits);
-          setSearchError('');
-        })
-        .catch((error) => {
-          if (cancelled) return;
-          setResults([]);
-          setSearchError(
-            error instanceof Error
-              ? `${error.message} Run supabase/circle-next.sql if message search is not installed yet.`
-              : 'Search is unavailable.',
-          );
-        })
-        .finally(() => {
-          if (!cancelled) setSearching(false);
-        });
-    }, 350);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
-
-  return (
-    <>
-      <section className="card">
-        <SectionHead title="Private chats" />
-        <p className="small muted">
-          One conversation per accepted friend. No one else can open it, and nothing is posted publicly.
-        </p>
-        <label className="field chat-search">
-          <span>Search messages</span>
-          <input
-            className="input"
-            value={query}
-            maxLength={60}
-            placeholder="Search your private chats"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
-        {searchError && <p className="form-error">{searchError}</p>}
-        {query.trim().length >= 2 && (
-          <div className="chat-search-results">
-            {searching && <p className="tiny muted">Searching…</p>}
-            {!searching && results.length === 0 && !searchError && (
-              <p className="tiny muted">No messages match that.</p>
-            )}
-            {results.map((hit) => (
-              <button
-                type="button"
-                className="conversation-row"
-                key={hit.id}
-                onClick={() => {
-                  sessionStorage.setItem('cw.jump', hit.id);
-                  onOpen(hit.conversationId);
-                }}
-              >
-                <span className="list-main">
-                  <span className="mini-title">{hit.senderName}</span>
-                                      <span className="tiny muted block conversation-preview">
-                      <HighlightedText text={hit.body} query={query} />
-                    </span>
-                </span>
-                <span className="tiny muted conversation-time">{relativeDate(hit.createdAt)}</span>
-              </button>
-            ))}
-          </div>
-        )}
-        {chatError && <p className="form-error mt-12">{chatError}</p>}
-        {loading ? (
-          <div className="circle-loading"><span className="camera-spinner" aria-hidden /></div>
-        ) : conversations.length === 0 ? (
-          <div className="circle-empty compact">
-            <span className="empty-icon"><IconSend size={22} /></span>
-            <p className="display">No chats yet.</p>
-            <p className="small muted">Accept a friend, then open their card and tap Message.</p>
-          </div>
-        ) : (
-          <div className="conversation-list">
-            {ordered.map((conversation) => {
-              const peer =
-                conversation.members.find((member) => member.id !== myId) ?? conversation.members[0];
-              const online = conversation.members.some(
-                (member) => member.id !== myId && member.status === 'active' && social.isOnline(member.id),
-              );
-              const lastSeen = online ? '' : lastSeenLabel(peer?.lastReadAt);
-              const isPinned = pinnedChats.includes(conversation.id);
-              return (
-                <div className="conversation-row-wrap" key={conversation.id}>
-                  <div
-                    className="conversation-row"
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => onOpen(conversation.id)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        onOpen(conversation.id);
-                      }
-                    }}
-                  >
-                    <span className="conversation-avatar">
-                      {peer?.avatar ? <img src={peer.avatar} alt="" /> : initials(conversation.title) || '?'}
-                      {online && (
-                        <span className="online-dot is-on conversation-online" role="img" aria-label="Online" />
-                      )}
-                    </span>
-                    <span className="list-main">
-                      <span className="conversation-title-row">
-                        <span className="mini-title">{conversation.title}</span>
-                        {isPinned && (
-                          <span className="conversation-markers" title="Pinned">
-                            <IconPin size={12} />
-                          </span>
-                        )}
-                        {conversation.muted && (
-                          <span className="conversation-markers is-muted" title="Muted">
-                            <IconBell size={12} />
-                          </span>
-                        )}
-                        {conversation.unread > 0 && (
-                          <span className="notify-dot conversation-dot">
-                            {conversation.unread > 9 ? '9+' : conversation.unread}
-                          </span>
-                        )}
-                      </span>
-                      <span className="tiny muted block conversation-preview">
-                        {conversationPreview(conversation, myId)}
-                      </span>
-                      {lastSeen && <span className="tiny muted block">{lastSeen}</span>}
-                    </span>
-                    <span className="tiny muted conversation-time">{relativeDate(conversation.updatedAt)}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="icon-btn conversation-mute"
-                    aria-label={
-                      conversation.muted
-                        ? `Turn alerts back on for ${conversation.title}`
-                        : `Mute ${conversation.title}`
-                    }
-                    aria-pressed={conversation.muted}
-                    title={conversation.muted ? 'Alerts muted' : 'Mute alerts'}
-                    disabled={muteBusyId === conversation.id}
-                    onClick={() => void toggleMute(conversation)}
-                  >
-                    <IconBell size={16} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {friends.length > 0 && (
-        <section className="card">
-          <SectionHead title="Start a chat" action="Crews" onAction={onOpenCrews} />
-          <div className="chat-friend-chips">
-            {friends.map((friend) => (
-              <button type="button" className="chat-friend-chip" key={friend.id} onClick={() => onMessageFriend(friend.id)}>
-                <Avatar name={friend.name} avatar={friend.avatar} size={30} />
-                <span>{friend.name}</span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-    </>
-  );
-}
-
-function CrewsTab({
-  crews,
-  invites,
-  loading,
-  chatError,
-  friends,
-  onCreate,
-  onOpen,
-  onAccept,
-  onDecline,
-}: {
-  crews: ConversationSummary[];
-  invites: CrewInvite[];
-  loading: boolean;
-  chatError: string;
-  friends: CircleProfile[];
-  onCreate: () => void;
-  onOpen: (id: string) => void;
-  onAccept: (id: string) => Promise<void>;
-  onDecline: (id: string) => Promise<void>;
-}) {
-  return (
-    <>
-      {invites.length > 0 && (
-        <section className="card">
-          <SectionHead title={`Crew invites · ${invites.length}`} />
-          <div className="crew-invite-list">
-            {invites.map((invite) => (
-              <div className="crew-invite-row" key={invite.conversationId}>
-                <span className="empty-icon"><IconUsers size={20} /></span>
-                <span className="list-main">
-                  <span className="mini-title">{invite.crewName}</span>
-                  <span className="tiny muted block">
-                    {invite.invitedBy} · {invite.role === 'coach' ? 'coach invite' : 'member invite'}
-                  </span>
-                </span>
-                <span className="crew-invite-actions">
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => void onAccept(invite.conversationId)}>
-                    Join
-                  </button>
-                  <button type="button" className="text-link" onClick={() => void onDecline(invite.conversationId)}>
-                    Decline
-                  </button>
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className="card">
-        <SectionHead title="Small crews" action="New crew" onAction={onCreate} />
-        <p className="small muted">
-          A crew is 2–8 accepted friends with one group chat. Invite your gym people, plan together, keep it private.
-        </p>
-        {chatError && <p className="form-error mt-12">{chatError}</p>}
-        {loading ? (
-          <div className="circle-loading"><span className="camera-spinner" aria-hidden /></div>
-        ) : crews.length === 0 ? (
-          <div className="circle-empty compact">
-            <span className="empty-icon"><IconUsers size={22} /></span>
-            <p className="display">No crews yet.</p>
-            <p className="small muted">Start one with the people you actually train with.</p>
-            <button type="button" className="btn btn-primary btn-sm mt-12" onClick={onCreate} disabled={friends.length === 0}>
-              <IconPlus size={14} /> Create crew
-            </button>
-          </div>
-        ) : (
-          <div className="crew-card-list">
-            {crews.map((crew) => (
-              <button type="button" className="crew-card" key={crew.id} onClick={() => onOpen(crew.id)}>
-                <span className="crew-card-icon"><IconUsers size={21} /></span>
-                <span className="list-main">
-                  <span className="mini-title">{crew.title}</span>
-                  <span className="tiny muted block">
-                    {crew.members.filter((member) => member.status === 'active').length} members
-                    {crew.crew?.gym ? ` · ${crew.crew.gym}` : ''}
-                  </span>
-                  <span className="tiny muted block conversation-preview">{conversationPreview(crew)}</span>
-                </span>
-                {crew.unread > 0 ? (
-                  <span className="notify-dot">{crew.unread > 9 ? '9+' : crew.unread}</span>
-                ) : (
-                  <IconArrowRight size={16} />
-                )}
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
     </>
   );
 }
@@ -1577,11 +1241,11 @@ function FriendDetail({
   const rows =
     statsShared && me && me.statsShared !== false
       ? [
-          { label: 'Minutes this week', mine: `${me.weekMinutes}`, theirs: `${friend.weekMinutes}` },
-          { label: 'Days this week', mine: `${me.weekDays}`, theirs: `${friend.weekDays}` },
-          { label: 'Day streak', mine: `${me.streak}`, theirs: `${friend.streak}` },
-          { label: 'Sessions', mine: `${me.sessions}`, theirs: `${friend.sessions}` },
-          { label: 'Level', mine: `${me.level}`, theirs: `${friend.level}` },
+          { label: t('Minutes this week'), mine: `${me.weekMinutes}`, theirs: `${friend.weekMinutes}` },
+          { label: t('Days this week'), mine: `${me.weekDays}`, theirs: `${friend.weekDays}` },
+          { label: t('Day streak'), mine: `${me.streak}`, theirs: `${friend.streak}` },
+          { label: t('Sessions'), mine: `${me.sessions}`, theirs: `${friend.sessions}` },
+          { label: t('Level'), mine: `${me.level}`, theirs: `${friend.level}` },
         ]
       : [];
 
@@ -1593,14 +1257,18 @@ function FriendDetail({
           <p className="display circle-name">{friend.name}</p>
           {detailLine && <p className="tiny muted">{detailLine}</p>}
           <p className="tiny muted">
-            {[friend.gym, friend.location].filter(Boolean).join(' · ') || 'No gym listed'}
+            {[friend.gym, friend.location].filter(Boolean).join(' · ') || t('No gym listed')}
           </p>
         </div>
-        {statsShared && <span className="level-badge">LVL {friend.level}</span>}
+        {statsShared && (
+          <span className="level-badge">
+            {t('LVL')} {friend.level}
+          </span>
+        )}
       </div>
       {friend.tagline && <p className="footwork-cue">“{friend.tagline}”</p>}
       <button type="button" className="btn btn-primary friend-message-btn" onClick={onMessage}>
-        <IconSend size={15} /> Message {firstName}
+        <IconSend size={15} /> {t('Message {name}', { name: firstName })}
       </button>
 
       {statsShared ? (
@@ -1608,19 +1276,21 @@ function FriendDetail({
           <div className="friend-detail-stats">
             <div>
               <span className="display">{friend.weekMinutes}</span>
-              <span className="tiny muted">min this week</span>
+              <span className="tiny muted">{t('min this week')}</span>
             </div>
             <div>
               <span className="display">{friend.weekDays}</span>
-              <span className="tiny muted">{friend.weekDays === 1 ? 'day this week' : 'days this week'}</span>
+              <span className="tiny muted">
+                {friend.weekDays === 1 ? t('day this week') : t('days this week')}
+              </span>
             </div>
             <div>
               <span className="display">{friend.streak}</span>
-              <span className="tiny muted">day streak</span>
+              <span className="tiny muted">{t('day streak')}</span>
             </div>
             <div>
               <span className="display">{friend.sessions}</span>
-              <span className="tiny muted">sessions</span>
+              <span className="tiny muted">{t('sessions')}</span>
             </div>
           </div>
 
@@ -1629,7 +1299,7 @@ function FriendDetail({
               <span className="eyebrow">You vs {firstName}</span>
               <div className="compare-row compare-head" aria-hidden>
                 <span />
-                <span>You</span>
+                <span>{t("You")}</span>
                 <span>{firstName}</span>
               </div>
               {rows.map((row) => (
@@ -1645,11 +1315,11 @@ function FriendDetail({
           <div className="friend-detail-totals">
             <span>
               <span className="display">{friend.totalMinutes}</span>
-              <span className="tiny muted">total minutes</span>
+              <span className="tiny muted">{t('total minutes')}</span>
             </span>
             <span>
               <span className="display">{friend.totalRounds}</span>
-              <span className="tiny muted">total rounds</span>
+              <span className="tiny muted">{t("total rounds")}</span>
             </span>
             <span>
               <span className="display">{friend.xp}</span>
@@ -1657,24 +1327,28 @@ function FriendDetail({
             </span>
             <span>
               <span className="display">{friend.longestStreak}</span>
-              <span className="tiny muted">best streak</span>
+              <span className="tiny muted">{t('best streak')}</span>
             </span>
           </div>
 
-          <span className="eyebrow">Last 30 days</span>
+          <span className="eyebrow">{t("Last 30 days")}</span>
           <Heat minutes={friend.last30} />
           {friend.sessions === 0 && (
-            <p className="small muted">No sessions shared yet — their totals appear here after their next workout.</p>
+            <p className="small muted">{t("No sessions shared yet — their totals appear here after their next workout.")}</p>
           )}
           <p className="tiny muted">
-            Updated {relativeDate(friend.updatedAt)}. Only these shared totals are visible — their sessions, notes and
-            camera data stay on their device.
+            {t(
+              'Updated {date}. Only these shared totals are visible — their sessions, notes and camera data stay on their device.',
+              { date: relativeDate(friend.updatedAt) },
+            )}
           </p>
         </>
       ) : (
         <p className="friend-detail-empty small muted">
-          No training totals shared yet. {firstName} has not published a synced training summary, so nothing here is
-          guessed or filled in with zeroes.
+          {t(
+            'No training totals shared yet. {name} has not published a synced training summary, so nothing here is guessed or filled in with zeroes.',
+            { name: firstName },
+          )}
         </p>
       )}
     </div>
@@ -1751,7 +1425,7 @@ function QrScannerModal({
         };
         void tick();
       } catch (scanError) {
-        setError(scanError instanceof Error ? scanError.message : 'Camera access was not available.');
+        setError(scanError instanceof Error ? scanError.message : t('Camera access was not available.'));
       }
     };
     void start();
@@ -1762,7 +1436,7 @@ function QrScannerModal({
   }, [open, supported]);
 
   return (
-    <Modal open={open} onClose={onClose} title="Scan a Circle QR">
+    <Modal open={open} onClose={onClose} title={t("Scan a Circle QR")}>
       {!supported ? (
         <p className="small muted">
           This browser cannot scan QR codes. Paste your friend&apos;s code or invite link in the Add a friend field.
@@ -1770,10 +1444,10 @@ function QrScannerModal({
       ) : (
         <>
           <div className="qr-scanner">
-            <video ref={videoRef} muted playsInline aria-label="Camera preview" />
+            <video ref={videoRef} muted playsInline aria-label={t("Camera preview")} />
             <span className="qr-scanner-frame" aria-hidden />
           </div>
-          <p className="small muted">Point the camera at a CORNERWORK invite. You still choose to send a request.</p>
+          <p className="small muted">{t("Point the camera at a CORNERWORK invite. You still choose to send a request.")}</p>
           {error && <p className="form-error">{error}</p>}
         </>
       )}
@@ -1826,32 +1500,32 @@ function CreateCrewModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="New crew"
+      title={t("New crew")}
       footer={
         <div className="modal-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose}>
-            Cancel
+            {t('Cancel')}
           </button>
           <button type="button" className="btn btn-primary" disabled={busy || !name.trim() || selectedIds.length === 0} onClick={() => void create()}>
-            Create crew
+            {t('Create crew')}
           </button>
         </div>
       }
     >
       <label className="field">
-        <span className="eyebrow">Crew name</span>
-        <input className="input" maxLength={40} value={name} placeholder="e.g. Tuesday sparring" onChange={(event) => setName(event.target.value)} />
+        <span className="eyebrow">{t("Crew name")}</span>
+        <input className="input" maxLength={40} value={name} placeholder={t("e.g. Tuesday sparring")} onChange={(event) => setName(event.target.value)} />
       </label>
       <label className="field">
-        <span className="eyebrow">Gym (optional)</span>
-        <input className="input" maxLength={60} value={gym} placeholder="e.g. Northside Boxing" onChange={(event) => setGym(event.target.value)} />
+        <span className="eyebrow">{t("Gym (optional)")}</span>
+        <input className="input" maxLength={60} value={gym} placeholder={t("e.g. Northside Boxing")} onChange={(event) => setGym(event.target.value)} />
       </label>
       <label className="field">
-        <span className="eyebrow">What is this crew for? (optional)</span>
-        <input className="input" maxLength={200} value={description} placeholder="e.g. Tuesday and Thursday rounds" onChange={(event) => setDescription(event.target.value)} />
+        <span className="eyebrow">{t("What is this crew for? (optional)")}</span>
+        <input className="input" maxLength={200} value={description} placeholder={t("e.g. Tuesday and Thursday rounds")} onChange={(event) => setDescription(event.target.value)} />
       </label>
-      <p className="eyebrow">Invite friends</p>
-      <p className="tiny muted">They must accept before they see the crew chat. Up to 8 people including you.</p>
+      <p className="eyebrow">{t("Invite friends")}</p>
+      <p className="tiny muted">{t("They must accept before they see the crew chat. Up to 8 people including you.")}</p>
       <div className="crew-candidates">
         {friends.map((friend) => {
           const checked = selectedIds.includes(friend.id);
@@ -1876,7 +1550,7 @@ function CreateCrewModal({
           );
         })}
       </div>
-      {friends.length === 0 && <p className="small muted">Add an accepted friend first.</p>}
+      {friends.length === 0 && <p className="small muted">{t("Add an accepted friend first.")}</p>}
       {error && <p className="form-error">{error}</p>}
     </Modal>
   );
@@ -1887,7 +1561,7 @@ function LegacyCards({ rivals, onRemove }: { rivals: Rival[]; onRemove: (rival: 
     <section className="card">
       <SectionHead title={`Older saved cards · ${rivals.length}`} />
       <p className="small muted">
-        These are the old one-way snapshots. They stay on this device and cannot send a request or receive updates.
+        {t("These are the old one-way snapshots. They stay on this device and cannot send a request or receive updates.")}
       </p>
       <div className="rival-list">
         {rivals.map((rival) => (
@@ -1896,7 +1570,10 @@ function LegacyCards({ rivals, onRemove }: { rivals: Rival[]; onRemove: (rival: 
             <span className="list-main">
               <span className="mini-title">{rival.name}</span>
               <span className="tiny muted block">
-                From {relativeDate(rival.snapshot.at)} · {rival.snapshot.weekMinutes} min that week
+                {t('From {date} · {minutes} min that week', {
+                        date: relativeDate(rival.snapshot.at),
+                        minutes: rival.snapshot.weekMinutes,
+                      })}
               </span>
             </span>
             <button type="button" className="text-link" onClick={() => onRemove(rival)}>

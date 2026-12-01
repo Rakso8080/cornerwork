@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
+import { t } from '../lib/i18n.ts';
 import { QRCodeSVG } from 'qrcode.react';
-import type { CustomBlock, CustomWorkout } from '../types';
-import { useStore } from '../lib/store';
-import { launch } from '../lib/start';
+import type { CustomBlock, CustomWorkout } from '../types.ts';
+import { useStore } from '../lib/store.tsx';
+import { launch } from '../lib/start.ts';
 import {
   MAX_BLOCKS,
   MAX_BLOCK_SEC,
@@ -17,10 +18,10 @@ import {
   customWorkoutTemplates,
   customWorkoutType,
   workoutSeconds,
-} from '../lib/custom';
-import { workoutLink, decodeWorkout } from '../lib/share';
-import { Modal, PageHead, SectionHead } from '../components/ui';
-import { IconArrowRight, IconGlove, IconPlay, IconPlus, IconQr, IconSparkle, IconTimer, IconTrash } from '../components/Icons';
+} from '../lib/custom.ts';
+import { workoutLink, decodeWorkout } from '../lib/share.ts';
+import { Modal, PageHead, SectionHead } from '../components/ui.tsx';
+import { IconArrowRight, IconGlove, IconPlay, IconPlus, IconQr, IconSparkle, IconTimer, IconTrash } from '../components/Icons.tsx';
 
 function duration(workout: CustomWorkout) {
   const total = workoutSeconds(workout);
@@ -85,7 +86,7 @@ export default function CustomWorkouts({
 
   const addBlock = (afterIndex?: number) => {
     if (!draft || draft.blocks.length >= MAX_BLOCKS) return;
-    const block = blankBlock('Exercise', 120, 3, 30);
+    const block = blankBlock(t('Exercise'), 120, 3, 30);
     if (afterIndex === undefined) {
       patch({ blocks: [...draft.blocks, block] });
       return;
@@ -99,7 +100,7 @@ export default function CustomWorkouts({
     if (!draft) return;
     const workout: CustomWorkout = {
       ...draft,
-      name: draft.name.trim() || 'Custom workout',
+      name: draft.name.trim() || t('Custom workout'),
     };
     saveCustomWorkout(workout);
     setDraft(workout);
@@ -114,7 +115,7 @@ export default function CustomWorkouts({
       await navigator.clipboard.writeText(workoutLink(draft));
       setShared(true);
     } catch {
-      setShareError('Copying was blocked. Select the link and copy it manually.');
+      setShareError(t('Copying was blocked. Select the link and copy it manually.'));
     }
   };
 
@@ -136,34 +137,34 @@ export default function CustomWorkouts({
     return (
       <div className="screen">
         <PageHead
-          eyebrow="Builder"
-          title={state.customWorkouts.some((w) => w.id === draft.id) ? 'Edit workout.' : 'New workout.'}
-          sub="Your blocks, your clock. Add reps for strength work, or leave them blank for timed rounds."
+          eyebrow={t('Builder')}
+          title={state.customWorkouts.some((w) => w.id === draft.id) ? t('Edit workout.') : t('New workout.')}
+          sub={t('Your blocks, your clock. Add reps for strength work, or leave them blank for timed rounds.')}
           onBack={() => setDraft(null)}
         />
 
         {incoming && !saved && (
-          <p className="notice">Workout received. Save it to add it to My Workouts.</p>
+          <p className="notice">{t('Workout received. Save it to add it to My Workouts.')}</p>
         )}
 
         <section className="card">
           <label className="field">
-            <span className="eyebrow">Name</span>
+            <span className="eyebrow">{t('Name')}</span>
             <input
               className="input"
               value={draft.name}
               maxLength={40}
-              placeholder="e.g. Saturday bag work"
+              placeholder={t('e.g. Saturday bag work')}
               onChange={(e) => patch({ name: e.target.value })}
             />
           </label>
           <label className="field">
-            <span className="eyebrow">Note to yourself (optional)</span>
+            <span className="eyebrow">{t('Note to yourself (optional)')}</span>
             <input
               className="input"
               value={draft.note}
               maxLength={120}
-              placeholder="Keep the jab long. Last round is all body."
+              placeholder={t('Keep the jab long. Last round is all body.')}
               onChange={(e) => patch({ note: e.target.value })}
             />
           </label>
@@ -176,7 +177,7 @@ export default function CustomWorkouts({
         </section>
 
         <section>
-          <SectionHead title="Exercises" />
+          <SectionHead title={t('Exercises')} />
           <div className="stack">
             {draft.blocks.map((block, index) => (
               <div key={block.id} className="builder-block card">
@@ -199,12 +200,12 @@ export default function CustomWorkouts({
                   </button>
                 </div>
                 <div className="builder-control-block">
-                  <span className="eyebrow">Work per round</span>
+                  <span className="eyebrow">{t('Work per round')}</span>
                   <div className="builder-seconds">
                     <button
                       type="button"
                       className="stepper-btn"
-                      aria-label="Decrease work time by 15 seconds"
+                      aria-label={t('Decrease work time by 15 seconds')}
                       onClick={() => patchBlock(block.id, { seconds: Math.max(MIN_BLOCK_SEC, block.seconds - 15) })}
                     >
                       −15
@@ -213,7 +214,7 @@ export default function CustomWorkouts({
                     <button
                       type="button"
                       className="stepper-btn"
-                      aria-label="Increase work time by 15 seconds"
+                      aria-label={t('Increase work time by 15 seconds')}
                       onClick={() => patchBlock(block.id, { seconds: Math.min(MAX_BLOCK_SEC, block.seconds + 15) })}
                     >
                       +15
@@ -234,12 +235,12 @@ export default function CustomWorkouts({
                 </div>
 
                 <div className="builder-control-block">
-                  <span className="eyebrow">Rounds</span>
+                  <span className="eyebrow">{t('Rounds')}</span>
                   <div className="builder-seconds">
                     <button
                       type="button"
                       className="stepper-btn"
-                      aria-label="Remove one round"
+                      aria-label={t('Remove one round')}
                       onClick={() =>
                         patchBlock(block.id, {
                           rounds: Math.max(MIN_ROUNDS, blockRounds(block) - 1),
@@ -252,7 +253,7 @@ export default function CustomWorkouts({
                     <button
                       type="button"
                       className="stepper-btn"
-                      aria-label="Add one round"
+                      aria-label={t('Add one round')}
                       onClick={() =>
                         patchBlock(block.id, {
                           rounds: Math.min(MAX_ROUNDS, blockRounds(block) + 1),
@@ -277,12 +278,12 @@ export default function CustomWorkouts({
                 </div>
 
                 <div className="builder-control-block">
-                  <span className="eyebrow">Reps per set</span>
+                  <span className="eyebrow">{t('Reps per set')}</span>
                   <input
                     className="input builder-reps"
                     value={block.reps ?? ''}
                     maxLength={16}
-                    placeholder="Timed — no reps"
+                    placeholder={t('Timed — no reps')}
                     aria-label={`Reps per set for ${block.label || 'block'}`}
                     onChange={(event) => patchBlock(block.id, { reps: event.target.value || undefined })}
                     onBlur={(event) => patchBlock(block.id, { reps: event.target.value.trim() || undefined })}
@@ -307,12 +308,12 @@ export default function CustomWorkouts({
                 </div>
 
                 <div className="builder-control-block">
-                  <span className="eyebrow">Rest after each round</span>
+                  <span className="eyebrow">{t('Rest after each round')}</span>
                   <div className="builder-seconds">
                     <button
                       type="button"
                       className="stepper-btn"
-                      aria-label="Decrease rest by 15 seconds"
+                      aria-label={t('Decrease rest by 15 seconds')}
                       onClick={() => patchBlock(block.id, { restSec: Math.max(0, blockRest(block) - 15) })}
                     >
                       −15
@@ -321,7 +322,7 @@ export default function CustomWorkouts({
                     <button
                       type="button"
                       className="stepper-btn"
-                      aria-label="Increase rest by 15 seconds"
+                      aria-label={t('Increase rest by 15 seconds')}
                       onClick={() => patchBlock(block.id, { restSec: Math.min(MAX_BLOCK_SEC, blockRest(block) + 15) })}
                     >
                       +15
@@ -350,18 +351,18 @@ export default function CustomWorkouts({
                     disabled={index === draft.blocks.length - 1}
                     onClick={() => move(index, 1)}
                   >
-                    Move down
+                    {t('Move down')}
                   </button>
                   <button type="button" className="text-link" onClick={() => addBlock(index)}>
-                    Insert after
+                    {t('Insert after')}
                   </button>
                 </div>
               </div>
             ))}
             {!draft.blocks.length && (
               <div className="empty">
-                <p className="display">No blocks yet.</p>
-                <p className="small muted">Add an exercise, set its rounds, work time, reps and rest, then add the next one.</p>
+                <p className="display">{t('No blocks yet.')}</p>
+                <p className="small muted">{t('Add an exercise, set its rounds, work time, reps and rest, then add the next one.')}</p>
               </div>
             )}
           </div>
@@ -376,8 +377,8 @@ export default function CustomWorkouts({
         </section>
 
         <section className="card">
-          <SectionHead title="Quick fill" />
-          <p className="tiny muted">Add a set of blocks in one tap, then adjust the times.</p>
+          <SectionHead title={t('Quick fill')} />
+          <p className="tiny muted">{t('Add a set of blocks in one tap, then adjust the times.')}</p>
           <div className="chip-wrap mt-12">
             <button
               type="button"
@@ -422,10 +423,9 @@ export default function CustomWorkouts({
 
         <div className="builder-actions">
           <button type="button" className="btn btn-primary btn-lg" onClick={() => save(true)} disabled={!draft.blocks.length}>
-            <IconPlay size={16} /> Save & start
-          </button>
+            <IconPlay size={16} />{t("Save & start")}</button>
           <button type="button" className="btn btn-ghost" onClick={() => save(false)} disabled={!draft.blocks.length}>
-            {saved ? 'Saved' : 'Save only'}
+            {saved ? t('Saved') : t('Save only')}
           </button>
           <button
             type="button"
@@ -441,19 +441,16 @@ export default function CustomWorkouts({
           </button>
         </div>
 
-        <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share this workout">
-          <p className="small muted">
-            Anyone with this link or QR can open the workout and save it into My Workouts. It does not need a Circle
-            account.
-          </p>
+        <Modal open={shareOpen} onClose={() => setShareOpen(false)} title={t('Share this workout')}>
+          <p className="small muted">{t("Anyone with this link or QR can open the workout and save it into My Workouts. It does not need a Circle account.")}</p>
           <div className="qr-card mt-12">
             <div className="qr-code-wrap">
               <QRCodeSVG value={shareLink} size={214} bgColor="#ffffff" fgColor="#111111" />
             </div>
-            <p className="display qr-code-label">{draft.name || 'Custom workout'}</p>
+            <p className="display qr-code-label">{draft.name || t('Custom workout')}</p>
             <div className="circle-actions">
               <button type="button" className="btn btn-primary" onClick={() => void copyShareLink()}>
-                {shared ? 'Link copied' : 'Copy workout link'}
+                {shared ? 'Link copied' : t('Copy workout link')}
               </button>
             </div>
             {shareError && <p className="form-error">{shareError}</p>}
@@ -472,7 +469,7 @@ export default function CustomWorkouts({
               setDraft(null);
             }}
           >
-            {confirmDelete ? 'Tap again to delete this workout' : 'Delete workout'}
+            {confirmDelete ? t('Tap again to delete this workout') : t('Delete workout')}
           </button>
         ) : null}
       </div>
@@ -482,19 +479,18 @@ export default function CustomWorkouts({
   return (
     <div className="screen">
       <PageHead
-        eyebrow="My workouts"
-        title="Built by you."
-        sub="Save the sessions you actually repeat. They run on the same clock, with your names and your times."
+        eyebrow={t('My workouts')}
+        title={t('Built by you.')}
+        sub={t('Save the sessions you actually repeat. They run on the same clock, with your names and your times.')}
         onBack={back}
       />
 
       <div className="builder-actions">
         <button type="button" className="btn btn-primary btn-lg" onClick={() => setDraft(blankWorkout())}>
-          <IconPlus size={16} /> New workout
+          <IconPlus size={16} /> {t('New workout')}
         </button>
         <button type="button" className="btn btn-ghost" onClick={() => navigate('import')}>
-          <IconSparkle size={15} /> Paste a workout
-        </button>
+          <IconSparkle size={15} />{t("Paste a workout")}</button>
       </div>
 
       {state.customWorkouts.length > 0 ? (
@@ -562,16 +558,13 @@ export default function CustomWorkouts({
           <span className="empty-icon">
             <IconTimer size={26} />
           </span>
-          <p className="display">Build your first session.</p>
-          <p className="small muted">
-            Add each exercise once with its rounds, work time, reps and rest. The timer expands the whole session for
-            you. Name it, save it, and it stays here.
-          </p>
+          <p className="display">{t('Build your first session.')}</p>
+          <p className="small muted">{t("Add each exercise once with its rounds, work time, reps and rest. The timer expands the whole session for you. Name it, save it, and it stays here.")}</p>
         </section>
       )}
 
       <section>
-        <SectionHead title="Start from a template" />
+        <SectionHead title={t('Start from a template')} />
         <div className="stack">
           {customWorkoutTemplates().map((t) => (
             <button key={t.id} type="button" className="list-card" onClick={() => applyTemplate(t.id)}>
@@ -589,7 +582,7 @@ export default function CustomWorkouts({
       </section>
 
       <p className="tiny muted center">
-        Custom workouts are stored in this browser with the rest of your training data. Export them from Profile.
+        {t("Custom workouts are stored in this browser with the rest of your training data. Export them from Profile.")}
       </p>
     </div>
   );

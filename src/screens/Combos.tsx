@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react';
-import { COMBINATIONS, FOCUS_TAGS, PUNCHES, describeNotation, randomCombination, type Combination, type Focus } from '../data/combinations';
-import type { Level } from '../types';
-import { useStore } from '../lib/store';
-import { makeBoxingPlan, makeComboPlan } from '../lib/build';
-import { launch } from '../lib/start';
-import { Chip, Modal, PageHead, SectionHead, Segmented } from '../components/ui';
-import { IconArrowRight, IconBook, IconPlay, IconShuffle } from '../components/Icons';
+import { COMBINATIONS, FOCUS_TAGS, PUNCHES, describeNotation, randomCombination, type Combination, type Focus } from '../data/combinations.ts';
+import type { Level } from '../types.ts';
+import { useStore } from '../lib/store.tsx';
+import { makeBoxingPlan, makeComboPlan } from '../lib/build.ts';
+import { launch } from '../lib/start.ts';
+import { Chip, Modal, PageHead, SectionHead, Segmented } from '../components/ui.tsx';
+import { IconArrowRight, IconBook, IconPlay, IconShuffle } from '../components/Icons.tsx';
+import { t, tr } from '../lib/i18n.ts';
 
 const LEVELS: Level[] = ['Beginner', 'Intermediate', 'Advanced'];
 
@@ -30,9 +31,9 @@ export default function Combos({ navigate, back }: { navigate: (path: string) =>
   return (
     <div className="screen">
       <PageHead
-        eyebrow="Combination trainer"
-        title="Throw in numbers."
-        sub="1 jab · 2 cross · 3 lead hook · 4 rear hook · 5 lead uppercut · 6 rear uppercut."
+        eyebrow={t('Combination trainer')}
+        title={t('Throw in numbers.')}
+        sub={t('1 jab · 2 cross · 3 lead hook · 4 rear hook · 5 lead uppercut · 6 rear uppercut.')}
         onBack={back}
       />
 
@@ -41,15 +42,17 @@ export default function Combos({ navigate, back }: { navigate: (path: string) =>
           <IconBook size={20} />
         </span>
         <span className="list-main">
-          <span className="mini-title">New to the numbers?</span>
-          <span className="tiny muted block">1–6, how to read a combination, and the defence names — two minutes.</span>
+          <span className="mini-title">{t('New to the numbers?')}</span>
+          <span className="tiny muted block">
+            {t('1–6, how to read a combination, and the defence names — two minutes.')}
+          </span>
         </span>
         <IconArrowRight size={18} />
       </button>
 
       <div className="card">
         <div className="row-between">
-          <span className="eyebrow">Level</span>
+          <span className="eyebrow">{t("Level")}</span>
           <span className="tiny muted">{filtered.length} combinations</span>
         </div>
         <div className="mt-12">
@@ -58,35 +61,35 @@ export default function Combos({ navigate, back }: { navigate: (path: string) =>
         <div className="chip-wrap mt-16">
           {FOCUS_TAGS.map((f) => (
             <Chip key={f} active={focus === f} onClick={() => setFocus(focus === f ? null : f)}>
-              {f}
+              {tr(f)}
             </Chip>
           ))}
         </div>
       </div>
 
       <section className="combo-hero">
-        <span className="eyebrow accent-text">Random combination</span>
+        <span className="eyebrow accent-text">{t('Random combination')}</span>
         <p className="combo-notation display">{combo.notation.replace(/-/g, '–')}</p>
         <p className="combo-names">{describeNotation(combo.notation)}</p>
         <p className="small muted combo-desc">{combo.instructions}</p>
         <div className="chip-wrap">
-          <span className="chip chip-static">{combo.level}</span>
+          <span className="chip chip-static">{tr(combo.level)}</span>
           {combo.focus.map((f) => (
             <span key={f} className="chip chip-static">
-              {f}
+              {tr(f)}
             </span>
           ))}
         </div>
         <div className="combo-actions">
           <button type="button" className="btn btn-primary" onClick={() => launch(makeComboPlan(combo, level, 3), navigate)}>
-            <IconPlay size={15} /> Drill these rounds
+            <IconPlay size={15} /> {t('Drill these rounds')}
           </button>
           <button type="button" className="btn btn-ghost" onClick={shuffle}>
-            <IconShuffle size={16} /> New
+            <IconShuffle size={16} /> {t('New')}
           </button>
         </div>
         <button type="button" className="text-link" onClick={() => setOpen(combo)}>
-          How to throw it →
+          {t("How to throw it →")}
         </button>
       </section>
 
@@ -99,29 +102,31 @@ export default function Combos({ navigate, back }: { navigate: (path: string) =>
           restSec: 45,
           level,
           focus,
-          title: 'Random combination rounds',
+          title: t('Random combination rounds'),
           type: 'combinations',
-          summary: 'Three rounds of generated combinations with defence and movement cues.',
+          summary: t('Three rounds of generated combinations with defence and movement cues.'),
         }), navigate)}
       >
         <span className="train-icon">
           <IconShuffle size={20} />
         </span>
         <span className="list-main">
-          <span className="mini-title">Generate a combination round</span>
-          <span className="tiny muted block">Three rounds of fresh cues — never the same session twice.</span>
+          <span className="mini-title">{t('Generate a combination round')}</span>
+          <span className="tiny muted block">
+            {t('Three rounds of fresh cues — never the same session twice.')}
+          </span>
         </span>
         <IconArrowRight size={18} />
       </button>
 
       <section className="card">
-        <SectionHead title="The numbers" />
+        <SectionHead title={t('The numbers')} />
         <div className="notation-grid">
           {Object.entries(PUNCHES).map(([num, p]) => (
             <div key={num} className="notation-item">
               <span className="notation-num display">{num}</span>
               <span>
-                <span className="mini-title">{p.name}</span>
+                <span className="mini-title">{tr(p.name)}</span>
                 <span className="tiny muted block">{p.hand} hand</span>
               </span>
             </div>
@@ -131,8 +136,8 @@ export default function Combos({ navigate, back }: { navigate: (path: string) =>
 
       <section>
         <SectionHead
-          title="Library"
-          action="Random round"
+          title={t('Library')}
+          action={t('Random round')}
           onAction={() =>
             launch(makeBoxingPlan({
               rounds: 3,
@@ -140,9 +145,9 @@ export default function Combos({ navigate, back }: { navigate: (path: string) =>
               restSec: 45,
               level,
               focus,
-              title: 'Combination rounds',
+              title: t('Combination rounds'),
               type: 'combinations',
-              summary: 'Generated combinations with defensive exits.',
+              summary: t('Generated combinations with defensive exits.'),
             }), navigate)
           }
         />
@@ -153,10 +158,10 @@ export default function Combos({ navigate, back }: { navigate: (path: string) =>
               <span className="list-main">
                 <span className="tiny muted block">{describeNotation(c.notation)}</span>
                 <span className="chip-wrap mt-6">
-                  <span className="chip chip-static">{c.level}</span>
+                  <span className="chip chip-static">{tr(c.level)}</span>
                   {c.focus.slice(0, 2).map((f) => (
                     <span key={f} className="chip chip-static">
-                      {f}
+                      {tr(f)}
                     </span>
                   ))}
                 </span>
@@ -164,7 +169,7 @@ export default function Combos({ navigate, back }: { navigate: (path: string) =>
               <IconArrowRight size={16} />
             </button>
           ))}
-          {!filtered.length && <p className="muted small">No combinations at this filter yet. Widen the focus.</p>}
+          {!filtered.length && <p className="muted small">{t('No combinations at this filter yet. Widen the focus.')}</p>}
         </div>
       </section>
 
@@ -191,25 +196,22 @@ export default function Combos({ navigate, back }: { navigate: (path: string) =>
           <div className="stack">
             <p className="small muted">{describeNotation(open.notation)}</p>
             <div>
-              <span className="eyebrow">How</span>
+              <span className="eyebrow">{t('How')}</span>
               <p className="small">{open.instructions}</p>
             </div>
             <div>
-              <span className="eyebrow">Movement</span>
+              <span className="eyebrow">{t('Movement')}</span>
               <p className="small">{open.movement}</p>
             </div>
             <div className="chip-wrap">
-              <span className="chip chip-static">{open.level}</span>
+              <span className="chip chip-static">{tr(open.level)}</span>
               {open.focus.map((f) => (
                 <span key={f} className="chip chip-static">
-                  {f}
+                  {tr(f)}
                 </span>
               ))}
             </div>
-            <p className="disclaimer">
-              Throw every punch with the hand coming straight back to the guard. If the combination falls apart at speed,
-              slow it down until it is clean.
-            </p>
+            <p className="disclaimer">{t("Throw every punch with the hand coming straight back to the guard. If the combination falls apart at speed, slow it down until it is clean.")}</p>
           </div>
         )}
       </Modal>

@@ -1,17 +1,20 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import App from './App';
-import { StoreProvider } from './lib/store';
-import { SocialProvider } from './lib/social';
+import App from './App.tsx';
+import ErrorBoundary from './components/ErrorBoundary.tsx';
+import { StoreProvider } from './lib/store.tsx';
+import { SocialProvider } from './lib/social.tsx';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <StoreProvider>
-      <SocialProvider>
-        <App />
-      </SocialProvider>
-    </StoreProvider>
+    <ErrorBoundary>
+      <StoreProvider>
+        <SocialProvider>
+          <App />
+        </SocialProvider>
+      </StoreProvider>
+    </ErrorBoundary>
   </StrictMode>,
 );
 

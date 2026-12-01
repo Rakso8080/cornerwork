@@ -1,4 +1,7 @@
-type Settings = { sound: boolean; voice: boolean; volume: number; haptics?: boolean };
+import type { Lang } from '../types.ts';
+import { speechLang } from './i18n.ts';
+
+type Settings = { sound: boolean; voice: boolean; volume: number; haptics?: boolean; language?: Lang };
 
 type AudioSessionLike = { type?: string };
 
@@ -60,7 +63,7 @@ class CoachAudio {
   /** Plays a bell regardless of the saved sound preference, for the sound check. */
   audition() {
     this.unlock();
-    this.strike(0.5, 0);
+    this.bellStrike(0.5, 0);
   }
 
   private ensure(): AudioContext | null {
@@ -94,17 +97,85 @@ class CoachAudio {
     osc.stop(start + duration + 0.05);
   }
 
-  /** Professional-sounding ring: two struck partials with a short attack. */
-  private strike(level = 0.5, delay = 0) {
-    this.tone(1046, 0.45, 'sine', level, delay);
-    this.tone(1568, 0.3, 'sine', level * 0.45, delay);
-    this.tone(784, 0.6, 'sine', level * 0.35, delay);
+  /**
+   * A struck gym bell: a hard metal transient followed by inharmonic, slowly
+   * decaying partials. A boxing bell is not a chime — it clangs and rings out,
+   * so the partials sit at bell ratios (1, 2.04, 2.76, 4.07, 5.43, 8.1) rather
+   * than in a musical chord.
+   */
+  private bellStrike(level = 0.5, delay = 0, ring = 1) {
+    this.playbackSession();
+    const ctx = this.ensure();
+    if (!ctx) return;
+    if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+    const start = ctx.currentTime + delay;
+    const volume = this.settings.volume;
+
+    // The strike: a filtered noise click. Without it a bell sounds like a synth.
+    const strikeLen = 0.028;
+    const buffer = ctx.createBuffer(1, Math.max(1, Math.ceil(ctx.sampleRate * strikeLen)), ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i += 1) {
+      const fade = 1 - i / data.length;
+      data[i] = (Math.random() * 2 - 1) * fade * fade * fade;
+    }
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.setValueAtTime(2600, start);
+    band.Q.setValueAtTime(0.9, start);
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(Math.max(0.0002, level * 0.3 * volume), start);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, start + strikeLen);
+    noise.connect(band).connect(noiseGain).connect(ctx.destination);
+    noise.start(start);
+
+    const base = 1180;
+    const partials: Array<[ratio: number, amp: number, decay: number]> = [
+      [1, 1, 2.1],
+      [2.04, 0.6, 1.7],
+      [2.76, 0.46, 1.25],
+      [4.07, 0.32, 0.85],
+      [5.43, 0.22, 0.55],
+      [8.1, 0.13, 0.32],
+    ];
+    for (const [ratio, amp, decay] of partials) {
+      const freq = base * ratio;
+      if (freq > ctx.sampleRate / 2 - 400) continue;
+      const duration = decay * ring;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, level * amp * volume * 0.5), start + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + duration + 0.05);
+    }
+
+    // A slightly detuned twin of the fundamental makes the ring beat, the way
+    // a real bell does while it settles.
+    const twin = ctx.createOscillator();
+    const twinGain = ctx.createGain();
+    twin.type = 'sine';
+    twin.frequency.setValueAtTime(base * 1.004, start);
+    twinGain.gain.setValueAtTime(0.0001, start);
+    twinGain.gain.exponentialRampToValueAtTime(Math.max(0.0002, level * 0.16 * volume), start + 0.006);
+    twinGain.gain.exponentialRampToValueAtTime(0.0001, start + 1.9 * ring);
+    twin.connect(twinGain).connect(ctx.destination);
+    twin.start(start);
+    twin.stop(start + 1.9 * ring + 0.05);
   }
 
+  /** Time in the gym: the bell rings three times. */
   bell() {
     if (!this.settings.sound) return;
-    this.strike(0.5, 0);
-    this.strike(0.42, 0.22);
+    this.bellStrike(0.52, 0);
+    this.bellStrike(0.48, 0.34);
+    this.bellStrike(0.44, 0.68);
   }
 
   roundStart() {
@@ -114,7 +185,7 @@ class CoachAudio {
 
   rest() {
     if (!this.settings.sound) return;
-    this.strike(0.36, 0);
+    this.bellStrike(0.4, 0, 0.85);
   }
 
   warning() {
@@ -154,8 +225,7 @@ class CoachAudio {
   /** One clear bell the moment the round actually starts. */
   startBell() {
     if (!this.settings.sound) return;
-    this.strike(0.62, 0);
-    this.tone(2093, 0.18, 'sine', 0.12, 0.02);
+    this.bellStrike(0.62, 0);
   }
 
   /** End-of-session fanfare with a little confetti shimmer. */
@@ -167,7 +237,7 @@ class CoachAudio {
       this.tone(freq, 0.3, 'triangle', 0.26, at);
       this.tone(freq * 2, 0.2, 'sine', 0.08, at + 0.015);
     });
-    this.strike(0.4, 0.44);
+    this.bellStrike(0.4, 0.44);
     [1568, 2093, 2637].forEach((freq, index) => {
       this.tone(freq, 0.45, 'sine', 0.055, 0.48 + index * 0.06);
     });
@@ -179,6 +249,8 @@ class CoachAudio {
     try {
       if (interrupt) window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
+      // The coach should be pronounced in the language the app is set to.
+      utterance.lang = speechLang(this.settings.language ?? 'en');
       utterance.rate = 1.02;
       utterance.pitch = 1;
       utterance.volume = Math.min(1, this.settings.volume + 0.15);

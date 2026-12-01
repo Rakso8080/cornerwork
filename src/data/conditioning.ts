@@ -1,4 +1,4 @@
-import type { Equipment, Level } from '../types';
+import type { Equipment, Level } from '../types.ts';
 
 export interface ConditioningExercise {
   name: string;

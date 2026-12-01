@@ -1,4 +1,4 @@
-import type { Cue, Level } from '../types';
+import type { Cue, Level } from '../types.ts';
 
 export interface PunchInfo {
   name: string;

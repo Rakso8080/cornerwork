@@ -1,4 +1,4 @@
-import type { Level } from '../types';
+import type { Level } from '../types.ts';
 
 /**
  * Footwork is taught as a small number of repeatable shapes, not as a list of

@@ -1,3 +1,4 @@
+import { localeFor, t } from '../lib/i18n.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import type {
@@ -9,15 +10,15 @@ import type {
   CustomWorkout,
   PlanTally,
   WeeklyPact,
-} from '../types';
-import { useSocial } from '../lib/social';
-import { useStore } from '../lib/store';
-import { launch } from '../lib/start';
-import { dayKey, uid } from '../lib/format';
-import { customPlan, customWorkoutType, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom';
-import { Chip, Modal, PageHead, SectionHead } from '../components/ui';
-import { downloadEventIcs } from '../lib/ics';
-import { IconArrowRight, IconCheck, IconPlay, IconPlus, IconQr, IconShield, IconTrash, IconUsers } from '../components/Icons';
+} from '../types.ts';
+import { useSocial } from '../lib/social.tsx';
+import { useStore } from '../lib/store.tsx';
+import { launch } from '../lib/start.ts';
+import { dayKey, uid } from '../lib/format.ts';
+import { customPlan, customWorkoutType, workoutFromPayload, workoutSeconds, workoutSharePayload } from '../lib/custom.ts';
+import { Chip, Modal, PageHead, SectionHead } from '../components/ui.tsx';
+import { downloadEventIcs } from '../lib/ics.ts';
+import { IconArrowRight, IconCheck, IconPlay, IconPlus, IconQr, IconShield, IconTrash, IconUsers } from '../components/Icons.tsx';
 
 function initials(name: string) {
   return name
@@ -31,7 +32,7 @@ function initials(name: string) {
 function eventWhen(value: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return date.toLocaleString(localeFor(), { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 function tomorrowEvening() {
@@ -95,7 +96,7 @@ export default function Crew({
   const [tallyBusy, setTallyBusy] = useState(false);
   const [poll, setPoll] = useState<CrewPoll | null>(null);
   const [pollOpen, setPollOpen] = useState(false);
-  const [pollQuestion, setPollQuestion] = useState('When can you train?');
+  const [pollQuestion, setPollQuestion] = useState(t('When can you train?'));
   const [pollTimes, setPollTimes] = useState<string[]>(['', '', '']);
   const [pollBusy, setPollBusy] = useState(false);
   const [pollError, setPollError] = useState('');
@@ -105,7 +106,7 @@ export default function Crew({
   const [editLocation, setEditLocation] = useState('');
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState('');
-  const [planDay, setPlanDay] = useState('Mon');
+  const [planDay, setPlanDay] = useState(t('Mon'));
   const [photoEventId, setPhotoEventId] = useState('');
   const photoRef = useRef<HTMLInputElement>(null);
 
@@ -114,14 +115,14 @@ export default function Crew({
     try {
       const next = await social.loadConversation(id);
       if (!next) {
-        setError('This crew is not available.');
+        setError(t('This crew is not available.'));
         setData(null);
       } else {
         setData(next);
         setError('');
       }
     } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : 'The crew could not be loaded.');
+      setError(loadError instanceof Error ? loadError.message : t('The crew could not be loaded.'));
     } finally {
       if (showLoading) setLoading(false);
     }
@@ -155,11 +156,11 @@ export default function Crew({
       .filter(Boolean)
       .slice(0, 3)
       .map((value) => ({
-        label: new Date(value).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' }),
+        label: new Date(value).toLocaleString(localeFor(), { weekday: 'short', hour: 'numeric', minute: '2-digit' }),
         startsAt: new Date(value).toISOString(),
       }));
     if (options.length < 2) {
-      setPollError('Add at least two times.');
+      setPollError(t('Add at least two times.'));
       return;
     }
     setPollBusy(true);
@@ -197,7 +198,7 @@ export default function Crew({
     if (!editEvent || editBusy) return;
     const startsAt = new Date(editStart);
     if (!editTitle.trim() || Number.isNaN(startsAt.getTime())) {
-      setEditError('Add a title and choose a time.');
+      setEditError(t('Add a title and choose a time.'));
       return;
     }
     setEditBusy(true);
@@ -213,7 +214,12 @@ export default function Crew({
   };
 
   const cancelEvent = async (event: CrewEvent) => {
-    if (!window.confirm(`Cancel ${event.title}? Reminders stop and the session leaves the board.`)) return;
+    if (
+      !window.confirm(
+        t('Cancel {title}? Reminders stop and the session leaves the board.', { title: event.title }),
+      )
+    )
+      return;
     const result = await social.cancelCrewEvent(event.id);
     setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
     if (result.ok) await loadEvents();
@@ -229,7 +235,7 @@ export default function Crew({
     }
     const target = events.find((event) => event.id === photoEventId);
     const result = await social.setEventCheckin(photoEventId, target?.myCheck !== false, '', upload.path);
-    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.ok ? 'Photo added to your check-in.' : result.message });
+    setMessage({ tone: result.ok ? 'ok' : 'error', text: result.ok ? t('Photo added to your check-in.') : result.message });
     setPhotoEventId('');
     if (result.ok) await loadEvents();
   };
@@ -237,7 +243,7 @@ export default function Crew({
   const viewPhoto = async (path: string) => {
     const result = await social.sessionPhotoUrl(path);
     if (result.url) window.open(result.url, '_blank', 'noopener');
-    else setMessage({ tone: 'error', text: result.error ?? 'That photo could not be opened.' });
+    else setMessage({ tone: 'error', text: result.error ?? t('That photo could not be opened.') });
   };
 
   const replyToCheckin = async (eventId: string, userId: string) => {
@@ -286,7 +292,7 @@ export default function Crew({
     const previous = await social.loadPreviousCrewPlan(id);
     if (!previous) {
       setPlanBusy(false);
-      setPlanError('There is no earlier week to copy yet.');
+      setPlanError(t('There is no earlier week to copy yet.'));
       return;
     }
     const result = await social.setCrewPlan(id, previous.title, previous.payload);
@@ -296,7 +302,7 @@ export default function Crew({
       return;
     }
     setPlanOpen(false);
-    setMessage({ tone: 'ok', text: `Copied “${previous.title}” to this week.` });
+    setMessage({ tone: 'ok', text: t('Copied “{title}” to this week.', { title: previous.title }) });
     await loadPlanRecap();
   };
 
@@ -421,7 +427,7 @@ export default function Crew({
   };
 
   const revokeQr = async () => {
-    if (!window.confirm('Revoke this crew QR? Anyone who already has it will no longer be able to join.')) return;
+    if (!window.confirm(t('Revoke this crew QR? Anyone who already has it will no longer be able to join.'))) return;
     setQrBusy(true);
     const result = await social.revokeCrewCode(id);
     setQrBusy(false);
@@ -431,7 +437,7 @@ export default function Crew({
     }
     setQrCode('');
     setQrExpiresAt('');
-    setQrError('This QR was revoked. Generate a new one when you are ready to invite someone.');
+    setQrError(t('This QR was revoked. Generate a new one when you are ready to invite someone.'));
     setMessage({ tone: 'ok', text: result.message });
   };
 
@@ -442,7 +448,7 @@ export default function Crew({
     setPlanError('');
     const others = planDays.filter((entry) => entry.day !== planDay);
     const days = [...others, { day: planDay, workout: workoutSharePayload(workout) }];
-    const result = await social.setCrewPlan(id, plan?.title ?? 'Crew week', {
+    const result = await social.setCrewPlan(id, plan?.title ?? t('Crew week'), {
       workout: workoutSharePayload(workout),
       days,
       summary: `${days.length} day${days.length === 1 ? '' : 's'} planned`,
@@ -458,7 +464,7 @@ export default function Crew({
   };
 
   const clearPlan = async () => {
-    if (!window.confirm('Clear this week\'s plan for the crew?')) return;
+    if (!window.confirm(t("Clear this week's plan for the crew?"))) return;
     setPlanBusy(true);
     const result = await social.clearCrewPlan(id);
     setPlanBusy(false);
@@ -469,20 +475,20 @@ export default function Crew({
   const usePlan = (start: boolean) => {
     if (!planWorkout) return;
     saveCustomWorkout(planWorkout);
-    setMessage({ tone: 'ok', text: 'Plan saved to My Workouts.' });
+    setMessage({ tone: 'ok', text: t('Plan saved to My Workouts.') });
     if (start) launch(customPlan(planWorkout, customWorkoutType(planWorkout)), navigate);
   };
 
   const useDayPlan = (workout: CustomWorkout, start: boolean) => {
     saveCustomWorkout(workout);
-    setMessage({ tone: 'ok', text: 'Plan saved to My Workouts.' });
+    setMessage({ tone: 'ok', text: t('Plan saved to My Workouts.') });
     if (start) launch(customPlan(workout, customWorkoutType(workout)), navigate);
   };
 
   const addEvent = async () => {
     const startsAt = new Date(eventStart);
     if (!eventTitle.trim() || Number.isNaN(startsAt.getTime())) {
-      setEventError('Add a title and choose a time.');
+      setEventError(t('Add a title and choose a time.'));
       return;
     }
     setEventBusy(true);
@@ -519,7 +525,12 @@ export default function Crew({
   };
 
   const leave = async () => {
-    if (!window.confirm(isOwner ? 'Leave and hand the crew to another member?' : 'Leave this crew?')) return;
+    if (
+      !window.confirm(
+        isOwner ? t('Leave and hand the crew to another member?') : t('Leave this crew?'),
+      )
+    )
+      return;
     const ok = await act(social.leaveCrew(id));
     if (ok) navigate('circle/crews');
   };
@@ -527,7 +538,7 @@ export default function Crew({
   if (loading) {
     return (
       <div className="screen">
-        <PageHead eyebrow="Crew" title="Loading crew…" onBack={back} />
+        <PageHead eyebrow={t('Crew')} title={t('Loading crew…')} onBack={back} />
         <section className="card circle-loading">
           <span className="camera-spinner" aria-hidden />
         </section>
@@ -538,11 +549,11 @@ export default function Crew({
   if (!data) {
     return (
       <div className="screen">
-        <PageHead eyebrow="Crew" title="Crew unavailable" onBack={back} />
+        <PageHead eyebrow={t('Crew')} title={t('Crew unavailable')} onBack={back} />
         <section className="card circle-error">
           <p className="small">{error || 'You are not a member of this crew.'}</p>
           <button type="button" className="btn btn-ghost btn-sm mt-12" onClick={() => navigate('circle/crews')}>
-            Back to Circle
+            {t("Back to Circle")}
           </button>
         </section>
       </div>
@@ -554,22 +565,22 @@ export default function Crew({
   return (
     <div className="screen">
       <PageHead
-        eyebrow="Crew"
+        eyebrow={t("Crew")}
         title={data.conversation.title}
-        sub={[crew?.description, crew?.gym].filter(Boolean).join(' · ') || 'A private group inside your Circle.'}
+        sub={[crew?.description, crew?.gym].filter(Boolean).join(' · ') || t('A private group inside your Circle.')}
         onBack={back}
       />
 
       {data.conversation.myStatus === 'invited' ? (
         <section className="card crew-invite-card">
-          <span className="eyebrow accent-text">{data.conversation.myRole === 'coach' ? 'Coach invite' : 'Crew invite'}</span>
-          <p className="display">Join {data.conversation.title}?</p>
+          <span className="eyebrow accent-text">{data.conversation.myRole === 'coach' ? t('Coach invite') : t('Crew invite')}</span>
+          <p className="display">{t('Join {name}?', { name: data.conversation.title })}</p>
           <p className="small muted">
-            You will see the crew chat and the people in it. Nothing is public, and you can leave at any time.
+            {t("You will see the crew chat and the people in it. Nothing is public, and you can leave at any time.")}
           </p>
           <div className="circle-add-actions">
             <button type="button" className="btn btn-primary" onClick={() => void act(social.acceptCrewInvite(id))}>
-              <IconCheck size={15} /> Join crew
+              <IconCheck size={15} /> {t('Join crew')}
             </button>
             <button type="button" className="btn btn-ghost" onClick={() => void act(social.declineCrewInvite(id))}>
               Decline
@@ -581,10 +592,10 @@ export default function Crew({
           <section className="card crew-hero">
             <div className="crew-hero-top">
               <div>
-                <span className="eyebrow">Crew</span>
+                <span className="eyebrow">{t('Crew')}</span>
                 <p className="display crew-title">{data.conversation.title}</p>
                 <p className="tiny muted">
-                  {activeMembers.length} member{activeMembers.length === 1 ? '' : 's'} · {data.conversation.myRole}
+                  {t('{count} members', { count: activeMembers.length })} · {t(data.conversation.myRole === 'owner' ? 'owner' : data.conversation.myRole === 'coach' ? 'coach' : 'member')}
                 </p>
               </div>
               <span className="empty-icon">
@@ -593,7 +604,7 @@ export default function Crew({
             </div>
             <div className="circle-actions">
               <button type="button" className="btn btn-primary" onClick={() => navigate(`chat/${id}`)}>
-                Open crew chat <IconArrowRight size={15} />
+                {t('Open crew chat')} <IconArrowRight size={15} />
               </button>
               {isOwner && (
                 <button
@@ -623,8 +634,8 @@ export default function Crew({
 
           <section className="card crew-weekly">
             <SectionHead
-              title="This week's plan"
-              action={isLeader ? (plan ? 'Replace' : 'Set plan') : undefined}
+              title={t("This week's plan")}
+              action={isLeader ? (plan ? t('Replace') : t('Set plan')) : undefined}
               onAction={() => {
                 setPlanError('');
                 setPlanOpen(true);
@@ -658,10 +669,9 @@ export default function Crew({
                 {planWorkout && (
                   <div className="circle-actions">
                     <button type="button" className="btn btn-primary" onClick={() => usePlan(true)}>
-                      <IconPlay size={15} /> Save & start
-                    </button>
+                      <IconPlay size={15} />{t("Save & start")}</button>
                     <button type="button" className="btn btn-ghost" onClick={() => usePlan(false)}>
-                      Save to My Workouts
+                      {t("Save to My Workouts")}
                     </button>
                     {isLeader && (
                       <button type="button" className="text-link danger-text" disabled={planBusy} onClick={() => void clearPlan()}>
@@ -673,7 +683,7 @@ export default function Crew({
                 {tally && (
                   <div className="crew-tally">
                     <span className="tiny muted">
-                      {tally.done} of {tally.members} did this week's plan
+                      {t('{done} of {total} did this week\'s plan', { done: tally.done, total: tally.members })}
                     </span>
                     <button
                       type="button"
@@ -681,87 +691,88 @@ export default function Crew({
                       disabled={tallyBusy}
                       onClick={() => void markPlanDone(!tally.mine)}
                     >
-                      {tally.mine ? 'Undo my check-in' : 'I did it'}
+                      {tally.mine ? t('Undo my check-in') : t('I did it')}
                     </button>
                   </div>
                 )}
               </>
             ) : (
               <p className="small muted">
-                No plan set for this week. {isLeader ? 'Choose one of your custom workouts.' : 'Your coach can add one.'}
+                {t('No plan set for this week.')}{' '}
+                {isLeader ? t('Choose one of your custom workouts.') : t('Your coach can add one.')}
               </p>
             )}
           </section>
 
           <section className="card crew-pact">
-            <SectionHead title="Weekly pact" />
+            <SectionHead title={t("Weekly pact")} />
             {pact ? (
               <div className="pact-summary">
                 <p className="display pact-progress">
-                  {pact.onTrack} of {pact.members}
+                  {t('{done} of {total}', { done: pact.onTrack, total: pact.members })}
                 </p>
                 <p className="tiny muted">
-                  on track with {pact.targetDays} days · set by {pact.createdByName}
+                  {t('on track with {days} days · set by {name}', {
+                    days: pact.targetDays,
+                    name: pact.createdByName,
+                  })}
                 </p>
                 {pact.note && <p className="small">{pact.note}</p>}
               </div>
             ) : (
-              <p className="small muted">
-                A shared target for the week. Progress is a neutral count of who trained the target days, never a
-                ranking.
-              </p>
+              <p className="small muted">{t("A shared target for the week. Progress is a neutral count of who trained the target days, never a ranking.")}</p>
             )}
-            <p className="eyebrow crew-subhead mt-12">Target days</p>
+            <p className="eyebrow crew-subhead mt-12">{t("Target days")}</p>
             <div className="chip-wrap">
               {[2, 3, 4, 5, 6].map((days) => (
                 <Chip key={days} active={pactDays === days} onClick={() => setPactDays(days)}>
-                  {days} days
+                  {t('{count} days', { count: days })}
                 </Chip>
               ))}
             </div>
             <label className="field mt-12">
-              <span>Optional line</span>
+              <span>{t("Optional line")}</span>
               <input
                 value={pactNote}
                 maxLength={80}
-                placeholder="Four sessions before Sunday."
+                placeholder={t("Four sessions before Sunday.")}
                 onChange={(event) => setPactNote(event.target.value)}
               />
             </label>
             <div className="circle-actions mt-12">
               <button type="button" className="btn btn-primary btn-sm" disabled={pactBusy} onClick={() => void savePact()}>
-                {pact ? 'Update pact' : 'Set pact'}
+                {pact ? t('Update pact') : t('Set pact')}
               </button>
               <button type="button" className="btn btn-ghost btn-sm" disabled={pactBusy} onClick={() => void nudgeCrew()}>
-                Nudge the crew
+                {t("Nudge the crew")}
               </button>
             </div>
           </section>
 
           <section className="card crew-recap">
-            <SectionHead title="Private weekly recap" />
+            <SectionHead title={t('Private weekly recap')} />
             {recap ? (
               <>
                 <div className="crew-recap-grid">
-                  <span><strong className="display">{recap.sessions}</strong><small>sessions</small></span>
-                  <span><strong className="display">{recap.going}</strong><small>RSVPs in</small></span>
-                  <span><strong className="display">{recap.messages}</strong><small>messages</small></span>
-                  <span><strong className="display">{recap.members}</strong><small>members</small></span>
+                  <span><strong className="display">{recap.sessions}</strong><small>{t('sessions')}</small></span>
+                  <span><strong className="display">{recap.going}</strong><small>{t('RSVPs in')}</small></span>
+                  <span><strong className="display">{recap.messages}</strong><small>{t('messages')}</small></span>
+                  <span><strong className="display">{recap.members}</strong><small>{t('members')}</small></span>
                 </div>
                 {recap.nextSession && (
                   <p className="tiny muted">Next up: {recap.nextSession.title} · {eventWhen(recap.nextSession.startsAt)}</p>
                 )}
-                <p className="tiny muted">Aggregates only. No rankings, no public feed.</p>
+                <p className="tiny muted">{t('Aggregates only. No rankings, no public feed.')}</p>
               </>
             ) : (
-              <p className="small muted">The recap appears once the crew starts training together.</p>
+              <p className="small muted">{t('The recap appears once the crew starts training together.')}</p>
             )}
           </section>
 
           <section className="card crew-poll">
             <SectionHead
-              title="When can you train?"
-              action={isActive ? 'New poll' : undefined}
+              title={t('When can you train?')}
+              action={isActive ? t('New poll') : undefined}
               onAction={() => {
                 setPollError('');
                 setPollOpen(true);
@@ -783,7 +794,7 @@ export default function Crew({
                     </button>
                   ))}
                 </div>
-                <p className="tiny muted">Tap a time to vote, tap again to take it back.</p>
+                <p className="tiny muted">{t('Tap a time to vote, tap again to take it back.')}</p>
                 {(poll.createdBy === social.session?.user.id || isLeader) && (
                   <button type="button" className="text-link mt-12" onClick={() => void closeCurrentPoll()}>
                     Close poll
@@ -791,14 +802,14 @@ export default function Crew({
                 )}
               </>
             ) : (
-              <p className="small muted">No open poll. Ask the crew when they can train before adding a session.</p>
+              <p className="small muted">{t('No open poll. Ask the crew when they can train before adding a session.')}</p>
             )}
           </section>
 
           <section className="card">
             <SectionHead
-              title="Training board"
-              action={isActive ? 'Add session' : undefined}
+              title={t('Training board')}
+              action={isActive ? t('Add session') : undefined}
               onAction={() => {
                 setEventError('');
                 setEventOpen(true);
@@ -806,7 +817,7 @@ export default function Crew({
             />
             {events.length === 0 ? (
               <p className="small muted">
-                No sessions planned. Add a time and the crew can tap in or say maybe.
+                {t("No sessions planned. Add a time and the crew can tap in or say maybe.")}
               </p>
             ) : (
               <div className="crew-events">
@@ -816,7 +827,7 @@ export default function Crew({
                       <span className="eyebrow">{eventWhen(event.startsAt)}</span>
                       <span className="mini-title">{event.title}</span>
                       <span className="tiny muted block">
-                        {[event.repeatWeekly ? 'Weekly' : '', event.location, `${event.createdByName} added`]
+                        {[event.repeatWeekly ? t('Weekly') : '', event.location, `${event.createdByName} added`]
                           .filter(Boolean)
                           .join(' · ')}
                       </span>
@@ -845,21 +856,21 @@ export default function Crew({
                           className="text-link"
                           onClick={() => void checkIn(event.id, true)}
                         >
-                          {event.myCheck === true ? 'Went ✓' : 'I went'}
+                          {event.myCheck === true ? t('Went ✓') : t('I went')}
                         </button>
                         <button
                           type="button"
                           className="text-link"
                           onClick={() => void checkIn(event.id, false)}
                         >
-                          {event.myCheck === false ? 'Missed ✓' : 'Missed it'}
+                          {event.myCheck === false ? t('Missed ✓') : t('Missed it')}
                         </button>
                         <button
                           type="button"
                           className="text-link"
                           onClick={() => downloadEventIcs(event)}
                         >
-                          Add to calendar
+                          {t("Add to calendar")}
                         </button>
                         <button
                           type="button"
@@ -878,7 +889,7 @@ export default function Crew({
                               reminderMin: 60,
                               shared: true,
                             });
-                            setMessage({ tone: 'ok', text: 'Added to your calendar. RSVP there to share it with friends.' });
+                            setMessage({ tone: 'ok', text: t('Added to your calendar. RSVP there to share it with friends.') });
                           }}
                         >
                           My calendar
@@ -932,7 +943,7 @@ export default function Crew({
                           Edit session
                         </button>
                         <button type="button" className="text-link danger-text" onClick={() => void cancelEvent(event)}>
-                          Cancel session
+                          {t('Cancel session')}
                         </button>
                       </div>
                     )}
@@ -943,7 +954,7 @@ export default function Crew({
           </section>
 
           <section className="card">
-            <SectionHead title={`Members · ${activeMembers.length}`} />
+            <SectionHead title={`${t('Members')} · ${activeMembers.length}`} />
             <div className="crew-member-list">
               {activeMembers.map((member) => (
                 <div className="crew-member" key={member.id}>
@@ -952,11 +963,11 @@ export default function Crew({
                     <span className="mini-title">
                       {member.name}
                       {member.id !== social.session?.user.id && social.isOnline(member.id) && (
-                        <span className="online-dot is-on member-online" role="img" aria-label="Online" />
+                        <span className="online-dot is-on member-online" role="img" aria-label={t('Online')} />
                       )}
                     </span>
                     <span className="tiny muted block">
-                      {member.role === 'owner' ? 'Owner' : member.role === 'coach' ? 'Coach' : 'Member'}
+                      {member.role === 'owner' ? t('Owner') : member.role === 'coach' ? t('Coach') : t('Member')}
                       {social.isOnline(member.id) ? ' · online' : ''}
                     </span>
                   </span>
@@ -970,19 +981,19 @@ export default function Crew({
                           void act(social.setCrewRole(id, member.id, member.role === 'coach' ? 'member' : 'coach'))
                         }
                       >
-                        <IconShield size={13} /> {member.role === 'coach' ? 'Member' : 'Coach'}
+                        <IconShield size={13} /> {member.role === 'coach' ? t('Member') : t('Coach')}
                       </button>
                       <button
                         type="button"
                         className="text-link danger-text"
                         disabled={busy}
                         onClick={() => {
-                          if (window.confirm(`Remove ${member.name} from the crew?`)) {
+                          if (window.confirm(t('Remove {name} from the crew?', { name: member.name }))) {
                             void act(social.removeCrewMember(id, member.id));
                           }
                         }}
                       >
-                        <IconTrash size={13} /> Remove
+                        <IconTrash size={13} /> {t('Remove')}
                       </button>
                     </span>
                   )}
@@ -991,7 +1002,7 @@ export default function Crew({
             </div>
             {isOwner && data.invites.length > 0 && (
               <>
-                <p className="eyebrow crew-subhead">Waiting to join</p>
+                <p className="eyebrow crew-subhead">{t('Waiting to join')}</p>
                 <div className="crew-member-list">
                   {data.invites.map((member) => (
                     <div className="crew-member is-pending" key={member.id}>
@@ -1008,7 +1019,7 @@ export default function Crew({
                         disabled={busy}
                         onClick={() => void act(social.removeCrewMember(id, member.id))}
                       >
-                        Cancel
+                        {t('Cancel')}
                       </button>
                     </div>
                   ))}
@@ -1018,20 +1029,20 @@ export default function Crew({
           </section>
 
           <section className="card">
-            <SectionHead title="Crew boundaries" />
+            <SectionHead title={t('Crew boundaries')} />
             <ul className="circle-points">
               <li>
-                <IconCheck size={15} /> Only crew members see this chat.
+                <IconCheck size={15} /> {t('Only crew members see this chat.')}
               </li>
               <li>
-                <IconCheck size={15} /> A crew holds up to 8 people.
+                <IconCheck size={15} /> {t('A crew holds up to 8 people.')}
               </li>
               <li>
-                <IconCheck size={15} /> Leave at any time; the owner can hand over the crew.
+                <IconCheck size={15} /> {t('Leave at any time; the owner can hand over the crew.')}
               </li>
             </ul>
             <button type="button" className="btn btn-danger mt-12" disabled={busy || !isActive} onClick={() => void leave()}>
-              {isOwner ? 'Leave and hand over crew' : 'Leave crew'}
+              {isOwner ? t('Leave and hand over crew') : t('Leave crew')}
             </button>
           </section>
         </>
@@ -1040,24 +1051,24 @@ export default function Crew({
       <Modal
         open={planOpen}
         onClose={() => setPlanOpen(false)}
-        title="Set this week's plan"
+        title={t("Set this week's plan")}
       >
         <p className="small muted">
-          Choose one of your custom workouts. The whole crew sees it until the week ends. This is private to the crew.
+          {t("Choose one of your custom workouts. The whole crew sees it until the week ends. This is private to the crew.")}
         </p>
         <button type="button" className="btn btn-ghost btn-sm mt-12" disabled={planBusy} onClick={() => void copyLastPlan()}>
-          Start from last week's plan
+          {t("Start from last week's plan")}
         </button>
-        <p className="eyebrow crew-subhead mt-12">Day</p>
+        <p className="eyebrow crew-subhead mt-12">{t('Day')}</p>
         <div className="chip-wrap">
-          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
+          {[t('Mon'), 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
             <Chip key={day} active={planDay === day} onClick={() => setPlanDay(day)}>
               {day}
             </Chip>
           ))}
         </div>
         {state.customWorkouts.length === 0 ? (
-          <p className="small muted mt-12">Create a workout in My Workouts first, then come back.</p>
+          <p className="small muted mt-12">{t('Create a workout in My Workouts first, then come back.')}</p>
         ) : (
           <div className="share-options mt-12">
             {state.customWorkouts.map((workout) => (
@@ -1071,7 +1082,10 @@ export default function Crew({
                 <span className="list-main">
                   <span className="mini-title">{workout.name}</span>
                   <span className="tiny muted block">
-                    {workout.blocks.length} exercises · {Math.max(1, Math.round(workoutSeconds(workout) / 60))} min
+                    {t('{count} exercises · {minutes} min', {
+                      count: workout.blocks.length,
+                      minutes: Math.max(1, Math.round(workoutSeconds(workout) / 60)),
+                    })}
                   </span>
                 </span>
                 <IconArrowRight size={15} />
@@ -1085,20 +1099,20 @@ export default function Crew({
       <Modal
         open={pollOpen}
         onClose={() => setPollOpen(false)}
-        title="Find a time"
+        title={t('Find a time')}
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setPollOpen(false)}>
-              Cancel
+              {t('Cancel')}
             </button>
             <button type="button" className="btn btn-primary" disabled={pollBusy} onClick={() => void submitPoll()}>
-              {pollBusy ? 'Opening…' : 'Open poll'}
+              {pollBusy ? t('Opening…') : t('Open poll')}
             </button>
           </div>
         }
       >
         <label className="field">
-          <span className="eyebrow">Question</span>
+          <span className="eyebrow">{t('Question')}</span>
           <input className="input" maxLength={80} value={pollQuestion} onChange={(event) => setPollQuestion(event.target.value)} />
         </label>
         {pollTimes.map((value, index) => (
@@ -1115,30 +1129,30 @@ export default function Crew({
           </label>
         ))}
         {pollError && <p className="form-error">{pollError}</p>}
-        <p className="tiny muted">Only this crew sees the poll. Opening a new one closes the old one.</p>
+        <p className="tiny muted">{t('Only this crew sees the poll. Opening a new one closes the old one.')}</p>
       </Modal>
 
       <Modal
         open={Boolean(editEvent)}
         onClose={() => setEditEvent(null)}
-        title="Edit session"
+        title={t('Edit session')}
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setEditEvent(null)}>
-              Cancel
+              {t('Cancel')}
             </button>
             <button type="button" className="btn btn-primary" disabled={editBusy} onClick={() => void saveEventEdit()}>
-              {editBusy ? 'Saving…' : 'Save session'}
+              {editBusy ? t('Saving…') : t('Save session')}
             </button>
           </div>
         }
       >
         <label className="field">
-          <span className="eyebrow">Session</span>
+          <span className="eyebrow">{t('Session')}</span>
           <input className="input" maxLength={80} value={editTitle} onChange={(event) => setEditTitle(event.target.value)} />
         </label>
         <label className="field">
-          <span className="eyebrow">When</span>
+          <span className="eyebrow">{t('When')}</span>
           <input
             className="input"
             type="datetime-local"
@@ -1147,7 +1161,7 @@ export default function Crew({
           />
         </label>
         <label className="field">
-          <span className="eyebrow">Where</span>
+          <span className="eyebrow">{t('Where')}</span>
           <input
             className="input"
             maxLength={80}
@@ -1156,7 +1170,7 @@ export default function Crew({
           />
         </label>
         {editError && <p className="form-error">{editError}</p>}
-        <p className="tiny muted">Everyone gets a line in the crew chat when a session changes.</p>
+        <p className="tiny muted">{t('Everyone gets a line in the crew chat when a session changes.')}</p>
       </Modal>
 
       <input
@@ -1170,7 +1184,7 @@ export default function Crew({
         }}
       />
 
-      <Modal open={qrOpen} onClose={() => setQrOpen(false)} title="Crew QR">
+      <Modal open={qrOpen} onClose={() => setQrOpen(false)} title={t('Crew QR')}>
         {qrCode ? (
           <div className="qr-card">
             <div className="qr-code-wrap">
@@ -1180,7 +1194,7 @@ export default function Crew({
             <p className="small muted">
               A friend scans this inside CORNERWORK and joins this crew directly. This code expires
               {qrExpiresAt
-                ? ` ${new Date(qrExpiresAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+                ? ` ${new Date(qrExpiresAt).toLocaleString(localeFor(), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
                 : ' soon'}.
             </p>
             <div className="circle-actions">
@@ -1189,13 +1203,13 @@ export default function Crew({
                 className="btn btn-primary"
                 onClick={() => {
                   void navigator.clipboard.writeText(`CWCREW:${qrCode}`);
-                  setMessage({ tone: 'ok', text: 'Crew QR code copied.' });
+                  setMessage({ tone: 'ok', text: t('Crew QR code copied.') });
                 }}
               >
-                Copy crew code
+                {t("Copy crew code")}
               </button>
               <button type="button" className="btn btn-ghost" disabled={qrBusy} onClick={() => void rotateQr()}>
-                {qrBusy ? 'Working…' : 'New 24-hour QR'}
+                {qrBusy ? t('Working…') : t('New 24-hour QR')}
               </button>
               <button type="button" className="btn btn-danger" disabled={qrBusy} onClick={() => void revokeQr()}>
                 Revoke
@@ -1211,7 +1225,7 @@ export default function Crew({
               disabled={qrBusy}
               onClick={() => void rotateQr()}
             >
-              {qrBusy ? 'Generating…' : 'Generate a 24-hour QR'}
+              {qrBusy ? t('Generating…') : t('Generate a 24-hour QR')}
             </button>
           </>
         )}
@@ -1220,30 +1234,30 @@ export default function Crew({
       <Modal
         open={eventOpen}
         onClose={() => setEventOpen(false)}
-        title="Add a crew session"
+        title={t('Add a crew session')}
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setEventOpen(false)}>
-              Cancel
+              {t('Cancel')}
             </button>
             <button type="button" className="btn btn-primary" disabled={eventBusy} onClick={() => void addEvent()}>
-              {eventBusy ? 'Adding…' : 'Add to board'}
+              {eventBusy ? t('Adding…') : t('Add to board')}
             </button>
           </div>
         }
       >
         <label className="field">
-          <span className="eyebrow">Session</span>
+          <span className="eyebrow">{t('Session')}</span>
           <input
             className="input"
             maxLength={80}
-            placeholder="e.g. Saturday pads and bags"
+            placeholder={t('e.g. Saturday pads and bags')}
             value={eventTitle}
             onChange={(event) => setEventTitle(event.target.value)}
           />
         </label>
         <label className="field">
-          <span className="eyebrow">When</span>
+          <span className="eyebrow">{t('When')}</span>
           <input
             className="input"
             type="datetime-local"
@@ -1252,11 +1266,11 @@ export default function Crew({
           />
         </label>
         <label className="field">
-          <span className="eyebrow">Where</span>
+          <span className="eyebrow">{t('Where')}</span>
           <input
             className="input"
             maxLength={80}
-            placeholder="Optional"
+            placeholder={t('Optional')}
             value={eventLocation}
             onChange={(event) => setEventLocation(event.target.value)}
           />
@@ -1267,20 +1281,20 @@ export default function Crew({
             checked={eventRepeat > 0}
             onChange={(event) => setEventRepeat(event.target.checked ? 3 : 0)}
           />
-          <span>Repeat weekly for 4 weeks</span>
+          <span>{t('Repeat weekly for 4 weeks')}</span>
         </label>
         {eventError && <p className="form-error">{eventError}</p>}
-        <p className="tiny muted">Only this crew sees the board. You are marked in automatically.</p>
+        <p className="tiny muted">{t('Only this crew sees the board. You are marked in automatically.')}</p>
       </Modal>
 
       <Modal
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
-        title="Invite friends"
+        title={t('Invite friends')}
         footer={
           <div className="modal-actions">
             <button type="button" className="btn btn-ghost" onClick={() => setInviteOpen(false)}>
-              Cancel
+              {t('Cancel')}
             </button>
             <button
               type="button"
@@ -1293,7 +1307,7 @@ export default function Crew({
           </div>
         }
       >
-        <p className="small muted">Only accepted friends can join. They have to accept before they see the chat.</p>
+        <p className="small muted">{t('Only accepted friends can join. They have to accept before they see the chat.')}</p>
         <div className="seg crew-role-seg" role="tablist">
           <button
             type="button"
@@ -1315,7 +1329,7 @@ export default function Crew({
           </button>
         </div>
         {candidates.length === 0 ? (
-          <p className="small muted mt-12">Everyone in your Circle is already here or invited.</p>
+          <p className="small muted mt-12">{t('Everyone in your Circle is already here or invited.')}</p>
         ) : (
           <div className="crew-candidates">
             {candidates.map((friend) => {
