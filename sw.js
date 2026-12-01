@@ -1,5 +1,5 @@
 /* CORNERWORK service worker — app shell offline support. No analytics; pose assets are cached only after the camera is used. */
-// build: 2026-12-01T07:58:51.392Z — rewritten per build, so every deploy installs a new
+// build: 2026-12-01T08:24:26.170Z — rewritten per build, so every deploy installs a new
 // worker and the open app takes the update without being closed.
 const CACHE = 'cornerwork-v15';
 // Cache API stores the decoded body but keeps the original headers. Leaving
