@@ -2254,6 +2254,6 @@ export const NB = {
   '{delta}% vs last year': '{delta}% mot i fjor',
   'Weight change': 'Vektendring',
   'Waist change': 'Midjeendring',
-  'Weight change: {delta} kg': 'Vektendring: {delta} kg',
+  'Weight change: {delta} {unit}': 'Vektendring: {delta} {unit}',
   'Waist change: {delta} cm': 'Midjeendring: {delta} cm',
 } as const;

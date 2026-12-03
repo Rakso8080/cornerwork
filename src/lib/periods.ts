@@ -2,6 +2,7 @@ import type { Goals, MeasurementEntry, SessionRecord, WeightEntry } from '../typ
 import { sessionKcal } from './calories.ts';
 import { sessionMinutes } from './format.ts';
 import { localeFor, t } from './i18n.ts';
+import { weightInUnit } from './nutrition.ts';
 
 export type PeriodKind = 'month' | 'year';
 
@@ -171,8 +172,8 @@ function signed(value: number): string {
   return `${value > 0 ? '+' : ''}${value}`;
 }
 
-/** Plain text for the clipboard, in the language the app is showing. */
-export function periodRecapText(recap: PeriodRecap, goal: PeriodGoal): string {
+/** Plain text for the clipboard, in the language and weight unit the app is showing. */
+export function periodRecapText(recap: PeriodRecap, goal: PeriodGoal, unit: 'kg' | 'lb' = 'kg'): string {
   const lines = [
     `${recap.range.label} · ${t('{sessions} sessions · {minutes} min · {rounds} rounds', {
       sessions: recap.totals.sessions,
@@ -189,7 +190,12 @@ export function periodRecapText(recap: PeriodRecap, goal: PeriodGoal): string {
     }),
   ];
   if (recap.body.weightKg !== null) {
-    lines.push(t('Weight change: {delta} kg', { delta: signed(recap.body.weightKg) }));
+    lines.push(
+      t('Weight change: {delta} {unit}', {
+        delta: signed(weightInUnit(recap.body.weightKg, unit)),
+        unit,
+      }),
+    );
   }
   if (recap.body.waistCm !== null) {
     lines.push(t('Waist change: {delta} cm', { delta: signed(recap.body.waistCm) }));

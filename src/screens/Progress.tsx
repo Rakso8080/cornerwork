@@ -159,7 +159,8 @@ export default function Progress({
     [periodKind, state.sessions, state.weights, state.measurements],
   );
   const periodTarget = useMemo(() => periodGoal(periodKind, state.goals), [periodKind, state.goals]);
-  const periodText = periodRecapText(periodRecapData, periodTarget);
+  const weightUnit = state.settings.weightUnit ?? 'kg';
+  const periodText = periodRecapText(periodRecapData, periodTarget, weightUnit);
 
   const recapText = [
     t('Last 7 days: {sessions} sessions · {minutes} min · {rounds} rounds', {
@@ -295,7 +296,7 @@ export default function Progress({
   const visibleLifts = showAllLifts ? lifts : lifts.slice(0, 6);
   const historyLabel = historyFilter === 'All' ? '' : ` ${TYPE_META[historyFilter].label}`;
   // One number in the unit the athlete picked; the other unit's sets are converted.
-  const volumeUnit = state.settings.weightUnit ?? 'kg';
+  const volumeUnit = weightUnit;
   const volumeFigure =
     volumeUnit === 'lb'
       ? Math.round(volume.lb + kgToLb(volume.kg))
@@ -564,7 +565,7 @@ export default function Progress({
                 <span className="tiny muted">{t('Weight change')}</span>
                 <span className="small">
                   {periodRecapData.body.weightKg > 0 ? '+' : ''}
-                  {periodRecapData.body.weightKg} kg
+                  {weightInUnit(periodRecapData.body.weightKg, weightUnit)} {weightUnit}
                 </span>
               </div>
             )}

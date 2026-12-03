@@ -1280,6 +1280,8 @@ test('a monthly or yearly recap totals, compares and reads body change', async (
   const recap = periodRecap('month', new Date(2026, 11, 15), sessions as never, weights, measurements);
   assert.equal(recap.previousTotals.sessions, 1);
   assert.equal(recap.sessionsChange, 100);
+  // 90 minutes now against 45 in the previous month.
+  assert.equal(recap.minutesChange, 100);
   assert.equal(recap.body.weightKg, -1.2);
   assert.equal(recap.body.waistCm, -2);
   // One reading is a start, not a trend.
@@ -1301,8 +1303,19 @@ test('a monthly or yearly recap totals, compares and reads body change', async (
   assert.equal(goalPercent(30, 12), 100);
   assert.equal(goalPercent(0, 0), 0);
 
-  const text = periodRecapText(recap, periodGoal('month', goals));
+  const text = periodRecapText(recap, periodGoal('month', goals), 'kg');
   assert.ok(text.includes(recap.range.label));
   assert.match(text, /2/);
   assert.match(text, /90/);
+  assert.match(text, /Weight change: -1.2 kg/);
+  // The copied body change follows the athlete's weight unit.
+  assert.match(periodRecapText(recap, periodGoal('month', goals), 'lb'), /Weight change: -3 lb/);
+
+  // A period with nothing in it, and nothing before it, has no delta at all.
+  const empty = periodRecap('month', new Date(2026, 1, 10), [], [], []);
+  assert.deepEqual(empty.totals, { sessions: 0, minutes: 0, rounds: 0, days: 0, kcal: 0 });
+  assert.equal(empty.sessionsChange, null);
+  assert.equal(empty.minutesChange, null);
+  assert.equal(empty.body.weightKg, null);
+  assert.equal(empty.body.waistCm, null);
 });

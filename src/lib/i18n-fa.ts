@@ -2023,6 +2023,6 @@ export const FA: Partial<Record<Phrase, string>> = {
   "{delta}% vs last year": "{delta}% نسبت به سال گذشته",
   "Weight change": "تغییر وزن",
   "Waist change": "تغییر دور کمر",
-  "Weight change: {delta} kg": "تغییر وزن: {delta} کیلوگرم",
+  "Weight change: {delta} {unit}": "تغییر وزن: {delta} {unit}",
   "Waist change: {delta} cm": "تغییر دور کمر: {delta} سانتی‌متر",
 };
