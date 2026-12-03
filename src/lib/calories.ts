@@ -13,6 +13,7 @@ const MET: Record<SessionType, number> = {
   conditioning: 8.5,
   strength: 5,
   recovery: 2.5,
+  sparring: 10.5,
 };
 
 /**

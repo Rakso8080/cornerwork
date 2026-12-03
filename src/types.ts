@@ -1,6 +1,13 @@
 export type Level = 'Beginner' | 'Intermediate' | 'Advanced';
 
-export type SessionType = 'boxing' | 'shadowboxing' | 'combinations' | 'conditioning' | 'strength' | 'recovery';
+export type SessionType =
+  | 'boxing'
+  | 'shadowboxing'
+  | 'combinations'
+  | 'conditioning'
+  | 'strength'
+  | 'recovery'
+  | 'sparring';
 
 export type Equipment =
   | 'none'
@@ -90,6 +97,8 @@ export interface SessionRecord {
   level: Level;
   focus?: string;
   notes?: string;
+  /** Sparring partner, for sessions logged from the sparring log. */
+  partner?: string;
   /** Optional 1–10 effort rating the athlete gave the session. */
   rpe?: number;
   programId?: string;
@@ -100,7 +109,7 @@ export interface SessionRecord {
   skipped?: number;
   /** Punches counted by the camera in a shadowboxing drill. */
   punches?: number;
-  source?: 'timer' | 'camera' | 'custom';
+  source?: 'timer' | 'camera' | 'custom' | 'manual';
 }
 
 export type Stance = 'Orthodox' | 'Southpaw' | 'Switch';
@@ -254,6 +263,10 @@ export interface GymPresence {
   userId: string;
   gym: string;
   until: string;
+  /** "Boxing class" and similar; absent on rows written by older clients. */
+  label?: string;
+  kind?: 'manual' | ClassKind;
+  source?: 'manual' | 'calendar';
 }
 
 export interface CrewPlan {
@@ -629,12 +642,22 @@ export interface Settings {
   chatTextSize: ChatTextSize;
   motion: MotionPref;
   language: Lang;
+  /** Publish a calendar-derived training status to the Circle while it runs. */
+  shareTrainingStatus: boolean;
 }
 
 export interface Goals {
   weeklyDays: number;
   weeklyMinutes: number;
   weeklyRounds: number;
+  /** Sessions to complete in a calendar month. */
+  monthlySessions: number;
+  /** Training minutes in a calendar month. */
+  monthlyMinutes: number;
+  /** Sessions in a calendar year. */
+  yearlySessions: number;
+  /** Training minutes in a calendar year. */
+  yearlyMinutes: number;
 }
 
 /** One logged meal or snack. Every number is an estimate, kept as entered. */
@@ -697,6 +720,27 @@ export interface FavouriteMeal {
   grams?: number;
 }
 
+/** One body-measurement reading per day, in centimetres. */
+export interface MeasurementEntry {
+  id: string;
+  /** YYYY-MM-DD */
+  date: string;
+  chest?: number;
+  waist?: number;
+  hips?: number;
+  arm?: number;
+  thigh?: number;
+}
+
+/** The on-device training nudge, shown while the app is open. */
+export interface TrainingReminder {
+  enabled: boolean;
+  /** Monday-based weekdays. */
+  days: number[];
+  /** HH:MM, local time. */
+  time: string;
+}
+
 export interface AppState {
   version: 1;
   onboarded: boolean;
@@ -724,6 +768,10 @@ export interface AppState {
   weights: WeightEntry[];
   /** Meals saved for one-tap logging. */
   favouriteMeals: FavouriteMeal[];
+  /** Body measurements over time, oldest first, at most one entry per day. */
+  measurements: MeasurementEntry[];
+  /** When (and whether) to nudge on a planned training day. */
+  reminder: TrainingReminder;
 }
 
 export type RouteName =

@@ -6,6 +6,8 @@ import { useSocial } from '../lib/social.tsx';
 import { computeStats } from '../lib/stats.ts';
 import { LANG_OPTIONS, t, tr, useT } from '../lib/i18n.ts';
 import { calendarEventTitle, classReminderBody, dueClassReminder } from '../lib/classes.ts';
+import { dayKey } from '../lib/format.ts';
+import { shouldRemind } from '../lib/reminders.ts';
 import { buildStamp, remoteBuild } from '../lib/version.ts';
 import { IconBell, IconCalendar, IconChat, IconChart, IconFlame, IconGlove, IconHome, IconSearch, IconUser, IconUsers } from './Icons.tsx';
 
@@ -315,6 +317,32 @@ export default function Layout({
       }
     }
   }, [classReminder, showNotice]);
+
+  // The daily nudge is on-device: it fires while the app is open, respecting the
+  // chosen days, the chosen time and whether a session is already logged.
+  const reminder = state.reminder;
+  useEffect(() => {
+    if (!reminder?.enabled) return;
+    const now = new Date(clock);
+    if (!shouldRemind(reminder, state.sessions, now)) return;
+    const key = `cornerwork.trainReminder.${dayKey(now)}`;
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, '1');
+    } catch {
+      /* storage blocked: the in-app notice still appears once */
+    }
+    const title = t('Your corner is waiting');
+    const body = t('No session logged today. Even six rounds count.');
+    showNotice({ key, title, body, path: 'train' });
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(title, { body, tag: key });
+      } catch {
+        /* the in-app notice already covers it */
+      }
+    }
+  }, [clock, reminder, state.sessions, showNotice]);
 
   useEffect(() => {
     if (!configured || !session || conversationsLoading) return;

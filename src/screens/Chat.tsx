@@ -24,6 +24,7 @@ import {
 import { launch } from '../lib/start.ts';
 import { coachAudio } from '../lib/audio.ts';
 import { lastSeenLabel } from '../lib/format.ts';
+import { presenceStatusLabel } from '../lib/socialMaps.ts';
 import {
   IconArrowDown,
   IconArrowRight,
@@ -976,7 +977,7 @@ export default function Chat({ id, navigate, back }: { id: string; navigate: (pa
             )}
             <span>
               {typingLabel || statusLine}
-              {peerGym ? `At ${peerGym.gym} · ` : ''}
+              {peerGym ? `${presenceStatusLabel(peerGym)} · ` : ''}
               {data?.conversation.crew?.gym || (isCrew ? t('Private crew chat') : t('Private chat'))}
               {isCrew ? t(' · only this crew can see it') : t(' · only you two can see it')}
             </span>

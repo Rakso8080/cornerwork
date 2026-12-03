@@ -11,6 +11,7 @@ import {
   mapInvite,
   mapMessage,
   mapNotification,
+  mapPresence,
   mapProfile,
   mapRequest,
   profilePayload,
@@ -18,6 +19,7 @@ import {
   safeString,
 } from './socialMaps.ts';
 import type { AlertResult, SocialValue } from './socialTypes.ts';
+import { presenceSyncAction, publishPresenceStatus, type PresenceShare } from './presenceSync.ts';
 
 export { circleInviteLink, extractFriendCode, socialConfigured };
 export type { AlertResult };
@@ -119,6 +121,12 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   const [pending, setPending] = useState<PendingMessage[]>(readOutbox);
   const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [gymPresence, setGymPresence] = useState<GymPresence[]>([]);
+  const gymPresenceRef = useRef<GymPresence[]>([]);
+  const [presenceShare, setPresenceShare] = useState<PresenceShare>({ state: 'idle' });
+  const [presenceRetry, setPresenceRetry] = useState(0);
+  // Survives the effect restarting (a calendar edit, a retry), so the same
+  // class is not republished on every keystroke in the calendar.
+  const publishedPresenceRef = useRef<string | null>(null);
   const [typingEntries, setTypingEntries] = useState<
     Record<string, { conversationId: string; name: string; at: number }>
   >({});
@@ -1551,7 +1559,11 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     if (!client || !session) return [];
     const { data: result, error: rpcError } = await client.rpc('cw_get_presence');
     if (rpcError) throw new Error(friendlyError(rpcError));
-    return Array.isArray(result) ? (result as GymPresence[]) : [];
+    return Array.isArray(result)
+      ? (result as Record<string, unknown>[])
+          .map((row) => mapPresence(row))
+          .filter((entry) => entry.userId)
+      : [];
   }, [session]);
 
   useEffect(() => {
@@ -1582,15 +1594,41 @@ export function SocialProvider({ children }: { children: ReactNode }) {
   );
 
   const setPresence = useCallback(
-    async (gym: string, minutes: number) => {
+    async (
+      gym: string,
+      minutes: number,
+      options?: {
+        label?: string;
+        kind?: 'manual' | 'class' | 'gym';
+        source?: 'manual' | 'calendar';
+        until?: string;
+      },
+    ) => {
       if (!client || !session) return { ok: false, message: t('Your Circle is still starting up.') };
-      const { error: rpcError } = await client.rpc('cw_set_presence', {
-        p_gym: gym || null,
-        p_minutes: minutes,
-      });
+      const fromCalendar = options?.source === 'calendar';
+      // A manual check-in keeps the two-argument call, so a database that has
+      // not run the status migration yet keeps working exactly as before.
+      const { error: rpcError } = fromCalendar
+        ? await client.rpc('cw_set_presence', {
+            p_gym: gym || null,
+            p_minutes: minutes,
+            p_label: options?.label ?? null,
+            p_kind: options?.kind ?? 'class',
+            p_source: 'calendar',
+            p_until: options?.until ?? null,
+          })
+        : await client.rpc('cw_set_presence', {
+            p_gym: gym || null,
+            p_minutes: minutes,
+          });
       return rpcError
         ? { ok: false, message: friendlyError(rpcError) }
-        : { ok: true, message: t('Your Circle can see you are at the gym.') };
+        : {
+            ok: true,
+            message: fromCalendar
+              ? t('Your Circle can see what you are training.')
+              : t('Your Circle can see you are at the gym.'),
+          };
     },
     [session],
   );
@@ -1602,6 +1640,124 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       ? { ok: false, message: friendlyError(rpcError) }
       : { ok: true, message: t('Presence turned off.') };
   }, [session]);
+
+  useEffect(() => {
+    gymPresenceRef.current = gymPresence;
+  }, [gymPresence]);
+
+  // A shared class or gym session can publish a status on its own. A manual
+  // check-in wins until it expires, and the row is cleared when the entry ends
+  // or the setting is turned off.
+  useEffect(() => {
+    if (!client || !session) return;
+    if (!state.settings.shareTrainingStatus) {
+      setPresenceShare({ state: 'idle' });
+      return;
+    }
+    const active = client;
+    const myId = session.user.id;
+    let cancelled = false;
+    let busy = false;
+
+    const sync = async () => {
+      if (busy || cancelled) return;
+      const mine = gymPresenceRef.current.find((entry) => entry.userId === myId) ?? null;
+      const action = presenceSyncAction({
+        calendar: state.calendar,
+        mine,
+        publishedKey: publishedPresenceRef.current,
+        now: new Date(),
+      });
+      if (action.type === 'none') return;
+      busy = true;
+      if (action.type === 'clear') {
+        const result = await clearPresence();
+        busy = false;
+        if (cancelled) return;
+        if (!result.ok) {
+          setPresenceShare({ state: 'failed', message: result.message });
+          return;
+        }
+        publishedPresenceRef.current = null;
+        setPresenceShare({ state: 'idle' });
+        return;
+      }
+      const attempt = await publishPresenceStatus(
+        action,
+        async (status, minutes) => {
+          const { error } = await active.rpc('cw_set_presence', {
+            p_gym: status.place || null,
+            p_minutes: minutes,
+            p_label: status.label,
+            p_kind: status.kind,
+            p_source: 'calendar',
+            p_until: status.endsAt,
+          });
+          return { error: error?.message ?? null };
+        },
+        (raw) => {
+          // Usually a database that has not run the status migration; saying so
+          // beats leaving the switch on while nothing is shared.
+          const missing = /could not find the function|does not exist|schema cache|PGRST202/i.test(raw);
+          return missing
+            ? t('Calendar status needs the server update: run supabase/presence-crew-qr.sql once.')
+            : friendlyError(raw);
+        },
+      );
+      busy = false;
+      if (cancelled) return;
+      if (attempt.state.state === 'failed') {
+        setPresenceShare(attempt.state);
+        return;
+      }
+      publishedPresenceRef.current = attempt.key;
+      setPresenceShare({ state: 'shared' });
+      try {
+        const rows = await loadPresence();
+        if (!cancelled) setGymPresence(rows);
+      } catch {
+        /* the next pull picks it up */
+      }
+    };
+
+    // Read first, so a manual check-in made on another device is never
+    // overwritten just because this load has not pulled it yet.
+    void (async () => {
+      try {
+        const rows = await loadPresence();
+        if (cancelled) return;
+        gymPresenceRef.current = rows;
+        setGymPresence(rows);
+      } catch {
+        /* presence is optional */
+      }
+      await sync();
+    })();
+    const timer = window.setInterval(() => void sync(), 60_000);
+    // A phone that lost signal in a basement gym publishes the moment it is
+    // back, instead of waiting for the next minute.
+    const onOnline = () => void sync();
+    window.addEventListener('online', onOnline);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [clearPresence, client, loadPresence, presenceRetry, session, state.calendar, state.settings.shareTrainingStatus]);
+
+  // Turning the setting off removes only a row this feature published.
+  useEffect(() => {
+    if (!client || !session || state.settings.shareTrainingStatus) return;
+    publishedPresenceRef.current = null;
+    const mine = gymPresenceRef.current.find((entry) => entry.userId === session.user.id);
+    if (mine?.source === 'calendar') void clearPresence();
+  }, [clearPresence, client, session, state.settings.shareTrainingStatus]);
+
+  const retryPresenceShare = useCallback(() => {
+    publishedPresenceRef.current = null;
+    setPresenceShare({ state: 'pending' });
+    setPresenceRetry((value) => value + 1);
+  }, []);
 
   const getCrewCode = useCallback(
     async (conversationId: string) => {
@@ -1705,6 +1861,20 @@ export function SocialProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  /**
+   * Sends the confirmation link again for an account saved from this device.
+   * The app creates accounts by adding an email to the anonymous user, so the
+   * pending confirmation is an email change rather than a fresh signup.
+   */
+  const resendConfirmation = useCallback(async (email: string) => {
+    if (!client) return { ok: false, message: t('Your Circle is still starting up.') };
+    const normalized = email.trim().toLowerCase();
+    if (!/^\S+@\S+\.\S+$/.test(normalized)) return { ok: false, message: t('Enter the email you saved.') };
+    const { error: resendError } = await client.auth.resend({ type: 'email_change', email: normalized });
+    if (resendError) return { ok: false, message: friendlyError(resendError) };
+    return { ok: true, message: t('Confirmation email sent. Open the link, then sign in here.') };
+  }, []);
 
   const createCrew = useCallback(
     async (input: { name: string; description?: string; gym?: string; memberIds: string[] }) => {
@@ -1981,6 +2151,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       sessionPhotoUrl,
       gymPresence,
       gymFor,
+      presenceShare,
+      retryPresenceShare,
       setEventCheckin,
       editMessage,
       loadMessageEdits,
@@ -2034,6 +2206,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       setConversationMuted,
       saveAccount,
       signInAccount,
+      resendConfirmation,
     }),
     [
       acceptCrewInvite,
@@ -2059,6 +2232,8 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       flushOutbox,
       gymFor,
       gymPresence,
+      presenceShare,
+      retryPresenceShare,
       loadPoll,
       replyCheckin,
       sessionPhotoUrl,
@@ -2122,6 +2297,7 @@ export function SocialProvider({ children }: { children: ReactNode }) {
       setConversationMuted,
       setCrewRole,
       signInAccount,
+      resendConfirmation,
       classPlanIssue,
     ],
   );

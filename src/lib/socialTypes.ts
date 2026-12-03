@@ -1,4 +1,5 @@
 import type { Session } from '@supabase/supabase-js';
+import type { PresenceShare } from './presenceSync.ts';
 import type {
   ChatMessage,
   CircleNotification,
@@ -96,6 +97,9 @@ export interface SocialValue {
   sessionPhotoUrl: (path: string) => Promise<{ url?: string; error?: string }>;
   gymPresence: GymPresence[];
   gymFor: (userId?: string | null) => GymPresence | null;
+  /** How the calendar → Circle status publish is doing, so a failure is visible. */
+  presenceShare: PresenceShare;
+  retryPresenceShare: () => void;
   chatError: string;
   /** Says the class-sharing functions are missing on the server, so the UI can show it once. */
   classPlanIssue: string;
@@ -150,7 +154,16 @@ export interface SocialValue {
   clearCrewPlan: (conversationId: string) => Promise<{ ok: boolean; message: string }>;
   loadCrewRecap: (conversationId: string) => Promise<CrewRecap | null>;
   loadPresence: () => Promise<GymPresence[]>;
-  setPresence: (gym: string, minutes: number) => Promise<{ ok: boolean; message: string }>;
+  setPresence: (
+    gym: string,
+    minutes: number,
+    options?: {
+      label?: string;
+      kind?: 'manual' | 'class' | 'gym';
+      source?: 'manual' | 'calendar';
+      until?: string;
+    },
+  ) => Promise<{ ok: boolean; message: string }>;
   clearPresence: () => Promise<{ ok: boolean; message: string }>;
   getCrewCode: (conversationId: string) => Promise<{ ok: boolean; message: string; code?: string; expiresAt?: string }>;
   rotateCrewCode: (conversationId: string) => Promise<{ ok: boolean; message: string; code?: string; expiresAt?: string }>;
@@ -186,4 +199,5 @@ export interface SocialValue {
   accountPendingEmail?: string;
   saveAccount: (email: string, password: string) => Promise<{ ok: boolean; message: string }>;
   signInAccount: (email: string, password: string) => Promise<{ ok: boolean; message: string }>;
+  resendConfirmation: (email: string) => Promise<{ ok: boolean; message: string }>;
 }

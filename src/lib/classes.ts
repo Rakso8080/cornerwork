@@ -107,6 +107,67 @@ export function dueClassReminder(events: CalendarEvent[], now: Date = new Date()
   return null;
 }
 
+export interface TrainingStatus {
+  eventId: string;
+  label: string;
+  place: string;
+  kind: ClassKind;
+  /** ISO timestamp for when the class or gym session ends. */
+  endsAt: string;
+}
+
+/**
+ * The label a friend reads. A booked class keeps its name, because that is the
+ * class they could join; a free-form entry only shares its type, so a private
+ * note like a physio address never leaves the device.
+ */
+export function isBookedClass(event: CalendarEvent): boolean {
+  return Boolean(event.coach?.trim() || event.scheduleId);
+}
+
+/**
+ * What a friend reads. Only a booked class shares its name and place; a hand-typed
+ * entry shares its type, so a private note like an address never leaves the device.
+ */
+export function presenceLabelFor(event: CalendarEvent): string {
+  const title = event.title.trim();
+  if (event.type === 'class' && isBookedClass(event) && title) return title.slice(0, 60);
+  return t(event.type === 'gym' ? 'Gym session' : 'Boxing class');
+}
+
+/**
+ * What the athlete is doing right now, taken from a shared class or gym entry
+ * that is inside its own time window. All-day notes, private entries and
+ * sessions the athlete said no to never become a status.
+ */
+export function currentTrainingStatus(
+  events: CalendarEvent[],
+  now: Date = new Date(),
+): TrainingStatus | null {
+  const time = now.getTime();
+  let best: { event: CalendarEvent; start: number; end: number } | null = null;
+  for (const event of events) {
+    if (!isClassEvent(event) || event.shared === false || event.rsvp === 'not-going') continue;
+    if (!event.start) continue;
+    const start = eventStartsAt(event);
+    if (!start) continue;
+    const startMs = start.getTime();
+    const end = startMs + classMinutes(event) * 60000;
+    if (time < startMs || time >= end) continue;
+    // Two overlapping entries: the one that started first is the one you are in.
+    if (!best || startMs < best.start) best = { event, start: startMs, end };
+  }
+  if (!best) return null;
+  return {
+    eventId: best.event.id,
+    label: presenceLabelFor(best.event),
+    // An unbooked entry's location is private too; friends only need the type.
+    place: isBookedClass(best.event) ? best.event.location?.trim() ?? '' : '',
+    kind: classKindOf(best.event),
+    endsAt: new Date(best.end).toISOString(),
+  };
+}
+
 export function classReminderBody(event: CalendarEvent): string {
   const time = classTimeLabel(event.start);
   const place = event.location?.trim();

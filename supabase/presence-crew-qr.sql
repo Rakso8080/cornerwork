@@ -12,9 +12,29 @@ create table if not exists public.cw_presence (
   updated_at timestamptz not null default now()
 );
 
+-- A status comes from the calendar ("Boxing class") or a manual check-in.
+-- `gym` stays the place, so older rows and clients keep working unchanged.
+alter table public.cw_presence add column if not exists label text
+  check (label is null or char_length(label) <= 80);
+alter table public.cw_presence add column if not exists kind text not null default 'manual'
+  check (kind in ('manual', 'class', 'gym'));
+alter table public.cw_presence add column if not exists source text not null default 'manual'
+  check (source in ('manual', 'calendar'));
+
 alter table public.cw_presence enable row level security;
 
-create or replace function public.cw_set_presence(p_gym text default null, p_minutes integer default 90)
+-- Drop the old two-argument form first: a new overload with defaults would
+-- make every two-argument call ambiguous.
+drop function if exists public.cw_set_presence(text, integer);
+
+create or replace function public.cw_set_presence(
+  p_gym text default null,
+  p_minutes integer default 90,
+  p_label text default null,
+  p_kind text default 'manual',
+  p_source text default 'manual',
+  p_until timestamptz default null
+)
 returns jsonb
 language plpgsql
 security definer
@@ -22,25 +42,56 @@ set search_path = public
 as $$
 declare
   v_uid uuid := auth.uid();
-  v_minutes integer := greatest(15, least(240, coalesce(p_minutes, 90)));
+  v_source text;
+  v_kind text;
+  v_minutes integer;
+  v_until timestamptz;
   v_gym text;
+  v_label text;
 begin
   if v_uid is null then
     raise exception 'Not signed in';
   end if;
+
+  v_source := case when p_source = 'calendar' then 'calendar' else 'manual' end;
+  v_kind := case when p_kind in ('class', 'gym') then p_kind else 'manual' end;
+  v_minutes := greatest(
+    15,
+    least(case when v_source = 'calendar' then 300 else 240 end, coalesce(p_minutes, 90))
+  );
+
   select coalesce(nullif(trim(coalesce(p_gym, '')), ''), nullif(trim(gym), ''), 'At the gym')
   into v_gym
   from public.cw_profiles where id = v_uid;
   if v_gym is null then
     v_gym := 'At the gym';
   end if;
+  v_label := left(coalesce(nullif(trim(coalesce(p_label, '')), ''), v_gym), 80);
 
-  insert into public.cw_presence (user_id, gym, until, updated_at)
-  values (v_uid, left(v_gym, 60), now() + make_interval(mins => v_minutes), now())
+  -- Calendar rows may run to the end of the class, but never beyond five hours.
+  v_until := coalesce(p_until, now() + make_interval(mins => v_minutes));
+  v_until := least(v_until, now() + interval '300 minutes');
+  if v_until <= now() then
+    v_until := now() + interval '5 minutes';
+  end if;
+
+  insert into public.cw_presence (user_id, gym, until, label, kind, source, updated_at)
+  values (v_uid, left(v_gym, 60), v_until, v_label, v_kind, v_source, now())
   on conflict (user_id) do update
-    set gym = excluded.gym, until = excluded.until, updated_at = now();
+    set gym = excluded.gym,
+        until = excluded.until,
+        label = excluded.label,
+        kind = excluded.kind,
+        source = excluded.source,
+        updated_at = now();
 
-  return jsonb_build_object('status', 'on', 'until', now() + make_interval(mins => v_minutes));
+  return jsonb_build_object(
+    'status', 'on',
+    'until', v_until,
+    'label', v_label,
+    'kind', v_kind,
+    'source', v_source
+  );
 end;
 $$;
 
@@ -76,7 +127,10 @@ begin
   select coalesce(jsonb_agg(jsonb_build_object(
     'userId', p.user_id,
     'gym', p.gym,
-    'until', p.until
+    'until', p.until,
+    'label', p.label,
+    'kind', p.kind,
+    'source', p.source
   ) order by p.until), '[]'::jsonb)
   into v_result
   from public.cw_presence p
@@ -209,12 +263,12 @@ begin
 end;
 $$;
 
-revoke all on function public.cw_set_presence(text, integer) from public, anon;
+revoke all on function public.cw_set_presence(text, integer, text, text, text, timestamptz) from public, anon;
 revoke all on function public.cw_clear_presence() from public, anon;
 revoke all on function public.cw_get_presence() from public, anon;
 revoke all on function public.cw_get_crew_code(uuid) from public, anon;
 revoke all on function public.cw_join_crew_by_code(text) from public, anon;
-grant execute on function public.cw_set_presence(text, integer) to authenticated;
+grant execute on function public.cw_set_presence(text, integer, text, text, text, timestamptz) to authenticated;
 grant execute on function public.cw_clear_presence() to authenticated;
 grant execute on function public.cw_get_presence() to authenticated;
 grant execute on function public.cw_get_crew_code(uuid) to authenticated;

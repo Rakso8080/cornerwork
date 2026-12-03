@@ -61,6 +61,10 @@ export interface Stats {
   gymSessions: number;
   /** Consecutive weeks with at least one attended class. */
   classStreakWeeks: number;
+  /** Sparring sessions, rounds and distinct partners logged. */
+  sparringSessions: number;
+  sparringRounds: number;
+  sparringPartners: number;
 }
 
 const MONTH_LABEL = (d: Date) => d.toLocaleDateString(localeFor(), { month: 'short' });
@@ -69,6 +73,31 @@ const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).pad
 
 const WEEK_LABEL = (d: Date) =>
   d.toLocaleDateString(localeFor(), { day: 'numeric', month: 'short' });
+
+/**
+ * Days the current week plan marks as rest, from the day the plan was made.
+ * A generated plan deliberately includes rest days; treating them as missed
+ * sessions punishes the athlete for following the plan.
+ */
+export function plannedRestDays(state: Pick<AppState, 'weekPlan'>): Set<string> {
+  const rest = new Set<string>();
+  const plan = state.weekPlan;
+  if (!plan || !Array.isArray(plan.schedule)) return rest;
+  const restWeekdays = new Set(
+    plan.schedule.filter((day) => day.type === 'rest').map((day) => day.weekday),
+  );
+  if (!restWeekdays.size) return rest;
+  const created = new Date(plan.createdAt);
+  if (Number.isNaN(created.getTime())) return rest;
+  const start = new Date(created);
+  start.setHours(0, 0, 0, 0);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  for (let day = start; day <= today; day = addDays(day, 1)) {
+    if (restWeekdays.has((day.getDay() + 6) % 7)) rest.add(dayKey(day));
+  }
+  return rest;
+}
 
 export function computeStats(state: AppState): Stats {
   const sessions = state.sessions;
@@ -85,34 +114,36 @@ export function computeStats(state: AppState): Stats {
   }
   const uniqueDays = [...dayMap.keys()].sort();
 
-  // Current streak: consecutive days ending today (or yesterday if today is untrained).
+  // A planned rest day keeps the streak alive without adding to it, so following
+  // the week plan never looks like a missed session. Today may be empty (not
+  // trained yet) or a rest day; both look back one day for the run.
+  const restDays = plannedRestDays(state);
+  const trained = new Set(uniqueDays);
+  const isTrained = (key: string) => trained.has(key);
+  const isRest = (key: string) => restDays.has(key);
+
   let streak = 0;
-  if (uniqueDays.length) {
-    const today = new Date();
-    const todayKey = dayKey(today);
-    const yesterdayKey = dayKey(addDays(today, -1));
-    const last = uniqueDays[uniqueDays.length - 1];
-    let cursor: Date | null = null;
-    if (last === todayKey) cursor = today;
-    else if (last === yesterdayKey) cursor = addDays(today, -1);
-    if (cursor) {
-      let key = dayKey(cursor);
-      let i = uniqueDays.length - 1;
-      while (i >= 0 && uniqueDays[i] === key) {
-        streak += 1;
-        cursor = addDays(cursor, -1);
-        key = dayKey(cursor);
-        i -= 1;
-      }
-    }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  let cursor = today;
+  if (!isTrained(dayKey(cursor)) && !isRest(dayKey(cursor))) cursor = addDays(cursor, -1);
+  while (isTrained(dayKey(cursor)) || isRest(dayKey(cursor))) {
+    if (isTrained(dayKey(cursor))) streak += 1;
+    cursor = addDays(cursor, -1);
   }
 
+  // Rest days join two training weeks for the record too, but only training
+  // days are counted, so a rest week cannot inflate the number.
   let longestStreak = 0;
+  const calendarDays = [...new Set([...uniqueDays, ...restDays])].sort();
   let run = 0;
   let previous: string | null = null;
-  for (const key of uniqueDays) {
-    if (previous && daysBetween(previous, key) === 1) run += 1;
-    else run = 1;
+  for (const key of calendarDays) {
+    if (previous && daysBetween(previous, key) === 1) {
+      if (isTrained(key)) run += 1;
+    } else {
+      run = isTrained(key) ? 1 : 0;
+    }
     longestStreak = Math.max(longestStreak, run);
     previous = key;
   }
@@ -190,8 +221,15 @@ export function computeStats(state: AppState): Stats {
     conditioning: 0,
     strength: 0,
     recovery: 0,
+    sparring: 0,
   } as Record<SessionType, number>;
   for (const s of sessions) byType[s.type] = (byType[s.type] ?? 0) + 1;
+
+  const sparringSessions = sessions.filter((session) => session.type === 'sparring');
+  const sparringRounds = sparringSessions.reduce((total, session) => total + (session.rounds || 0), 0);
+  const sparringPartners = new Set(
+    sparringSessions.map((session) => session.partner?.trim()).filter((name): name is string => Boolean(name)),
+  ).size;
 
   const attendedClasses = (state.calendar ?? []).filter((event) => isClassEvent(event) && event.attendedAt);
   const classWeeks = new Set(
@@ -245,6 +283,9 @@ export function computeStats(state: AppState): Stats {
     classesAttended: attendedClasses.length,
     gymSessions: attendedClasses.filter((event) => event.type === 'gym').length,
     classStreakWeeks,
+    sparringSessions: sparringSessions.length,
+    sparringRounds,
+    sparringPartners,
   };
 }
 
@@ -552,6 +593,20 @@ export const ACHIEVEMENTS: Achievement[] = [
     description: 'Complete 5 combination sessions',
     tier: 'Silver',
     earned: (s) => s.byType.combinations >= 5,
+  },
+  {
+    id: 'first-sparring',
+    name: 'Under the lights',
+    description: 'Log your first sparring session',
+    tier: 'Bronze',
+    earned: (s) => s.byType.sparring >= 1,
+  },
+  {
+    id: 'sparring-ten',
+    name: 'Ten live rounds',
+    description: 'Log 10 sparring rounds',
+    tier: 'Silver',
+    earned: (s) => s.sparringRounds >= 10,
   },
   {
     id: 'hundred-rounds',

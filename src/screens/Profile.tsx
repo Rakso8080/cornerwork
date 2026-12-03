@@ -25,6 +25,27 @@ import { Chip, Modal, PageHead, Segmented, SectionHead, Stepper, Switch } from '
 import { IconArrowRight, IconCamera, IconCheck, IconEdit, IconSound, IconSparkle, IconTimer, IconTrash, IconUsers } from '../components/Icons.tsx';
 import { AI_DEFAULT_BASE, AI_DEFAULT_MODEL, aiUsageLeft, clearAiSettings, getAiSettings, saveAiSettings, testAi } from '../lib/ai.ts';
 import { DEFAULT_TIMER, HOME_CARDS, normalizeHex } from '../lib/theme.ts';
+import {
+  deleteCloudBackup,
+  loadCloudBackup,
+  readCloudStamp,
+  saveCloudBackup,
+  type CloudStamp,
+} from '../lib/cloudBackup.ts';
+import { csvFilename, mealsCsv, sessionsCsv, weightsCsv } from '../lib/csv.ts';
+import { reminderDayLabels } from '../lib/reminders.ts';
+
+/** One download, used for the CSV exports under "Your data". */
+function saveFile(name: string, text: string, type: string) {
+  const blob = new Blob([text], { type });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  // Revoking in the same tick can cancel the download in some browsers.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 /**
  * Profile is long, so a short bar at the top jumps straight to the cards people
@@ -115,6 +136,7 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
   const [accountPassword, setAccountPassword] = useState('');
   const [accountBusy, setAccountBusy] = useState(false);
   const [accountMessage, setAccountMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [accountFormOpen, setAccountFormOpen] = useState(false);
   const [prefs, setPrefs] = useState<NotificationPrefs | null>(null);
   const [prefsBusy, setPrefsBusy] = useState(false);
   const [restorePreview, setRestorePreview] = useState<AppState | null>(null);
@@ -122,6 +144,9 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
   const [restoreNotice, setRestoreNotice] = useState('');
   const [draftAche, setDraftAche] = useState<AcheArea | null>(null);
   const [localBackup, setLocalBackup] = useState(() => readLocalBackup());
+  const [cloudStamp, setCloudStamp] = useState<CloudStamp | null>(() => readCloudStamp());
+  const [cloudBusy, setCloudBusy] = useState(false);
+  const [cloudMessage, setCloudMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   useT();
   const [updateState, setUpdateState] = useState<'idle' | 'checking' | 'current' | 'new' | 'error'>('idle');
   const checkUpdate = async () => {
@@ -154,6 +179,79 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
     },
     [],
   );
+
+  const backupNow = async () => {
+    setCloudBusy(true);
+    setCloudMessage(null);
+    try {
+      const stamp = await saveCloudBackup(state);
+      setCloudStamp(stamp);
+      setCloudMessage({ tone: 'ok', text: t('Backup saved.') });
+    } catch (error) {
+      setCloudMessage({
+        tone: 'error',
+        text: error instanceof Error ? error.message : t('Backup saved.'),
+      });
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const restoreCloud = async () => {
+    setCloudBusy(true);
+    setCloudMessage(null);
+    try {
+      const row = await loadCloudBackup();
+      if (!row) {
+        setCloudMessage({ tone: 'error', text: t('No cloud backup yet.') });
+        return;
+      }
+      // The same validation as a restored file, so a damaged payload cannot
+      // replace a working history with something half-parsed.
+      const parsed = parseBackup(JSON.stringify(row.state));
+      if (!parsed.ok) {
+        setCloudMessage({ tone: 'error', text: parsed.error });
+        return;
+      }
+      const confirmed = window.confirm(
+        t(
+          'Restoring replaces everything currently in this browser: {sessions} sessions and {workouts} custom workouts. Export first if you want to keep what is here. This cannot be undone.',
+          { sessions: state.sessions.length, workouts: state.customWorkouts.length },
+        ),
+      );
+      if (!confirmed) return;
+      restoreState(parsed.state);
+      setCloudMessage({
+        tone: 'ok',
+        text: t('Backup restored: {count} sessions.', { count: parsed.state.sessions.length }),
+      });
+    } catch (error) {
+      setCloudMessage({
+        tone: 'error',
+        text: error instanceof Error ? error.message : t('Backup restored.'),
+      });
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const removeCloud = async () => {
+    if (!window.confirm(t('Delete the cloud backup?'))) return;
+    setCloudBusy(true);
+    setCloudMessage(null);
+    try {
+      await deleteCloudBackup();
+      setCloudStamp(null);
+      setCloudMessage({ tone: 'ok', text: t('Backup deleted.') });
+    } catch (error) {
+      setCloudMessage({
+        tone: 'error',
+        text: error instanceof Error ? error.message : t('Backup deleted.'),
+      });
+    } finally {
+      setCloudBusy(false);
+    }
+  };
 
   const copyInstallLink = async () => {
     try {
@@ -267,6 +365,16 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
     setAccountBusy(false);
     setAccountMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
     if (result.ok) setAccountPassword('');
+  };
+
+  const resendConfirmation = async () => {
+    const email = social.accountPendingEmail ?? accountEmail;
+    if (!email.trim()) return;
+    setAccountBusy(true);
+    setAccountMessage(null);
+    const result = await social.resendConfirmation(email);
+    setAccountBusy(false);
+    setAccountMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
   };
 
   const saveAiKey = () => {
@@ -530,71 +638,108 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
           </div>
         ) : (
           <>
-            <p className="small muted">{t("Your Circle currently lives on this device. Save an email and password to use the same Circle on another phone. Training history stays on each device.")}</p>
-            <label className="field">
-              <span className="eyebrow">{t("Email")}</span>
-              <input
-                className="input"
-                type="email"
-                autoComplete="email"
-                inputMode="email"
-                placeholder={t("you@example.com")}
-                value={accountEmail}
-                onChange={(event) => {
-                  setAccountEmail(event.target.value);
-                  setAccountMessage(null);
-                }}
-              />
-            </label>
-            <label className="field">
-              <span className="eyebrow">{t("Password")}</span>
-              <input
-                className="input"
-                type="password"
-                autoComplete="current-password"
-                placeholder={t("At least 8 characters")}
-                value={accountPassword}
-                onChange={(event) => {
-                  setAccountPassword(event.target.value);
-                  setAccountMessage(null);
-                }}
-              />
-            </label>
+            <div className="install-state">
+              <IconCheck size={18} />
+              <p className="small">
+                <strong>{t('Signed in on this device')}</strong>. {t('No account needed to train or chat.')}
+              </p>
+            </div>
             {social.accountPendingEmail && (
-              <p className="notice">Confirm {social.accountPendingEmail} from your inbox, then sign in here.</p>
+              <p className="notice">
+                {t('Confirm {email} from your inbox, then sign in on your other phone.', {
+                  email: social.accountPendingEmail,
+                })}
+              </p>
+            )}
+            {(social.accountPendingEmail || (accountFormOpen && accountEmail.trim())) && (
+              <button
+                type="button"
+                className="text-link"
+                disabled={accountBusy}
+                onClick={() => void resendConfirmation()}
+              >
+                {accountBusy ? t('Sending…') : t('Resend email')}
+              </button>
             )}
             {accountMessage && (
               <p className={accountMessage.tone === 'ok' ? 'notice' : 'form-error'} role="status">
                 {accountMessage.text}
               </p>
             )}
-            <div className="combo-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={accountBusy || !accountEmail.trim() || accountPassword.length < 8}
-                onClick={() => void saveAccount()}
-              >
-                {accountBusy ? 'Saving…' : t('Save this account')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                disabled={accountBusy || !accountEmail.trim() || !accountPassword}
-                onClick={() => void signInAccount()}
-              >
-                {t('Sign in')}
-              </button>
-            </div>
             <button
               type="button"
               className="text-link mt-12"
-              disabled={accountBusy || !accountEmail.trim()}
-              onClick={() => void forgotPassword()}
+              aria-expanded={accountFormOpen}
+              onClick={() => {
+                setAccountFormOpen((open) => !open);
+                setAccountMessage(null);
+              }}
             >
-              {t('Forgot password?')}
+              {accountFormOpen ? t('Hide account options') : t('Use this Circle on another phone')}
             </button>
-            <p className="tiny muted mt-12">{t("Already saved this Circle? Sign in with the same email and password. If your project requires email confirmation, confirm your inbox once before signing in.")}</p>
+            {accountFormOpen && (
+              <>
+                <p className="tiny muted mt-12">
+                  {t('Save an email and password to open the same Circle on another phone. Training history stays on each device.')}
+                </p>
+                <label className="field">
+                  <span className="eyebrow">{t("Email")}</span>
+                  <input
+                    className="input"
+                    type="email"
+                    autoComplete="email"
+                    inputMode="email"
+                    placeholder={t("you@example.com")}
+                    value={accountEmail}
+                    onChange={(event) => {
+                      setAccountEmail(event.target.value);
+                      setAccountMessage(null);
+                    }}
+                  />
+                </label>
+                <label className="field">
+                  <span className="eyebrow">{t("Password")}</span>
+                  <input
+                    className="input"
+                    type="password"
+                    autoComplete="current-password"
+                    placeholder={t("At least 8 characters")}
+                    value={accountPassword}
+                    onChange={(event) => {
+                      setAccountPassword(event.target.value);
+                      setAccountMessage(null);
+                    }}
+                  />
+                </label>
+                <div className="combo-actions">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={accountBusy || !accountEmail.trim() || accountPassword.length < 8}
+                    onClick={() => void saveAccount()}
+                  >
+                    {accountBusy ? 'Saving…' : t('Save this account')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    disabled={accountBusy || !accountEmail.trim() || !accountPassword}
+                    onClick={() => void signInAccount()}
+                  >
+                    {t('Sign in')}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="text-link mt-12"
+                  disabled={accountBusy || !accountEmail.trim()}
+                  onClick={() => void forgotPassword()}
+                >
+                  {t('Forgot password?')}
+                </button>
+                <p className="tiny muted mt-12">{t("Already saved this Circle? Sign in with the same email and password. If your project requires email confirmation, confirm your inbox once before signing in.")}</p>
+              </>
+            )}
           </>
         )}
       </section>
@@ -693,6 +838,51 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
             </button>
           </>
         )}
+        <div className="divider" />
+        <SectionHead title={t('Daily nudge')} />
+        <Switch
+          checked={state.reminder.enabled}
+          onChange={(value) => update({ reminder: { ...state.reminder, enabled: value } })}
+          label={t('Daily nudge')}
+          hint={t('A reminder on the days you plan to train.')}
+        />
+        {state.reminder.enabled && (
+          <>
+            <p className="eyebrow mt-12">{t('Reminder days')}</p>
+            <div className="chip-wrap">
+              {reminderDayLabels().map((day) => (
+                <Chip
+                  key={day.index}
+                  active={state.reminder.days.includes(day.index)}
+                  onClick={() => {
+                    const days = state.reminder.days.includes(day.index)
+                      ? state.reminder.days.filter((item) => item !== day.index)
+                      : [...state.reminder.days, day.index].sort((a, b) => a - b);
+                    update({
+                      reminder: { ...state.reminder, days: days.length ? days : [day.index] },
+                    });
+                  }}
+                >
+                  {day.label}
+                </Chip>
+              ))}
+            </div>
+            <label className="field mt-12">
+              <span className="eyebrow">{t('Reminder time')}</span>
+              <input
+                className="input"
+                type="time"
+                value={state.reminder.time}
+                onChange={(event) =>
+                  update({
+                    reminder: { ...state.reminder, time: event.target.value || state.reminder.time },
+                  })
+                }
+              />
+            </label>
+          </>
+        )}
+        <p className="tiny muted mt-12">{t('While CORNERWORK is open. A closed app cannot wake itself.')}</p>
       </section>
 
       <section className="card">
@@ -1277,6 +1467,76 @@ export default function Profile({ navigate }: { navigate: (path: string) => void
         {restoreNotice && (
           <p className="notice mt-12" role="status">
             {restoreNotice}
+          </p>
+        )}
+
+        <div className="divider" />
+        <p className="eyebrow">{t('CSV')}</p>
+        <div className="combo-actions mt-8">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={!state.sessions.length}
+            onClick={() => saveFile(csvFilename('sessions'), sessionsCsv(state.sessions), 'text/csv')}
+          >
+            {t('Sessions CSV')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={!state.meals.length}
+            onClick={() => saveFile(csvFilename('food'), mealsCsv(state.meals), 'text/csv')}
+          >
+            {t('Food CSV')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={!state.weights.length}
+            onClick={() => saveFile(csvFilename('weight'), weightsCsv(state.weights), 'text/csv')}
+          >
+            {t('Weight CSV')}
+          </button>
+        </div>
+        <p className="tiny muted mt-8">{t('CSV files open in a spreadsheet.')}</p>
+
+        <div className="divider" />
+        <SectionHead title={t('Cloud backup')} />
+        {social.configured && social.session ? (
+          <>
+            <div className="combo-actions">
+              <button type="button" className="btn btn-ghost" disabled={cloudBusy} onClick={() => void backupNow()}>
+                {t('Back up')}
+              </button>
+              <button type="button" className="btn btn-ghost" disabled={cloudBusy} onClick={() => void restoreCloud()}>
+                {t('Restore')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={cloudBusy || !cloudStamp}
+                onClick={() => void removeCloud()}
+              >
+                {t('Delete')}
+              </button>
+            </div>
+            <p className="tiny muted mt-8">
+              {cloudStamp
+                ? t('Last backup: {when}', {
+                    when: new Date(cloudStamp.at).toLocaleString(localeFor(), {
+                      dateStyle: 'short',
+                      timeStyle: 'short',
+                    }),
+                  })
+                : t('No cloud backup yet.')}
+            </p>
+          </>
+        ) : (
+          <p className="small muted">{t('Sign in to your Circle to back up your history.')}</p>
+        )}
+        {cloudMessage && (
+          <p className={cloudMessage.tone === 'ok' ? 'notice mt-8' : 'form-error mt-8'} role="status">
+            {cloudMessage.text}
           </p>
         )}
       </section>

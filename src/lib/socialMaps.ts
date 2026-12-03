@@ -14,9 +14,31 @@ import type {
   ConversationSummary,
   CrewInvite,
   FriendClassPlan,
+  GymPresence,
 } from '../types.ts';
 import { snapshotForState } from './share.ts';
 import { t } from './i18n.ts';
+
+/** Presence arrives as jsonb, so accept either the camel or snake field style. */
+export function mapPresence(raw: Record<string, unknown>): GymPresence {
+  return {
+    userId: String(raw.userId ?? raw.user_id ?? ''),
+    gym: String(raw.gym ?? ''),
+    until: String(raw.until ?? ''),
+    label: raw.label != null ? String(raw.label) : undefined,
+    kind: raw.kind === 'class' || raw.kind === 'gym' ? raw.kind : 'manual',
+    source: raw.source === 'calendar' ? 'calendar' : 'manual',
+  };
+}
+
+/** What friends read: a calendar label, or "At <gym>" for older rows. */
+export function presenceStatusLabel(entry: Pick<GymPresence, 'gym' | 'label'>): string {
+  const label = entry.label?.trim();
+  if (label) return label;
+  const gym = entry.gym?.trim();
+  if (!gym) return '';
+  return /^at\s/i.test(gym) ? gym : t('At {place}', { place: gym });
+}
 
 /** Supabase rejects with plain objects, so read `message` before falling back. */
 export function friendlyError(error: unknown): string {
@@ -29,6 +51,11 @@ export function friendlyError(error: unknown): string {
   // The client aborts a request after 12 s, and an offline phone fails at once.
   if (/abort|timed out|timeout|failed to fetch|network ?error|load failed/i.test(message)) {
     return t('The Circle server did not answer in time. Check your connection, then try again.');
+  }
+  if (/email[_ ]not[_ ]confirmed/i.test(message)) {
+    return t(
+      'Confirm your email first: open the link in your inbox, then sign in. Tap "Resend email" below if it never arrived.',
+    );
   }
   if (/anonymous/i.test(message) && /disabled|not enabled/i.test(message)) {
     return 'Anonymous sign-ins are disabled in Supabase. Enable Authentication → Providers → Anonymous, then retry.';

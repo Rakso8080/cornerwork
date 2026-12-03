@@ -9,6 +9,7 @@ import {
   classMinutes,
   classSessionRecord,
   classWhenLabel,
+  currentTrainingStatus,
   dueClassReminder,
   friendsAt,
   nextClassEvent,
@@ -155,6 +156,44 @@ test('a class reminder fires inside its window only', () => {
   assert.equal(dueClassReminder([event], new Date('2026-12-04T16:30:00')), null);
   assert.equal(dueClassReminder([event], new Date('2026-12-04T18:05:00')), null);
   assert.equal(dueClassReminder([{ ...event, rsvp: 'not-going' }], new Date('2026-12-04T17:30:00')), null);
+});
+
+test('a running class becomes a training status', () => {
+  const event = classEvent({ location: 'The Ring' });
+  const now = new Date('2026-12-04T18:30:00');
+  const status = currentTrainingStatus([event], now);
+  assert.ok(status);
+  assert.equal(status.eventId, 'class-1');
+  assert.equal(status.label, 'Boxing class');
+  // No coach and no schedule, so the place stays private.
+  assert.equal(status.place, '');
+  assert.equal(status.kind, 'class');
+  const booked = currentTrainingStatus([classEvent({ coach: 'Mia', location: 'The Ring' })], now);
+  assert.equal(booked?.label, 'Boxing class');
+  assert.equal(booked?.place, 'The Ring');
+  assert.equal(status.endsAt, new Date('2026-12-04T19:00:00').toISOString());
+  // The start is included, the end is not.
+  assert.equal(currentTrainingStatus([event], new Date('2026-12-04T18:00:00'))?.eventId, 'class-1');
+  assert.equal(currentTrainingStatus([event], new Date('2026-12-04T19:00:00')), null);
+  assert.equal(currentTrainingStatus([event], new Date('2026-12-04T17:59:00')), null);
+});
+
+test('a training status skips all-day, private, declined and non-class entries', () => {
+  const now = new Date('2026-12-04T18:30:00');
+  assert.equal(currentTrainingStatus([classEvent({ start: undefined })], now), null);
+  assert.equal(currentTrainingStatus([classEvent({ shared: false })], now), null);
+  assert.equal(currentTrainingStatus([classEvent({ rsvp: 'not-going' })], now), null);
+  assert.equal(currentTrainingStatus([classEvent({ type: 'cardio' })], now), null);
+});
+
+test('the earliest running session wins when two overlap', () => {
+  const now = new Date('2026-12-04T18:30:00');
+  const gym = classEvent({ id: 'gym-1', title: 'Gym session', type: 'gym', start: '18:00' });
+  const earlier = classEvent({ id: 'class-2', start: '17:30', duration: 90 });
+  const status = currentTrainingStatus([gym, earlier], now);
+  assert.equal(status?.eventId, 'class-2');
+  assert.equal(status?.kind, 'class');
+  assert.equal(status?.endsAt, new Date('2026-12-04T19:00:00').toISOString());
 });
 
 test('friends at the same session are matched by start and kind', () => {
@@ -764,11 +803,14 @@ test('body weight keeps one reading per day and reports the trend', async () => 
 });
 
 test('the AI ceiling rolls over at midnight', async () => {
-  const { AI_DAILY_CAP, aiCallsLeft, consumeAiCall, rollUsage } = await import('../src/lib/quota.ts');
-  assert.deepEqual(rollUsage({ day: '2026-01-01', count: 7 }, '2026-12-01'), { day: '2026-12-01', count: 0 });
-  assert.deepEqual(rollUsage(null, '2026-12-01'), { day: '2026-12-01', count: 0 });
+  const { AI_DAILY_CAP, aiCallsLeft, consumeAiCall, rollUsage, todayKey } = await import('../src/lib/quota.ts');
+  // The day is taken from the clock: a hardcoded date stops being "today"
+  // after that date and would read as a rollover instead of the same day.
+  const today = todayKey();
+  assert.deepEqual(rollUsage({ day: '2026-01-01', count: 7 }, today), { day: today, count: 0 });
+  assert.deepEqual(rollUsage(null, today), { day: today, count: 0 });
   assert.equal(aiCallsLeft(null), AI_DAILY_CAP);
-  let usage = consumeAiCall({ day: '2026-12-01', count: 19 }, AI_DAILY_CAP);
+  let usage = consumeAiCall({ day: today, count: 19 }, AI_DAILY_CAP);
   assert.equal(aiCallsLeft(usage), 0);
   usage = consumeAiCall(usage, AI_DAILY_CAP);
   assert.equal(usage.count, AI_DAILY_CAP);
@@ -1006,4 +1048,261 @@ test('returning to the window re-reads the system theme', async () => {
   win.dispatchEvent(new Event('focus'));
   media.dispatchEvent(new Event('change'));
   assert.equal(paints, 1);
+});
+
+function restDayState(patch: Partial<AppState>): AppState {
+  return {
+    sessions: [],
+    calendar: [],
+    checkins: [],
+    meals: [],
+    weights: [],
+    measurements: [],
+    ...patch,
+  } as unknown as AppState;
+}
+
+function sessionOn(date: Date, extra: Partial<import('../src/types.ts').SessionRecord> = {}) {
+  const day = new Date(date);
+  day.setHours(12, 0, 0, 0);
+  return {
+    id: `s-${day.getTime()}`,
+    planId: 'manual',
+    title: 'Session',
+    type: 'boxing' as const,
+    startedAt: day.toISOString(),
+    endedAt: new Date(day.getTime() + 30 * 60_000).toISOString(),
+    durationSec: 1800,
+    rounds: 3,
+    exercises: [],
+    level: 'Beginner' as const,
+    ...extra,
+  };
+}
+
+test('a planned rest day keeps the streak alive without adding to it', () => {
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+  const gap = new Date(today);
+  gap.setDate(gap.getDate() - 1);
+  const earlier = new Date(today);
+  earlier.setDate(earlier.getDate() - 2);
+  const restWeekday = (gap.getDay() + 6) % 7;
+  const weekPlan = {
+    id: 'week-1',
+    createdAt: new Date(today.getTime() - 10 * 86_400_000).toISOString(),
+    goal: 'All-round' as const,
+    level: 'Beginner' as const,
+    minutes: 30,
+    days: [],
+    schedule: Array.from({ length: 7 }, (_, weekday) => ({
+      weekday,
+      type: weekday === restWeekday ? ('rest' as const) : ('boxing' as const),
+      title: 'Day',
+      detail: '',
+      focus: '',
+      minutes: 30,
+    })),
+    note: '',
+  };
+  const sessions = [sessionOn(today), sessionOn(earlier)];
+  const withoutPlan = computeStats(restDayState({ sessions }));
+  const withPlan = computeStats(restDayState({ sessions, weekPlan }));
+  assert.equal(withoutPlan.streak, 1);
+  assert.equal(withPlan.streak, 2);
+  assert.equal(withPlan.longestStreak, 2);
+});
+
+test('a hand-logged session counts and keeps the sparring partner', async () => {
+  const { manualSessionRecord } = await import('../src/lib/manualSession.ts');
+  const record = manualSessionRecord(
+    { type: 'sparring', date: '2026-12-01', minutes: 40, rounds: 6, partner: '  Maya  ', notes: ' worked the jab ' },
+    'Intermediate',
+  );
+  assert.ok(record);
+  assert.equal(record.type, 'sparring');
+  assert.equal(record.durationSec, 2400);
+  assert.equal(record.partner, 'Maya');
+  assert.equal(record.rounds, 6);
+  assert.equal(record.source, 'manual');
+  assert.equal(manualSessionRecord({ type: 'boxing', date: '2026-12-01', minutes: 0, rounds: 0 }, 'Beginner'), null);
+});
+
+test('CSV export quotes commas and quotes and starts with a header', async () => {
+  const { csvCell, sessionsCsv } = await import('../src/lib/csv.ts');
+  assert.equal(csvCell('a,b'), '"a,b"');
+  assert.equal(csvCell('say "hi"'), '"say ""hi"""');
+  const csv = sessionsCsv([
+    sessionOn(new Date('2026-12-01T12:00:00'), { partner: 'Maya, "the wall"', notes: 'good' }),
+  ]);
+  const [head, row] = csv.split('\n');
+  assert.match(head, /^date,time,title,type,minutes,rounds/);
+  assert.ok(row.includes('"Maya, ""the wall"""'));
+});
+
+test('measurements merge by day and report change over time', async () => {
+  const { latestMeasurement, measurementChange, sanitizeMeasurements, upsertMeasurement } = await import(
+    '../src/lib/measurements.ts'
+  );
+  let list = upsertMeasurement([], '2026-11-01', { waist: 82, chest: 102 });
+  list = upsertMeasurement(list, '2026-11-29', { waist: 80 });
+  assert.equal(list.length, 2);
+  assert.equal(latestMeasurement(list)?.waist, 80);
+  assert.equal(measurementChange(list, 'waist'), -2);
+  assert.equal(upsertMeasurement(list, '2026-11-29', { waist: null }).length, 1);
+  assert.equal(sanitizeMeasurements([{ id: 'x', date: '2026-11-01', waist: 999 }]).length, 0);
+});
+
+test('the daily nudge fires only in its window on chosen days', async () => {
+  const { reminderDue, sanitizeReminder } = await import('../src/lib/reminders.ts');
+  const monday = new Date('2026-11-30T18:10:00');
+  const reminder = { enabled: true, days: [0], time: '18:00' };
+  assert.equal(reminderDue(reminder, monday), true);
+  assert.equal(reminderDue({ ...reminder, enabled: false }, monday), false);
+  assert.equal(reminderDue({ ...reminder, days: [1] }, monday), false);
+  assert.equal(reminderDue(reminder, new Date('2026-11-30T19:00:00')), false);
+  assert.deepEqual(sanitizeReminder({ enabled: 'yes', days: [9, 2], time: '25:00' }), {
+    enabled: false,
+    days: [2],
+    time: '18:00',
+  });
+});
+
+test('the nudge is silent once a session is logged or the window has passed', async () => {
+  const { shouldRemind } = await import('../src/lib/reminders.ts');
+  const reminder = { enabled: true, days: [0], time: '18:00' };
+  const due = new Date('2026-11-30T18:10:00');
+  assert.equal(shouldRemind(reminder, [], due), true);
+  assert.equal(
+    shouldRemind(reminder, [{ startedAt: new Date('2026-11-30T08:00:00').toISOString() }], due),
+    false,
+  );
+  assert.equal(shouldRemind(reminder, [], new Date('2026-11-30T18:45:00')), false);
+  assert.equal(shouldRemind({ ...reminder, days: [1] }, [], due), false);
+});
+
+test('CSV keeps a newline, comma and quote inside one quoted cell', async () => {
+  const { sessionsCsv } = await import('../src/lib/csv.ts');
+  const csv = sessionsCsv([
+    sessionOn(new Date('2026-12-01T12:00:00'), { notes: 'Line one, "quoted"\nline two' }),
+  ]);
+  assert.ok(csv.includes('"Line one, ""quoted""\nline two"'));
+  // The record still round-trips as one logical row when parsed as RFC 4180.
+  const rows: string[][] = [];
+  let cell = '';
+  let row: string[] = [];
+  let quoted = false;
+  for (let i = 0; i < csv.length; i += 1) {
+    const ch = csv[i];
+    if (quoted) {
+      if (ch === '"' && csv[i + 1] === '"') {
+        cell += '"';
+        i += 1;
+      } else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else if (ch !== '\r') cell += ch;
+  }
+  row.push(cell);
+  rows.push(row);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1][10], 'Line one, "quoted"\nline two');
+});
+
+test('a Circle sign-in that needs email confirmation says what to do', async () => {
+  const { friendlyError } = await import('../src/lib/socialMaps.ts');
+  const message = friendlyError({ message: 'Email not confirmed' });
+  assert.match(message, /confirm your email first/i);
+  assert.match(message, /Resend email/);
+  assert.match(friendlyError({ message: 'email_not_confirmed' }), /confirm your email first/i);
+  assert.equal(friendlyError({ message: 'Something else broke' }), 'Something else broke');
+});
+
+test('monthly and yearly ranges cover the right days and step back', async () => {
+  const { periodRange, previousPeriod } = await import('../src/lib/periods.ts');
+  const month = periodRange('month', new Date(2026, 11, 15));
+  assert.equal(month.start, '2026-12-01');
+  assert.equal(month.end, '2027-01-01');
+  const year = periodRange('year', new Date(2026, 11, 15));
+  assert.equal(year.start, '2026-01-01');
+  assert.equal(year.end, '2027-01-01');
+  assert.equal(previousPeriod(month).start, '2026-11-01');
+  assert.equal(previousPeriod(year).start, '2025-01-01');
+});
+
+test('a monthly or yearly recap totals, compares and reads body change', async () => {
+  const { bodyChangeWithin, goalPercent, periodGoal, periodRange, periodRecap, periodRecapText, periodTotals } =
+    await import('../src/lib/periods.ts');
+  const at = (day: string) => new Date(`${day}T18:00:00`).toISOString();
+  const session = (id: string, day: string, minutes: number, rounds = 0) => ({
+    id,
+    planId: 'plan',
+    title: 'Session',
+    type: 'boxing' as const,
+    startedAt: at(day),
+    endedAt: at(day),
+    durationSec: minutes * 60,
+    rounds,
+    exercises: [],
+  });
+  const sessions = [
+    session('a', '2026-12-02', 30, 3),
+    session('b', '2026-12-15', 60, 6),
+    session('c', '2026-11-10', 45),
+    session('d', '2025-12-02', 20),
+  ];
+  const month = periodRange('month', new Date(2026, 11, 15));
+  const totals = periodTotals(sessions as never, month);
+  assert.deepEqual(
+    { sessions: totals.sessions, minutes: totals.minutes, rounds: totals.rounds, days: totals.days },
+    { sessions: 2, minutes: 90, rounds: 9, days: 2 },
+  );
+  assert.ok(totals.kcal > 0);
+  assert.equal(periodTotals(sessions as never, periodRange('year', new Date(2026, 5, 1))).sessions, 3);
+
+  const weights = [
+    { date: '2026-12-03', kg: 80 },
+    { date: '2026-12-20', kg: 78.8 },
+    { date: '2026-11-01', kg: 85 },
+  ];
+  const measurements = [
+    { id: 'm1', date: '2026-12-01', waist: 82 },
+    { id: 'm2', date: '2026-12-28', waist: 80 },
+  ];
+  const recap = periodRecap('month', new Date(2026, 11, 15), sessions as never, weights, measurements);
+  assert.equal(recap.previousTotals.sessions, 1);
+  assert.equal(recap.sessionsChange, 100);
+  assert.equal(recap.body.weightKg, -1.2);
+  assert.equal(recap.body.waistCm, -2);
+  // One reading is a start, not a trend.
+  assert.equal(bodyChangeWithin(month, [{ date: '2026-12-03', kg: 80 }], []).weightKg, null);
+  assert.equal(bodyChangeWithin(month, [], []).waistCm, null);
+
+  const goals = {
+    weeklyDays: 3,
+    weeklyMinutes: 90,
+    weeklyRounds: 20,
+    monthlySessions: 12,
+    monthlyMinutes: 360,
+    yearlySessions: 144,
+    yearlyMinutes: 4320,
+  };
+  assert.deepEqual(periodGoal('year', goals), { sessions: 144, minutes: 4320 });
+  assert.deepEqual(periodGoal('month', goals), { sessions: 12, minutes: 360 });
+  assert.equal(goalPercent(6, 12), 50);
+  assert.equal(goalPercent(30, 12), 100);
+  assert.equal(goalPercent(0, 0), 0);
+
+  const text = periodRecapText(recap, periodGoal('month', goals));
+  assert.ok(text.includes(recap.range.label));
+  assert.match(text, /2/);
+  assert.match(text, /90/);
 });

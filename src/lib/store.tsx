@@ -21,6 +21,8 @@ import { overlappingClass } from './classes.ts';
 import { dayKey } from './format.ts';
 import { pruneMeals, sanitizeFavourites } from './nutrition.ts';
 import { sanitizeWeights } from './weights.ts';
+import { sanitizeMeasurements } from './measurements.ts';
+import { DEFAULT_REMINDER, sanitizeReminder } from './reminders.ts';
 import {
   DEFAULT_TIMER,
   HOME_CARDS,
@@ -102,6 +104,7 @@ const DEFAULT_SETTINGS: Settings = {
   startScreen: 'home',
   chatStyle: 'bubbles',
   chatTextSize: 'normal',
+  shareTrainingStatus: false,
   motion: 'full',
   textScale: 'normal',
   density: 'comfortable',
@@ -117,6 +120,10 @@ const DEFAULT_GOALS: Goals = {
   weeklyDays: 3,
   weeklyMinutes: 90,
   weeklyRounds: 20,
+  monthlySessions: 12,
+  monthlyMinutes: 360,
+  yearlySessions: 144,
+  yearlyMinutes: 4320,
 };
 
 const DEFAULT_NUTRITION: NutritionProfile = {
@@ -152,6 +159,8 @@ function freshState(): AppState {
     aches: [],
     weights: [],
     favouriteMeals: [],
+    measurements: [],
+    reminder: { ...DEFAULT_REMINDER, days: [...DEFAULT_REMINDER.days] },
   };
 }
 
@@ -171,6 +180,7 @@ function normalizeSettings(parsed: Partial<Settings> | undefined): Settings {
     homeCards: sanitizeHomeCards(merged.homeCards),
     timerDefaults: sanitizeTimer(merged.timerDefaults),
     bellWarning: merged.bellWarning !== false,
+    shareTrainingStatus: merged.shareTrainingStatus === true,
     accentHex: normalizeHex(merged.accentHex) ?? undefined,
     volume: Math.min(1, Math.max(0, Number.isFinite(merged.volume) ? merged.volume : 0.8)),
   };
@@ -214,6 +224,8 @@ function normalizeState(parsed: Partial<AppState>): AppState {
     aches: Array.isArray(parsed.aches) ? parsed.aches : [],
     weights: sanitizeWeights(parsed.weights),
     favouriteMeals: sanitizeFavourites(parsed.favouriteMeals),
+    measurements: sanitizeMeasurements(parsed.measurements),
+    reminder: sanitizeReminder(parsed.reminder),
     weekPlan: parsed.weekPlan,
   };
 }
@@ -412,16 +424,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const completeOnboarding = useCallback((profile: Profile) => {
-    setState((s) => ({
-      ...s,
-      profile,
-      onboarded: true,
-      goals: {
-        weeklyDays: profile.daysPerWeek,
-        weeklyMinutes: profile.daysPerWeek * profile.duration,
-        weeklyRounds: profile.daysPerWeek * 6,
-      },
-    }));
+    setState((s) => {
+      const weeklyMinutes = profile.daysPerWeek * profile.duration;
+      return {
+        ...s,
+        profile,
+        onboarded: true,
+        goals: {
+          ...s.goals,
+          weeklyDays: profile.daysPerWeek,
+          weeklyMinutes,
+          weeklyRounds: profile.daysPerWeek * 6,
+          monthlySessions: profile.daysPerWeek * 4,
+          monthlyMinutes: weeklyMinutes * 4,
+          yearlySessions: profile.daysPerWeek * 52,
+          yearlyMinutes: weeklyMinutes * 52,
+        },
+      };
+    });
   }, []);
 
   const setSettings = useCallback((patch: Partial<Settings>) => {

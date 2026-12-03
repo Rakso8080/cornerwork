@@ -1,9 +1,18 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ActivityLevel, MealEntry, NutritionGoal, NutritionSex } from '../types.ts';
 import { useStore } from '../lib/store.tsx';
 import { getLang, localeFor, t, tr, useT } from '../lib/i18n.ts';
 import { aiConfigured, estimateMeal, estimateMealPhoto, suggestMeals, type MealIdea } from '../lib/ai.ts';
 import { fileToMealPhoto } from '../lib/image.ts';
+import {
+  deleteMealPhoto,
+  dropOrphanMealPhotos,
+  listMealPhotos,
+  mealPhotoToKeep,
+  photosSupported,
+  saveMealPhoto,
+} from '../lib/photos.ts';
+import PhotoCapture from '../components/PhotoCapture.tsx';
 import {
   ACTIVITY_FACTOR,
   GOAL_DELTA,
@@ -27,7 +36,7 @@ import { isValidBarcode, lookupBarcode, type BarcodeFood } from '../lib/food.ts'
 import { addDays, dayKey, uid } from '../lib/format.ts';
 import { sessionKcal } from '../lib/calories.ts';
 import { Chip, Modal, PageHead, ProgressBar, Ring, SectionHead, Segmented, Stepper } from '../components/ui.tsx';
-import { IconCamera, IconFlame, IconPin, IconPlus, IconQr, IconSparkle, IconTrash } from '../components/Icons.tsx';
+import { IconCamera, IconClose, IconFlame, IconPin, IconPlus, IconQr, IconSparkle, IconTrash } from '../components/Icons.tsx';
 
 const LOG_MODES = ['Describe', 'Photo', 'Barcode', 'Manual'] as const;
 
@@ -89,6 +98,9 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoHint, setPhotoHint] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [keepPhoto, setKeepPhoto] = useState(false);
+  const [mealPhotos, setMealPhotos] = useState<Record<string, string>>({});
   const [manual, setManual] = useState({ name: '', kcal: '', protein: '', carbs: '', fat: '' });
   const [ideas, setIdeas] = useState<MealIdea[]>([]);
   const [goalsOpen, setGoalsOpen] = useState(false);
@@ -107,6 +119,32 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
     if (!entries.length) return;
     update({ meals: [...state.meals, ...entries] });
   };
+
+  // Kept meal photos live in IndexedDB; the log only knows the meal ids. A photo
+  // whose entry was deleted or aged out is removed instead of lingering.
+  useEffect(() => {
+    if (!photosSupported()) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const photos = await listMealPhotos();
+        const mealIds = state.meals.map((meal) => meal.id);
+        await dropOrphanMealPhotos(photos, mealIds);
+        if (cancelled) return;
+        const kept = new Set(mealIds);
+        setMealPhotos(
+          Object.fromEntries(
+            photos.filter((photo) => kept.has(photo.mealId)).map((photo) => [photo.mealId, photo.dataUrl]),
+          ),
+        );
+      } catch {
+        /* photos are a nicety; the log still works without them */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [state.meals]);
 
   const describeWithAi = async () => {
     setBusy(true);
@@ -165,26 +203,47 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
     }
   };
 
-  const acceptEstimate = () => {
+  const acceptEstimate = async () => {
     if (!estimate) return;
-    addEntries(
-      estimate.map((item) => ({
-        id: newId(),
-        at: new Date().toISOString(),
-        name: item.name,
-        ...(item.grams ? { grams: item.grams } : {}),
-        kcal: item.kcal,
-        protein: item.protein,
-        carbs: item.carbs,
-        fat: item.fat,
-        source: 'ai',
-      })),
-    );
+    const at = new Date().toISOString();
+    const entries: MealEntry[] = estimate.map((item) => ({
+      id: newId(),
+      at,
+      name: item.name,
+      ...(item.grams ? { grams: item.grams } : {}),
+      kcal: item.kcal,
+      protein: item.protein,
+      carbs: item.carbs,
+      fat: item.fat,
+      source: 'ai',
+    }));
+    // The numbers are saved either way. The photo only stays if it was asked for,
+    // and it is written before the entry so the reload below sees both.
+    const keptPhoto = mealPhotoToKeep(keepPhoto, photo, entries[0]?.id ?? null, at);
+    if (keptPhoto) {
+      try {
+        await saveMealPhoto(keptPhoto);
+        setMealPhotos((current) => ({ ...current, [keptPhoto.mealId]: keptPhoto.dataUrl }));
+      } catch {
+        /* a failed photo write must not stop the meal from being logged */
+      }
+    }
+    addEntries(entries);
+
+    const hadPhoto = Boolean(photo);
     setEstimate(null);
     setDescription('');
     setPhoto(null);
     setPhotoHint('');
-    setMessage({ tone: 'ok', text: t('Added to today.') });
+    setKeepPhoto(false);
+    setMessage({
+      tone: 'ok',
+      text: hadPhoto
+        ? keptPhoto
+          ? t('Added to today, photo kept.')
+          : t('Added to today. The photo was deleted — only the numbers were saved.')
+        : t('Added to today.'),
+    });
   };
 
   const addManual = () => {
@@ -212,6 +271,17 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
 
   const removeMeal = (id: string) => {
     update({ meals: state.meals.filter((meal) => meal.id !== id) });
+    if (mealPhotos[id]) removeMealPhoto(id, false);
+  };
+
+  const removeMealPhoto = (mealId: string, announce = true) => {
+    setMealPhotos((current) => {
+      const next = { ...current };
+      delete next[mealId];
+      return next;
+    });
+    void deleteMealPhoto(mealId).catch(() => undefined);
+    if (announce) setMessage({ tone: 'ok', text: t('Photo deleted. The meal is still logged.') });
   };
 
   const yesterdayKey = dayKey(addDays(new Date(), -1));
@@ -430,16 +500,25 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
 
         {mode === 'Photo' && (
           <>
-            <label className="field mt-12">
-              <span className="eyebrow">{t('Photo of the meal')}</span>
-              <input
-                className="input"
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={(event) => void choosePhoto(event.target.files?.[0])}
-              />
-            </label>
+            <span className="eyebrow block mt-12">{t('Photo of the meal')}</span>
+            <div className="combo-actions mt-8">
+              <button type="button" className="btn btn-primary" onClick={() => setCaptureOpen(true)}>
+                <IconCamera size={15} /> {t('Take a photo')}
+              </button>
+              <label className="btn btn-ghost">
+                {t('Choose a file')}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="sr-only"
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = '';
+                    void choosePhoto(file);
+                  }}
+                />
+              </label>
+            </div>
             {photo && <img className="meal-photo" src={photo} alt={t('Meal photo')} />}
             <label className="field">
               <span className="eyebrow">{t('Anything the photo misses? (optional)')}</span>
@@ -476,7 +555,9 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
               </>
             )}
             {photoBusy && <p className="tiny muted">{t('Preparing the photo…')}</p>}
-            <p className="tiny muted">{t('The photo is resized on this device and sent only to your AI provider for this one answer. It is not stored.')}</p>
+            <p className="tiny muted">
+              {t('The photo is resized on this device and sent only to your AI provider for this one answer. Keep it with the meal if you want it in the log; otherwise it is deleted when you save.')}
+            </p>
           </>
         )}
 
@@ -498,8 +579,23 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
                 </div>
               ))}
             </div>
+            {photo && (
+              <>
+                <label className="keep-toggle">
+                  <input
+                    type="checkbox"
+                    checked={keepPhoto}
+                    onChange={(event) => setKeepPhoto(event.target.checked)}
+                  />
+                  <span className="small">{t('Keep the photo with this meal')}</span>
+                </label>
+                <p className="tiny muted">
+                  {t('Off: the photo is deleted when you save, so only the numbers stay on this device.')}
+                </p>
+              </>
+            )}
             <div className="combo-actions">
-              <button type="button" className="btn btn-primary" onClick={acceptEstimate}>
+              <button type="button" className="btn btn-primary" onClick={() => void acceptEstimate()}>
                 <IconPlus size={15} /> {t('Add all')}
               </button>
               <button type="button" className="btn btn-ghost" onClick={() => setEstimate(null)}>
@@ -632,6 +728,9 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
           <div className="logged-sets">
             {todayMeals.map((meal) => (
               <div className="logged-set-row" key={meal.id}>
+                {mealPhotos[meal.id] && (
+                  <img className="meal-thumb" src={mealPhotos[meal.id]} alt={t('Meal photo')} />
+                )}
                 <span className="small">
                   {clockOf(meal.at)} · {meal.name}
                 </span>
@@ -651,6 +750,17 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
                   >
                     <IconPin size={14} />
                   </button>
+                  {mealPhotos[meal.id] && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label={t('Delete photo')}
+                      title={t('Delete photo')}
+                      onClick={() => removeMealPhoto(meal.id)}
+                    >
+                      <IconClose size={14} />
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="icon-btn"
@@ -760,6 +870,17 @@ export default function Meals({ navigate }: { navigate: (path: string) => void }
           {t('Change weight, goal or activity →')}
         </button>
       </section>
+
+      <PhotoCapture
+        open={captureOpen}
+        onClose={() => setCaptureOpen(false)}
+        onCapture={(dataUrl) => {
+          setCaptureOpen(false);
+          setPhoto(dataUrl);
+          setEstimate(null);
+          setMessage(null);
+        }}
+      />
 
       <Modal
         open={goalsOpen}

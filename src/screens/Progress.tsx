@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { LoggedSet, SessionRecord, SessionType } from '../types.ts';
 import {
   ACHIEVEMENTS,
@@ -14,10 +14,44 @@ import { attendanceInsight } from '../lib/classes.ts';
 import { kgToLb, lbToKg, targetsFor, weekNutrition, weightFromUnit, weightInUnit } from '../lib/nutrition.ts';
 import { latestWeight, upsertWeight, weightChange, weightSeries } from '../lib/weights.ts';
 
-import { addDays, clock, dayKey, minutes, relativeDate, shortDate, startOfWeek } from '../lib/format.ts';
+import { addDays, clock, dayKey, minutes, relativeDate, shortDate, startOfWeek, uid } from '../lib/format.ts';
 import { Chip, Modal, PageHead, ProgressBar, Ring, SectionHead, Segmented, Stepper } from '../components/ui.tsx';
-import { IconBolt, IconDumbbell, IconGlove, IconMobility, IconTarget, IconTimer } from '../components/Icons.tsx';
+import {
+  IconBolt,
+  IconCamera,
+  IconDumbbell,
+  IconGlove,
+  IconMobility,
+  IconTarget,
+  IconTimer,
+  IconTrash,
+} from '../components/Icons.tsx';
 import LiftProgress from '../components/LiftProgress.tsx';
+import { MANUAL_TYPES, manualSessionRecord } from '../lib/manualSession.ts';
+import {
+  MEASUREMENT_FIELDS,
+  latestMeasurement,
+  measurementChange,
+  upsertMeasurement,
+  type MeasurementField,
+} from '../lib/measurements.ts';
+import {
+  deletePhoto,
+  importPhotoBackup,
+  listPhotos,
+  photoBackupJson,
+  photosSupported,
+  savePhoto,
+  type ProgressPhoto,
+} from '../lib/photos.ts';
+import { fileToMealPhoto } from '../lib/image.ts';
+import {
+  goalPercent,
+  periodGoal,
+  periodRecap,
+  periodRecapText,
+  type PeriodKind,
+} from '../lib/periods.ts';
 
 const TYPE_META: Record<SessionType, { label: string; icon: typeof IconGlove }> = {
   boxing: { label: 'Boxing', icon: IconGlove },
@@ -26,11 +60,31 @@ const TYPE_META: Record<SessionType, { label: string; icon: typeof IconGlove }> 
   conditioning: { label: 'Conditioning', icon: IconBolt },
   strength: { label: 'Strength', icon: IconDumbbell },
   recovery: { label: 'Recovery', icon: IconMobility },
+  sparring: { label: 'Sparring', icon: IconTarget },
 };
 
-const MIX_TYPES: SessionType[] = ['boxing', 'shadowboxing', 'combinations', 'conditioning', 'strength', 'recovery'];
+const MIX_TYPES: SessionType[] = [
+  'boxing',
+  'sparring',
+  'shadowboxing',
+  'combinations',
+  'conditioning',
+  'strength',
+  'recovery',
+];
 
-const PROGRESS_TABS = ['Overview', 'Strength', 'History'] as const;
+const PROGRESS_TABS = ['Overview', 'Strength', 'Body', 'History'] as const;
+
+const RECAP_KINDS = ['Month', 'Year'] as const;
+type RecapKind = (typeof RECAP_KINDS)[number];
+
+const FIELD_LABELS: Record<MeasurementField, string> = {
+  chest: 'Chest',
+  waist: 'Waist',
+  hips: 'Hips',
+  arm: 'Arm',
+  thigh: 'Thigh',
+};
 type ProgressTab = (typeof PROGRESS_TABS)[number];
 
 function describeLoggedSet(set: LoggedSet): string {
@@ -58,11 +112,35 @@ export default function Progress({
   navigate: (path: string) => void;
   initialTab?: string;
 }) {
-  const { state, setGoals, update } = useStore();
+  const { state, setGoals, update, logSession } = useStore();
   const [weightDraft, setWeightDraft] = useState('');
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manual, setManual] = useState({
+    type: 'boxing' as SessionType,
+    date: dayKey(),
+    minutes: '30',
+    rounds: '0',
+    partner: '',
+    notes: '',
+  });
+  const [logNotice, setLogNotice] = useState('');
+  const [measureDraft, setMeasureDraft] = useState<Record<MeasurementField, string>>({
+    chest: '',
+    waist: '',
+    hips: '',
+    arm: '',
+    thigh: '',
+  });
+  const [measureNotice, setMeasureNotice] = useState('');
+  const [photos, setPhotos] = useState<ProgressPhoto[]>([]);
+  const [photoError, setPhotoError] = useState('');
+  const [photoView, setPhotoView] = useState<ProgressPhoto | null>(null);
   useT();
   const stats = useMemo(() => computeStats(state), [state]);
   const [recapStatus, setRecapStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const [recapKind, setRecapKind] = useState<RecapKind>('Month');
+  const [periodCopy, setPeriodCopy] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const periodKind: PeriodKind = recapKind === 'Year' ? 'year' : 'month';
   const weekRecap = useMemo(() => {
     const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
     const week = state.sessions.filter((session) => new Date(session.startedAt).getTime() >= since);
@@ -76,6 +154,12 @@ export default function Progress({
   const classInsight = useMemo(() => attendanceInsight(state.calendar), [state.calendar]);
   const food = useMemo(() => weekNutrition(state.meals), [state.meals]);
   const foodTarget = useMemo(() => targetsFor(state.nutrition), [state.nutrition]);
+  const periodRecapData = useMemo(
+    () => periodRecap(periodKind, new Date(), state.sessions, state.weights, state.measurements),
+    [periodKind, state.sessions, state.weights, state.measurements],
+  );
+  const periodTarget = useMemo(() => periodGoal(periodKind, state.goals), [periodKind, state.goals]);
+  const periodText = periodRecapText(periodRecapData, periodTarget);
 
   const recapText = [
     t('Last 7 days: {sessions} sessions · {minutes} min · {rounds} rounds', {
@@ -95,33 +179,40 @@ export default function Progress({
     `Level ${stats.level.index} · ${stats.count} sessions logged`,
   ].join('\n');
 
-  const copyRecap = async () => {
-    let copied = false;
+  const copyText = async (text: string): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(recapText);
-      copied = true;
+      await navigator.clipboard.writeText(text);
+      return true;
     } catch {
-      copied = false;
-    }
-    if (!copied) {
       // Some browsers block the async clipboard without a fresh user gesture;
       // the old selection-based copy still goes through.
       try {
         const area = document.createElement('textarea');
-        area.value = recapText;
+        area.value = text;
         area.setAttribute('readonly', '');
         area.style.position = 'fixed';
         area.style.top = '-1000px';
         document.body.appendChild(area);
         area.select();
-        copied = document.execCommand('copy');
+        const copied = document.execCommand('copy');
         document.body.removeChild(area);
+        return copied;
       } catch {
-        copied = false;
+        return false;
       }
     }
+  };
+
+  const copyRecap = async () => {
+    const copied = await copyText(recapText);
     setRecapStatus(copied ? 'copied' : 'failed');
     window.setTimeout(() => setRecapStatus('idle'), 4000);
+  };
+
+  const copyPeriodRecap = async () => {
+    const copied = await copyText(periodText);
+    setPeriodCopy(copied ? 'copied' : 'failed');
+    window.setTimeout(() => setPeriodCopy('idle'), 4000);
   };
   const [showAll, setShowAll] = useState(false);
   const [detail, setDetail] = useState<SessionRecord | null>(null);
@@ -130,8 +221,29 @@ export default function Progress({
   const [showAllLifts, setShowAllLifts] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<'All' | SessionType>('All');
   const [tab, setTab] = useState<ProgressTab>(
-    initialTab === 'strength' ? 'Strength' : initialTab === 'history' ? 'History' : 'Overview',
+    initialTab === 'strength'
+      ? 'Strength'
+      : initialTab === 'body'
+        ? 'Body'
+        : initialTab === 'history'
+          ? 'History'
+          : 'Overview',
   );
+
+  useEffect(() => {
+    if (!photosSupported()) return;
+    let alive = true;
+    void listPhotos()
+      .then((list) => {
+        if (alive) setPhotos(list);
+      })
+      .catch(() => {
+        /* photos are a bonus; a blocked database must not break Progress */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const openSession = (session: SessionRecord) => {
     setDetail(session);
@@ -189,6 +301,111 @@ export default function Progress({
       ? Math.round(volume.lb + kgToLb(volume.kg))
       : Math.round(volume.kg + lbToKg(volume.lb));
   const volumeLabel = volumeFigure > 0 ? `${volumeFigure.toLocaleString()} ${volumeUnit}` : '';
+
+  const saveMeasurements = () => {
+    const values: Partial<Record<MeasurementField, number>> = {};
+    let filled = false;
+    for (const field of MEASUREMENT_FIELDS) {
+      const raw = measureDraft[field].trim().replace(',', '.');
+      if (!raw) continue;
+      const value = Number(raw);
+      if (!Number.isFinite(value) || value <= 0) continue;
+      values[field] = value;
+      filled = true;
+    }
+    if (!filled) {
+      setMeasureNotice(t('Add at least one measurement.'));
+      return;
+    }
+    update({ measurements: upsertMeasurement(state.measurements, dayKey(), values) });
+    setMeasureDraft({ chest: '', waist: '', hips: '', arm: '', thigh: '' });
+    setMeasureNotice(t('Measurements saved.'));
+  };
+
+  const addPhoto = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const dataUrl = await fileToMealPhoto(file, 1200);
+      await savePhoto({ id: uid('photo'), date: dayKey(), dataUrl });
+      setPhotos(await listPhotos());
+      setPhotoError('');
+    } catch (error) {
+      setPhotoError(error instanceof Error ? tr(error.message) : t('That photo could not be used.'));
+    }
+  };
+
+  const removePhoto = async (id: string) => {
+    if (!window.confirm(t('Remove this photo?'))) return;
+    try {
+      await deletePhoto(id);
+      setPhotos(await listPhotos());
+      setPhotoView(null);
+      setPhotoError('');
+    } catch (error) {
+      setPhotoError(error instanceof Error ? tr(error.message) : t('That photo could not be used.'));
+    }
+  };
+
+  const exportPhotoBackup = async () => {
+    try {
+      const all = await listPhotos();
+      if (!all.length) {
+        setPhotoError(t('No photos to export yet.'));
+        return;
+      }
+      const blob = new Blob([photoBackupJson(all)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `cornerwork-photos-${dayKey()}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setPhotoError('');
+    } catch {
+      setPhotoError(t('The photo backup could not be saved.'));
+    }
+  };
+
+  const restorePhotoBackup = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const restored = await importPhotoBackup(await file.text());
+      if (!restored.ok) {
+        setPhotoError(
+          restored.reason === 'empty'
+            ? t('That file has no photos in it.')
+            : t('That file is not a CORNERWORK photo backup.'),
+        );
+        return;
+      }
+      setPhotos(await listPhotos());
+      setPhotoError('');
+    } catch {
+      setPhotoError(t('That file is not a CORNERWORK photo backup.'));
+    }
+  };
+
+  const saveManual = () => {
+    const record = manualSessionRecord(
+      {
+        type: manual.type,
+        date: manual.date,
+        minutes: Number(manual.minutes.replace(',', '.')),
+        rounds: Number(manual.rounds.replace(',', '.')),
+        partner: manual.partner,
+        notes: manual.notes,
+      },
+      state.profile.experience,
+    );
+    if (!record) {
+      setLogNotice(t('Choose a type and at least one minute.'));
+      return;
+    }
+    logSession(record);
+    setManualOpen(false);
+    setLogNotice(t('Session logged.'));
+    setManual({ type: 'boxing', date: dayKey(), minutes: '30', rounds: '0', partner: '', notes: '' });
+  };
 
   return (
     <div className="screen">
@@ -292,80 +509,98 @@ export default function Progress({
       </section>
 
       <section className="card">
-        <SectionHead title={t('Body weight')} />
-        {(() => {
-          const series = weightSeries(state.weights, 90);
-          const latest = latestWeight(state.weights);
-          const change = weightChange(state.weights, 28);
-          const unit = state.settings.weightUnit;
-          const shown = latest ? weightInUnit(latest.kg, unit) : null;
-          const points = series.map((entry) => entry.kg);
-          const min = Math.min(...points);
-          const max = Math.max(...points);
-          const span = Math.max(0.5, max - min);
-          const path = series
-            .map((entry, index) => {
-              const x = series.length === 1 ? 50 : (index / (series.length - 1)) * 100;
-              const y = 30 - ((entry.kg - min) / span) * 26 - 2;
-              return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-            })
-            .join(' ');
-          return (
-            <>
-              <div className="weight-row">
-                <span className="display weight-now">
-                  {shown === null ? '—' : shown}
-                  <em>{unit}</em>
-                </span>
-                <span className="tiny muted">
-                  {change === null
-                    ? t('Log a second reading to see the trend.')
-                    : change === 0
-                      ? t('Steady over the last 28 days.')
-                      : t('{delta} {unit} over 28 days', {
-                          delta: `${change > 0 ? '+' : ''}${weightInUnit(Math.abs(change), unit) * (change < 0 ? -1 : 1)}`,
-                          unit,
-                        })}
+        <SectionHead title={t('Recap')} action={t('Copy recap')} onAction={() => void copyPeriodRecap()} />
+        <Segmented options={RECAP_KINDS} value={recapKind} onChange={setRecapKind} />
+        <p className="eyebrow block mt-12">{periodRecapData.range.label}</p>
+        <div className="insight-row mt-8">
+          <span>
+            <strong>{periodRecapData.totals.sessions}</strong>{' '}
+            {t(periodRecapData.totals.sessions === 1 ? 'session' : 'sessions')}
+          </span>
+          <span>
+            <strong>{periodRecapData.totals.minutes}</strong> {t('min')}
+          </span>
+          <span>
+            <strong>{periodRecapData.totals.rounds}</strong> {t('rounds')}
+          </span>
+          <span>
+            <strong>{periodRecapData.totals.days}</strong>{' '}
+            {t(periodRecapData.totals.days === 1 ? 'training day' : 'training days')}
+          </span>
+        </div>
+        <div className="goal-rows">
+          <div className="goal-row">
+            <span className="tiny muted">{t('Session goal')}</span>
+            <span className="small">
+              {periodRecapData.totals.sessions} / {periodTarget.sessions} ·{' '}
+              {goalPercent(periodRecapData.totals.sessions, periodTarget.sessions)}%
+            </span>
+          </div>
+          <ProgressBar value={periodRecapData.totals.sessions} max={periodTarget.sessions} />
+          <div className="goal-row">
+            <span className="tiny muted">{t('Minute goal')}</span>
+            <span className="small">
+              {periodRecapData.totals.minutes} / {periodTarget.minutes} ·{' '}
+              {goalPercent(periodRecapData.totals.minutes, periodTarget.minutes)}%
+            </span>
+          </div>
+          <ProgressBar value={periodRecapData.totals.minutes} max={periodTarget.minutes} />
+        </div>
+        {periodRecapData.sessionsChange !== null && (
+          <p className={`tiny ${periodRecapData.sessionsChange >= 0 ? 'is-good' : 'is-warn-text'}`}>
+            {recapKind === 'Month'
+              ? t('Sessions {delta}% vs last month', {
+                  delta: `${periodRecapData.sessionsChange >= 0 ? '+' : ''}${periodRecapData.sessionsChange}`,
+                })
+              : t('Sessions {delta}% vs last year', {
+                  delta: `${periodRecapData.sessionsChange >= 0 ? '+' : ''}${periodRecapData.sessionsChange}`,
+                })}
+          </p>
+        )}
+        {(periodRecapData.body.weightKg !== null || periodRecapData.body.waistCm !== null) && (
+          <div className="goal-rows mt-12">
+            {periodRecapData.body.weightKg !== null && (
+              <div className="goal-row">
+                <span className="tiny muted">{t('Weight change')}</span>
+                <span className="small">
+                  {periodRecapData.body.weightKg > 0 ? '+' : ''}
+                  {periodRecapData.body.weightKg} kg
                 </span>
               </div>
-              {series.length > 1 && (
-                <svg className="weight-spark" viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label={t('Weight trend')}>
-                  <path d={path} fill="none" stroke="var(--accent)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
-                </svg>
-              )}
-              <div className="combo-actions">
-                <input
-                  className="input"
-                  inputMode="decimal"
-                  aria-label={t('Weight today')}
-                  placeholder={shown === null ? (unit === 'lb' ? '165' : '75') : String(shown)}
-                  value={weightDraft}
-                  onChange={(event) => setWeightDraft(event.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn btn-primary btn-sm"
-                  onClick={() => {
-                    const value = Number(weightDraft.replace(',', '.'));
-                    if (!(value > 0)) return;
-                    const kg = weightFromUnit(value, unit);
-                    // The nutrition targets follow the newest reading.
-                    update({
-                      weights: upsertWeight(state.weights, dayKey(), kg),
-                      nutrition: { ...state.nutrition, weightKg: kg },
-                    });
-                    setWeightDraft('');
-                  }}
-                >
-                  {t('Log weight')}
-                </button>
+            )}
+            {periodRecapData.body.waistCm !== null && (
+              <div className="goal-row">
+                <span className="tiny muted">{t('Waist change')}</span>
+                <span className="small">
+                  {periodRecapData.body.waistCm > 0 ? '+' : ''}
+                  {periodRecapData.body.waistCm} cm
+                </span>
               </div>
-              <p className="tiny muted">
-                {t('Saved on this device. The first reading sets the baseline; nutrition targets follow the latest one.')}
-              </p>
-            </>
-          );
-        })()}
+            )}
+          </div>
+        )}
+        {periodRecapData.totals.sessions === 0 && (
+          <p className="tiny muted mt-12">
+            {t('No sessions in this period yet. The recap fills in as you train.')}
+          </p>
+        )}
+        {periodCopy === 'copied' && (
+          <p className="tiny accent-text" role="status">
+            {t("Summary copied to the clipboard.")}
+          </p>
+        )}
+        {periodCopy === 'failed' && (
+          <div role="status">
+            <p className="tiny muted">{t("Copying was blocked by the browser. Select the text below and copy it.")}</p>
+            <textarea
+              className="input mt-12"
+              readOnly
+              rows={4}
+              value={periodText}
+              onFocus={(event) => event.currentTarget.select()}
+            />
+          </div>
+        )}
       </section>
 
       <section className="card">
@@ -569,11 +804,273 @@ export default function Progress({
         </p>
       </section>
 
+      <section className="card">
+        <SectionHead title={t('Monthly and yearly goals')} />
+        <Stepper
+          label={t('Sessions per month')}
+          value={state.goals.monthlySessions}
+          onChange={(v) => setGoals({ monthlySessions: v })}
+          min={1}
+          max={80}
+        />
+        <div className="divider" />
+        <Stepper
+          label={t('Minutes per month')}
+          value={state.goals.monthlyMinutes}
+          display={`${state.goals.monthlyMinutes}`}
+          onChange={(v) => setGoals({ monthlyMinutes: v })}
+          min={30}
+          max={6000}
+          step={30}
+        />
+        <div className="divider" />
+        <Stepper
+          label={t('Sessions per year')}
+          value={state.goals.yearlySessions}
+          onChange={(v) => setGoals({ yearlySessions: v })}
+          min={1}
+          max={900}
+          step={4}
+        />
+        <div className="divider" />
+        <Stepper
+          label={t('Minutes per year')}
+          value={state.goals.yearlyMinutes}
+          display={`${state.goals.yearlyMinutes}`}
+          onChange={(v) => setGoals({ yearlyMinutes: v })}
+          min={60}
+          max={72000}
+          step={60}
+        />
+        <p className="tiny muted mt-12">
+          {t('The month and the year are checked against these targets.')}
+        </p>
+      </section>
+
+        </>
+      )}
+
+      {tab === 'Body' && (
+        <>
+      <section className="card">
+        <SectionHead title={t('Body weight')} />
+        {(() => {
+          const series = weightSeries(state.weights, 90);
+          const latest = latestWeight(state.weights);
+          const change = weightChange(state.weights, 28);
+          const unit = state.settings.weightUnit;
+          const shown = latest ? weightInUnit(latest.kg, unit) : null;
+          const points = series.map((entry) => entry.kg);
+          const min = Math.min(...points);
+          const max = Math.max(...points);
+          const span = Math.max(0.5, max - min);
+          const path = series
+            .map((entry, index) => {
+              const x = series.length === 1 ? 50 : (index / (series.length - 1)) * 100;
+              const y = 30 - ((entry.kg - min) / span) * 26 - 2;
+              return `${index === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+            })
+            .join(' ');
+          return (
+            <>
+              <div className="weight-row">
+                <span className="display weight-now">
+                  {shown === null ? '—' : shown}
+                  <em>{unit}</em>
+                </span>
+                <span className="tiny muted">
+                  {change === null
+                    ? t('Log a second reading to see the trend.')
+                    : change === 0
+                      ? t('Steady over the last 28 days.')
+                      : t('{delta} {unit} over 28 days', {
+                          delta: `${change > 0 ? '+' : ''}${weightInUnit(Math.abs(change), unit) * (change < 0 ? -1 : 1)}`,
+                          unit,
+                        })}
+                </span>
+              </div>
+              {series.length > 1 && (
+                <svg className="weight-spark" viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label={t('Weight trend')}>
+                  <path d={path} fill="none" stroke="var(--accent)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+                </svg>
+              )}
+              <div className="combo-actions">
+                <input
+                  className="input"
+                  inputMode="decimal"
+                  aria-label={t('Weight today')}
+                  placeholder={shown === null ? (unit === 'lb' ? '165' : '75') : String(shown)}
+                  value={weightDraft}
+                  onChange={(event) => setWeightDraft(event.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const value = Number(weightDraft.replace(',', '.'));
+                    if (!(value > 0)) return;
+                    const kg = weightFromUnit(value, unit);
+                    // The nutrition targets follow the newest reading.
+                    update({
+                      weights: upsertWeight(state.weights, dayKey(), kg),
+                      nutrition: { ...state.nutrition, weightKg: kg },
+                    });
+                    setWeightDraft('');
+                  }}
+                >
+                  {t('Log weight')}
+                </button>
+              </div>
+              <p className="tiny muted">
+                {t('Saved on this device. The first reading sets the baseline; nutrition targets follow the latest one.')}
+              </p>
+            </>
+          );
+        })()}
+      </section>
+
+      <section className="card">
+        <SectionHead title={t('Body measurements')} />
+        {(() => {
+          const latest = latestMeasurement(state.measurements);
+          const waist = measurementChange(state.measurements, 'waist');
+          return (
+            <>
+              {latest ? (
+                <div className="goal-rows">
+                  {MEASUREMENT_FIELDS.map((field) =>
+                    latest[field] !== undefined ? (
+                      <div className="goal-row" key={field}>
+                        <span className="tiny muted">{tr(FIELD_LABELS[field])}</span>
+                        <span className="small">{latest[field]} cm</span>
+                      </div>
+                    ) : null,
+                  )}
+                </div>
+              ) : (
+                <p className="small muted">{t('No measurements yet. Add one reading to start the trend.')}</p>
+              )}
+              {waist !== null && (
+                <p className="tiny muted mt-8">
+                  {t('Waist change over 28 days')}: {waist > 0 ? '+' : ''}
+                  {waist} cm
+                </p>
+              )}
+              <div className="measure-grid mt-12">
+                {MEASUREMENT_FIELDS.map((field) => (
+                  <label className="field" key={field}>
+                    <span className="tiny muted">
+                      {tr(FIELD_LABELS[field])} · cm
+                    </span>
+                    <input
+                      className="input"
+                      inputMode="decimal"
+                      value={measureDraft[field]}
+                      onChange={(event) => setMeasureDraft({ ...measureDraft, [field]: event.target.value })}
+                    />
+                  </label>
+                ))}
+              </div>
+              <button type="button" className="btn btn-primary btn-sm mt-12" onClick={saveMeasurements}>
+                {t('Save measurements')}
+              </button>
+              {measureNotice && (
+                <p className="tiny accent-text mt-8" role="status">
+                  {measureNotice}
+                </p>
+              )}
+              <p className="tiny muted mt-8">{t('Measurements stay on this device and travel in the backup file.')}</p>
+            </>
+          );
+        })()}
+      </section>
+
+      <section className="card">
+        <SectionHead title={t('Progress photos')} />
+        <p className="small muted">{t('Photos stay on this device. They are not part of the backup file.')}</p>
+        <div className="combo-actions mt-12">
+          <label className="btn btn-ghost btn-sm">
+            <IconCamera size={15} /> {t('Add photo')}
+            <input
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                void addPhoto(file);
+              }}
+            />
+          </label>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => void exportPhotoBackup()}>
+            {t('Export photos')}
+          </button>
+          <label className="btn btn-ghost btn-sm">
+            {t('Import photos')}
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="sr-only"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                void restorePhotoBackup(file);
+              }}
+            />
+          </label>
+        </div>
+        <p className="tiny muted mt-8">
+          {t('Photos travel in a photo backup file. Download one before you change phones.')}
+        </p>
+        {photoError && (
+          <p className="form-error mt-8" role="status">
+            {photoError}
+          </p>
+        )}
+        {photos.length ? (
+          <div className="photo-grid mt-12">
+            {photos.map((photo) => (
+              <button
+                key={photo.id}
+                type="button"
+                className="photo-thumb"
+                onClick={() => setPhotoView(photo)}
+              >
+                <img src={photo.dataUrl} alt={t('Photo')} loading="lazy" />
+                <span className="tiny muted">{shortDate(photo.date)}</span>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <p className="tiny muted mt-12">{t('No photos yet. One photo a month is enough to see the change.')}</p>
+        )}
+      </section>
         </>
       )}
 
       {tab === 'History' && (
         <>
+      <section>
+        <SectionHead title={t('Sparring log')} />
+        {stats.sparringSessions === 0 ? (
+          <p className="small muted">
+            {t('No sparring logged yet. Log a session and choose Sparring to start the record.')}
+          </p>
+        ) : (
+          <div className="insight-row">
+            <span>
+              <strong>{stats.sparringSessions}</strong> {t('sessions')}
+            </span>
+            <span>
+              <strong>{stats.sparringRounds}</strong> {t('Rounds live')}
+            </span>
+            <span>
+              <strong>{stats.sparringPartners}</strong> {t('Partners')}
+            </span>
+          </div>
+        )}
+      </section>
+
       <section>
         <SectionHead title={t('Personal records')} />
         <div className="pr-grid">
@@ -594,6 +1091,7 @@ export default function Progress({
             <span className="display pr-value">{t('{count} days', { count: stats.longestStreak })}</span>
           </div>
         </div>
+        <p className="tiny muted mt-12">{t('Planned rest days count as neutral, not missed.')}</p>
       </section>
 
       <section>
@@ -708,7 +1206,19 @@ export default function Progress({
       {tab === 'History' && (
         <>
       <section>
-        <SectionHead title={t("Training history")} />
+        <SectionHead
+          title={t("Training history")}
+          action={t('Log a session')}
+          onAction={() => {
+            setLogNotice('');
+            setManualOpen(true);
+          }}
+        />
+        {logNotice && (
+          <p className="tiny accent-text mt-8" role="status">
+            {logNotice}
+          </p>
+        )}
         {trainedTypes.length > 1 && (
           <div className="chip-wrap mt-8">
             <Chip
@@ -786,6 +1296,16 @@ export default function Progress({
               <p className="small muted">{t("Your first session will appear here the moment you finish it.")}</p>
               <button type="button" className="btn btn-primary" onClick={() => navigate('train')}>
                 {t('Go train')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setLogNotice('');
+                  setManualOpen(true);
+                }}
+              >
+                {t('Log a session')}
               </button>
             </div>
           )}
@@ -945,6 +1465,111 @@ export default function Progress({
               />
             </label>
             <p className="tiny muted">{t("Saving an empty note clears the one stored with this session.")}</p>
+          </>
+        )}
+      </Modal>
+
+      <Modal
+        open={manualOpen}
+        onClose={() => setManualOpen(false)}
+        title={t('Log a session')}
+        footer={
+          <div className="modal-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setManualOpen(false)}>
+              {t('Close')}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={saveManual}>
+              {t('Save')}
+            </button>
+          </div>
+        }
+      >
+        <p className="small muted">{t('Log training you did away from the app.')}</p>
+        <div className="field">
+          <span className="eyebrow">{t('Type')}</span>
+          <div className="chip-wrap">
+            {MANUAL_TYPES.map((type) => (
+              <Chip key={type} active={manual.type === type} onClick={() => setManual({ ...manual, type })}>
+                {tr(TYPE_META[type].label)}
+              </Chip>
+            ))}
+          </div>
+        </div>
+        <div className="field">
+          <span className="eyebrow">{t('Date')}</span>
+          <input
+            className="input"
+            type="date"
+            max={dayKey()}
+            value={manual.date}
+            onChange={(event) => setManual({ ...manual, date: event.target.value })}
+          />
+        </div>
+        <div className="measure-grid">
+          <label className="field">
+            <span className="eyebrow">{t('Minutes')}</span>
+            <input
+              className="input"
+              inputMode="numeric"
+              value={manual.minutes}
+              onChange={(event) => setManual({ ...manual, minutes: event.target.value })}
+            />
+          </label>
+          <label className="field">
+            <span className="eyebrow">{t('Rounds')}</span>
+            <input
+              className="input"
+              inputMode="numeric"
+              value={manual.rounds}
+              onChange={(event) => setManual({ ...manual, rounds: event.target.value })}
+            />
+          </label>
+        </div>
+        {manual.type === 'sparring' && (
+          <label className="field">
+            <span className="eyebrow">{t('Sparring partner')}</span>
+            <input
+              className="input"
+              placeholder={t('Who did you work with?')}
+              value={manual.partner}
+              onChange={(event) => setManual({ ...manual, partner: event.target.value })}
+            />
+          </label>
+        )}
+        <label className="field">
+          <span className="eyebrow">{t('Notes')}</span>
+          <textarea
+            className="input textarea"
+            rows={3}
+            value={manual.notes}
+            onChange={(event) => setManual({ ...manual, notes: event.target.value })}
+          />
+        </label>
+      </Modal>
+
+      <Modal
+        open={photoView !== null}
+        onClose={() => setPhotoView(null)}
+        title={t('Photo')}
+        footer={
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => photoView && void removePhoto(photoView.id)}
+            >
+              <IconTrash size={14} /> {t('Delete photo')}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={() => setPhotoView(null)}>
+              {t('Close')}
+            </button>
+          </div>
+        }
+      >
+        {photoView && (
+          <>
+            <img className="photo-full" src={photoView.dataUrl} alt={t('Photo')} />
+            <p className="tiny muted mt-8">{shortDate(photoView.date)}</p>
           </>
         )}
       </Modal>

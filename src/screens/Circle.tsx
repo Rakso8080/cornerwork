@@ -17,7 +17,11 @@ import { circleInviteLink, extractFriendCode, socialConfigured, useSocial, type 
 import { decodeSnapshot } from '../lib/share.ts';
 import { lastSeenLabel, minutes as formatMinutes, relativeDate, uid } from '../lib/format.ts';
 import { clearMuteSnooze, readMuteSnoozes, snoozeMute } from '../lib/muteSnooze.ts';
-import { HighlightedText, Modal, PageHead, SectionHead } from '../components/ui.tsx';
+import { presenceStatusLabel } from '../lib/socialMaps.ts';
+import { currentTrainingStatus } from '../lib/classes.ts';
+import type { PresenceShare } from '../lib/presenceSync.ts';
+import type { TrainingStatus } from '../lib/classes.ts';
+import { HighlightedText, Modal, PageHead, SectionHead, Switch } from '../components/ui.tsx';
 import {
   IconArrowRight,
   IconBell,
@@ -111,7 +115,7 @@ export default function Circle({
   onTab: (tab: CircleTab) => void;
   initialCode?: string;
 }) {
-  const { state, addRival, removeRival } = useStore();
+  const { state, setSettings, addRival, removeRival } = useStore();
   const social = useSocial();
   const [codeInput, setCodeInput] = useState('');
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
@@ -200,7 +204,8 @@ export default function Circle({
 
   const checkIn = async (minutes: number) => {
     setPresenceBusy(true);
-    const result = await social.setPresence(state.athlete.gym ?? '', minutes);
+    const place = state.athlete.gym?.trim() || t('At the gym');
+    const result = await social.setPresence(place, minutes);
     setPresenceBusy(false);
     setMessage({ tone: result.ok ? 'ok' : 'error', text: result.message });
     if (result.ok) await refreshPresence();
@@ -452,6 +457,11 @@ export default function Circle({
           friends={social.friends}
           presence={presence}
           busy={presenceBusy}
+          autoStatus={state.settings.shareTrainingStatus === true}
+          liveStatus={currentTrainingStatus(state.calendar)}
+          share={social.presenceShare}
+          onRetryShare={social.retryPresenceShare}
+          onToggleAuto={(value) => setSettings({ shareTrainingStatus: value })}
           onCheckIn={(minutes) => void checkIn(minutes)}
           onCheckOut={() => void checkOut()}
         />
@@ -794,6 +804,11 @@ function PresenceCard({
   friends,
   presence,
   busy,
+  autoStatus,
+  liveStatus,
+  share,
+  onRetryShare,
+  onToggleAuto,
   onCheckIn,
   onCheckOut,
 }: {
@@ -801,32 +816,68 @@ function PresenceCard({
   friends: CircleProfile[];
   presence: GymPresence[];
   busy: boolean;
+  autoStatus: boolean;
+  liveStatus: TrainingStatus | null;
+  share: PresenceShare;
+  onRetryShare: () => void;
+  onToggleAuto: (value: boolean) => void;
   onCheckIn: (minutes: number) => void;
   onCheckOut: () => void;
 }) {
   const mine = presence.find((entry) => entry.userId === me.id);
+  const mineLabel = mine ? presenceStatusLabel(mine) : '';
   return (
     <section className="card presence-card">
-      <SectionHead title={t('At the gym')} />
+      <SectionHead title={t('Training status')} />
       <p className="small muted">
-        {t('Opt in only when you want company. Accepted friends see this for the next 15–240 minutes; it clears itself.')}
+        {t('Opt in when you want company. Friends see it only while it lasts; it clears itself.')}
       </p>
+      <Switch
+        checked={autoStatus}
+        onChange={onToggleAuto}
+        label={t("Show what I'm training")}
+        hint={t('Uses shared classes and gym sessions from your calendar. Manual check-in wins; friends only.')}
+      />
+      {autoStatus && (
+        <p className={share.state === 'failed' ? 'tiny muted' : 'tiny accent-text'}>
+          {liveStatus
+            ? t('On your calendar now: {status} until {time}.', {
+                status: liveStatus.label,
+                time: new Date(liveStatus.endsAt).toLocaleTimeString(localeFor(), { hour: 'numeric', minute: '2-digit' }),
+              })
+            : t('Nothing on your calendar right now.')}
+        </p>
+      )}
+      {autoStatus && share.state === 'failed' && share.message && (
+        <p className="form-error mt-8" role="status">
+          {share.message}{' '}
+          <button type="button" className="text-link" onClick={onRetryShare}>
+            {t('Try again')}
+          </button>
+        </p>
+      )}
+      <p className="tiny muted">{t('Booked classes share their name. Free entries share only the type.')}</p>
       {mine ? (
         <div className="presence-now">
           <span className="presence-dot" aria-hidden />
           <span>
-            You are visible at <strong>{mine.gym}</strong> until{' '}
-            {new Date(mine.until).toLocaleTimeString(localeFor(), { hour: 'numeric', minute: '2-digit' })}.
+            {t('You are visible as {status} until {time}.', {
+              status: mineLabel,
+              time: new Date(mine.until).toLocaleTimeString(localeFor(), { hour: 'numeric', minute: '2-digit' }),
+            })}
+            {mine.source === 'calendar' && (
+              <span className="tiny muted block">{t('From your calendar')}</span>
+            )}
           </span>
           <button type="button" className="text-link danger-text" disabled={busy} onClick={onCheckOut}>
-            Turn off
+            {t('Turn off')}
           </button>
         </div>
       ) : (
         <div className="chip-wrap presence-actions">
           {[60, 90, 120].map((minutes) => (
             <button key={minutes} type="button" className="chip" disabled={busy} onClick={() => onCheckIn(minutes)}>
-              {t('I&apos;m in for {minutes} min', { minutes })}
+              {t("I'm in for {minutes} min", { minutes })}
             </button>
           ))}
         </div>
@@ -843,7 +894,7 @@ function PresenceCard({
                   <Avatar name={friend.name} avatar={friend.avatar} size={32} />
                   <span className="list-main">
                     <span className="mini-title">{friend.name}</span>
-                    <span className="tiny muted block">{entry.gym}</span>
+                    <span className="tiny muted block">{presenceStatusLabel(entry)}</span>
                   </span>
                   <span className="tiny muted">
                     until {new Date(entry.until).toLocaleTimeString(localeFor(), { hour: 'numeric', minute: '2-digit' })}
@@ -962,6 +1013,7 @@ function FriendsTab({
             {t('Rotate code')}
           </button>
         </div>
+        <p className="tiny muted mt-12">{t('No account needed — your Circle lives on this device.')}</p>
       </section>
 
       <section className="card">

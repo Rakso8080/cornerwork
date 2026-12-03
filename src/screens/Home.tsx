@@ -6,13 +6,14 @@ import { makeRecoveryPlan, planMinutes, recommendedPlan } from '../lib/build.ts'
 import { lightenPlan, readiness } from '../lib/readiness.ts';
 import { launch } from '../lib/start.ts';
 import { dayKey, todayLabel } from '../lib/format.ts';
-import { t, tr, useT } from '../lib/i18n.ts';
+import { localeFor, t, tr, useT } from '../lib/i18n.ts';
 import type { CalendarEvent, FriendClassPlan } from '../types.ts';
 import {
   calendarEventTitle,
   classMinutes,
   classSessionRecord,
   classWhenLabel,
+  currentTrainingStatus,
   eventStartsAt,
   friendsAt,
   nextClassEvent,
@@ -20,6 +21,9 @@ import {
   xpForClass,
 } from '../lib/classes.ts';
 import { dayTotals, targetsFor } from '../lib/nutrition.ts';
+import { presenceStatusLabel } from '../lib/socialMaps.ts';
+import { friendsTrainingNow } from '../lib/presenceSync.ts';
+import Avatar from './circle/Avatar.tsx';
 import { Chip, ProgressBar, Ring, SectionHead } from '../components/ui.tsx';
 import {
   IconArrowRight,
@@ -48,7 +52,7 @@ function greeting() {
 }
 
 export default function Home({ navigate }: { navigate: (path: string) => void }) {
-  const { state, addCheckin, logSession, updateCalendarEvent } = useStore();
+  const { state, addCheckin, logSession, updateCalendarEvent, setSettings } = useStore();
   useT();
   const social = useSocial();
   const { conversations } = social;
@@ -74,6 +78,12 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
   };
 
   const pending = useMemo(() => pendingClassCheckin(state.calendar), [state.calendar]);
+  const live = useMemo(() => currentTrainingStatus(state.calendar), [state.calendar]);
+  // Friends who published a training status that has not run out yet.
+  const friendNow = useMemo(
+    () => friendsTrainingNow(social.friends, social.gymPresence),
+    [social.friends, social.gymPresence],
+  );
   const next = useMemo(() => nextClassEvent(state.calendar), [state.calendar]);
   const [friendPlans, setFriendPlans] = useState<FriendClassPlan[]>([]);
   const nextFriends = useMemo(() => (next ? friendsAt(next, friendPlans) : []), [next, friendPlans]);
@@ -275,6 +285,35 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
         <p className={classNotice.tone === 'ok' ? 'notice' : 'form-error'} role="status">
           {classNotice.text}
         </p>
+      )}
+
+      {live && !state.settings.shareTrainingStatus && social.configured && social.session && (
+        <p className="tiny muted">
+          {t('You are in {status} right now.', { status: live.label })}{' '}
+          <button type="button" className="text-link" onClick={() => setSettings({ shareTrainingStatus: true })}>
+            {t('Share it with the Circle')}
+          </button>
+        </p>
+      )}
+
+      {friendNow.length > 0 && (
+        <section className="card">
+          <SectionHead title={t('Training now')} />
+          <div className="presence-list">
+            {friendNow.map(({ entry, friend }) => (
+              <div className="presence-row" key={entry.userId}>
+                <Avatar name={friend.name} avatar={friend.avatar} size={32} />
+                <span className="list-main">
+                  <span className="mini-title">{friend.name}</span>
+                  <span className="tiny muted block">{presenceStatusLabel(entry)}</span>
+                </span>
+                <span className="tiny muted">
+                  {new Date(entry.until).toLocaleTimeString(localeFor(), { hour: 'numeric', minute: '2-digit' })}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {cards.includes('chat') && latestChat && (
