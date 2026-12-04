@@ -47,6 +47,13 @@ export const IconArrowDown = (p: IconProps) => (
   </svg>
 );
 
+export const IconArrowUp = (p: IconProps) => (
+  <svg {...base(p)}>
+    <path d="M12 19.5V5" />
+    <path d="m5.5 11.5 6.5-6.5 6.5 6.5" />
+  </svg>
+);
+
 export const IconCalendar = (p: IconProps) => (
   <svg {...base(p)}>
     <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />

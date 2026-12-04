@@ -4547,6 +4547,16 @@ button.history-row:active {
   padding: 5px 9px;
   font-size: 11px;
 }
+.builder-order-btn {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 10px;
+}
+.builder-order-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
 .builder-move {
   display: flex;
   flex-wrap: wrap;

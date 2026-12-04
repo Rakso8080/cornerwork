@@ -2009,6 +2009,7 @@ export const NB = {
   "Go train": "Tren nå",
   "Close poll": "Lukk avstemning",
   "See photo": "Se bilde",
+  "Move up": "Flytt opp",
   "Move down": "Flytt ned",
   "Insert after": "Sett inn etter",
   "Session notes": "Øktnotater",

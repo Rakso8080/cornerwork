@@ -21,7 +21,18 @@ import {
 } from '../lib/custom.ts';
 import { workoutLink, decodeWorkout } from '../lib/share.ts';
 import { Modal, PageHead, SectionHead } from '../components/ui.tsx';
-import { IconArrowRight, IconGlove, IconPlay, IconPlus, IconQr, IconSparkle, IconTimer, IconTrash } from '../components/Icons.tsx';
+import {
+  IconArrowDown,
+  IconArrowRight,
+  IconArrowUp,
+  IconGlove,
+  IconPlay,
+  IconPlus,
+  IconQr,
+  IconSparkle,
+  IconTimer,
+  IconTrash,
+} from '../components/Icons.tsx';
 
 function duration(workout: CustomWorkout) {
   const total = workoutSeconds(workout);
@@ -192,6 +203,24 @@ export default function CustomWorkouts({
                   />
                   <button
                     type="button"
+                    className="icon-btn builder-order-btn"
+                    aria-label={`${t('Move up')} ${block.label || t('Exercise')}`}
+                    disabled={index === 0}
+                    onClick={() => move(index, -1)}
+                  >
+                    <IconArrowUp size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn builder-order-btn"
+                    aria-label={`${t('Move down')} ${block.label || t('Exercise')}`}
+                    disabled={index === draft.blocks.length - 1}
+                    onClick={() => move(index, 1)}
+                  >
+                    <IconArrowDown size={16} />
+                  </button>
+                  <button
+                    type="button"
                     className="icon-btn"
                     aria-label={`Remove ${block.label || 'block'}`}
                     onClick={() => removeBlock(block.id)}
@@ -342,17 +371,6 @@ export default function CustomWorkouts({
                   </div>
                 </div>
                 <div className="builder-move">
-                  <button type="button" className="text-link" disabled={index === 0} onClick={() => move(index, -1)}>
-                    Move up
-                  </button>
-                  <button
-                    type="button"
-                    className="text-link"
-                    disabled={index === draft.blocks.length - 1}
-                    onClick={() => move(index, 1)}
-                  >
-                    {t('Move down')}
-                  </button>
                   <button type="button" className="text-link" onClick={() => addBlock(index)}>
                     {t('Insert after')}
                   </button>

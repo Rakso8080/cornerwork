@@ -1796,6 +1796,7 @@ export const FA: Partial<Record<Phrase, string>> = {
   "Go train": "برو تمرین کن",
   "Close poll": "بستن نظرسنجی",
   "See photo": "دیدن عکس",
+  "Move up": "جابه‌جایی به بالا",
   "Move down": "جابه‌جایی به پایین",
   "Insert after": "درج در ادامه",
   "Session notes": "یادداشت جلسه",
