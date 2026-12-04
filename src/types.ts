@@ -94,6 +94,11 @@ export interface SessionRecord {
   exercises: string[];
   /** Weight and reps per set, when the athlete logged them. Absent on older sessions. */
   sets?: LoggedSet[];
+  /**
+   * The load the session was trained with, in kg, entered before the first
+   * bell. Absent when the athlete skipped it or the session predates it.
+   */
+  workWeightKg?: number;
   level: Level;
   focus?: string;
   notes?: string;

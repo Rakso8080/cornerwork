@@ -2256,4 +2256,22 @@ export const NB = {
   'Waist change': 'Midjeendring',
   'Weight change: {delta} {unit}': 'Vektendring: {delta} {unit}',
   'Waist change: {delta} cm': 'Midjeendring: {delta} cm',
+  'Working weight': 'Arbeidsvekt',
+  'Working weight (optional)': 'Arbeidsvekt (valgfritt)',
+  'The load you are working with today. It is saved with the session.':
+    'Vekten du jobber med i dag. Den lagres sammen med økten.',
+  'Last time: {weight} {unit} · {when}': 'Sist: {weight} {unit} · {when}',
+  'No working weight last time.': 'Ingen arbeidsvekt sist.',
+  'Working weight: {weight} {unit}': 'Arbeidsvekt: {weight} {unit}',
+  'Working weight: {avg} {unit} average · {best} {unit} best':
+    'Arbeidsvekt: {avg} {unit} i snitt · {best} {unit} best',
+  '{delta} {unit} vs last time': '{delta} {unit} mot sist',
+  'Same weight as last time': 'Samme vekt som sist',
+  'Average working weight': 'Gjennomsnittlig arbeidsvekt',
+  'Best working weight': 'Tyngste arbeidsvekt',
+  'Repeat last': 'Gjenta siste',
+  'Repeat last workout': 'Gjenta siste økt',
+  'Skip weight': 'Hopp over vekt',
+  'Pace: {done} of {expected} by today': 'Tempo: {done} av {expected} så langt',
+  'This week': 'Denne uken',
 } as const;

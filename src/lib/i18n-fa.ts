@@ -2025,4 +2025,22 @@ export const FA: Partial<Record<Phrase, string>> = {
   "Waist change": "تغییر دور کمر",
   "Weight change: {delta} {unit}": "تغییر وزن: {delta} {unit}",
   "Waist change: {delta} cm": "تغییر دور کمر: {delta} سانتی‌متر",
+  "Working weight": "وزنهٔ کار",
+  "Working weight (optional)": "وزنهٔ کار (اختیاری)",
+  "The load you are working with today. It is saved with the session.":
+    "وزنه‌ای که امروز با آن کار می‌کنی. همراه جلسه ذخیره می‌شود.",
+  "Last time: {weight} {unit} · {when}": "بار قبل: {weight} {unit} · {when}",
+  "No working weight last time.": "دفعهٔ قبل وزنه‌ای ثبت نشد.",
+  "Working weight: {weight} {unit}": "وزنهٔ کار: {weight} {unit}",
+  "Working weight: {avg} {unit} average · {best} {unit} best":
+    "وزنهٔ کار: میانگین {avg} {unit} · بهترین {best} {unit}",
+  "{delta} {unit} vs last time": "{delta} {unit} نسبت به قبل",
+  "Same weight as last time": "همان وزنهٔ قبل",
+  "Average working weight": "میانگین وزنهٔ کار",
+  "Best working weight": "سنگین‌ترین وزنهٔ کار",
+  "Repeat last": "تکرار جلسهٔ قبل",
+  "Repeat last workout": "تکرار آخرین تمرین",
+  "Skip weight": "رد کردن وزنه",
+  "Pace: {done} of {expected} by today": "سرعت: {done} از {expected} تا امروز",
+  "This week": "این هفته",
 };

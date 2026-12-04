@@ -99,6 +99,22 @@ export function plannedRestDays(state: Pick<AppState, 'weekPlan'>): Set<string> 
   return rest;
 }
 
+export interface WeekDot {
+  date: string;
+  trained: boolean;
+  today: boolean;
+}
+
+/** Monday-first strip of the current week, for a one-glance consistency row. */
+export function weekDots(sessions: SessionRecord[], weekStartDate: Date = startOfWeek()): WeekDot[] {
+  const trained = new Set(sessions.map((session) => dayKey(session.startedAt)));
+  const today = dayKey();
+  return Array.from({ length: 7 }, (_, index) => {
+    const date = dayKey(addDays(weekStartDate, index));
+    return { date, trained: trained.has(date), today: date === today };
+  });
+}
+
 export function computeStats(state: AppState): Stats {
   const sessions = state.sessions;
   const minutesOf = (s: SessionRecord) => sessionMinutes(s.durationSec);

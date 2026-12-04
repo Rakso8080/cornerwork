@@ -3,6 +3,7 @@ import { sessionKcal } from './calories.ts';
 import { sessionMinutes } from './format.ts';
 import { localeFor, t } from './i18n.ts';
 import { weightInUnit } from './nutrition.ts';
+import { periodWorkingWeight, type PeriodWorkingWeight } from './workload.ts';
 
 export type PeriodKind = 'month' | 'year';
 
@@ -123,6 +124,8 @@ export interface PeriodRecap {
   totals: PeriodTotals;
   previousTotals: PeriodTotals;
   body: BodyChange;
+  /** Working weight logged inside the period, when any session recorded one. */
+  load: PeriodWorkingWeight;
   /** Percent change in sessions and minutes; null when the previous period was empty. */
   sessionsChange: number | null;
   minutesChange: number | null;
@@ -150,6 +153,7 @@ export function periodRecap(
     totals,
     previousTotals,
     body: bodyChangeWithin(range, weights, measurements),
+    load: periodWorkingWeight(sessions, range),
     sessionsChange: percentChange(totals.sessions, previousTotals.sessions),
     minutesChange: percentChange(totals.minutes, previousTotals.minutes),
   };
@@ -160,6 +164,32 @@ export function periodGoal(kind: PeriodKind, goals: Goals): PeriodGoal {
   return kind === 'year'
     ? { sessions: goals.yearlySessions, minutes: goals.yearlyMinutes }
     : { sessions: goals.monthlySessions, minutes: goals.monthlyMinutes };
+}
+
+export interface PeriodPace {
+  done: number;
+  /** Sessions the goal expects by today, from the days elapsed so far. */
+  expected: number;
+  ahead: boolean;
+}
+
+/**
+ * How far through a goal the calendar says the athlete should be. Returns null
+ * when there is no target to pace against.
+ */
+export function periodPace(
+  range: PeriodRange,
+  done: number,
+  target: number,
+  date: Date = new Date(),
+): PeriodPace | null {
+  if (!(target > 0)) return null;
+  const start = new Date(`${range.start}T00:00:00`).getTime();
+  const end = new Date(`${range.end}T00:00:00`).getTime();
+  if (!(end > start)) return null;
+  const now = Math.min(Math.max(date.getTime(), start), end);
+  const expected = Math.round(target * ((now - start) / (end - start)));
+  return { done, expected, ahead: done >= expected };
 }
 
 /** Capped at 100 so an overshot goal never draws past the end of its bar. */
@@ -199,6 +229,15 @@ export function periodRecapText(recap: PeriodRecap, goal: PeriodGoal, unit: 'kg'
   }
   if (recap.body.waistCm !== null) {
     lines.push(t('Waist change: {delta} cm', { delta: signed(recap.body.waistCm) }));
+  }
+  if (recap.load.avgKg !== null && recap.load.maxKg !== null) {
+    lines.push(
+      t('Working weight: {avg} {unit} average · {best} {unit} best', {
+        avg: weightInUnit(recap.load.avgKg, unit),
+        best: weightInUnit(recap.load.maxKg, unit),
+        unit,
+      }),
+    );
   }
   return lines.join('\n');
 }

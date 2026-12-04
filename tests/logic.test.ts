@@ -27,6 +27,7 @@ import type {
   ClassSchedule,
   FriendClassPlan,
   SessionPlan,
+  SessionRecord,
 } from '../src/types.ts';
 
 function plan(rounds: number): SessionPlan {
@@ -1318,4 +1319,124 @@ test('a monthly or yearly recap totals, compares and reads body change', async (
   assert.equal(empty.minutesChange, null);
   assert.equal(empty.body.weightKg, null);
   assert.equal(empty.body.waistCm, null);
+});
+
+test('the working weight is offered, recorded, recapped and repeatable', async () => {
+  const { lastWorkingWeight, periodWorkingWeight } = await import('../src/lib/workload.ts');
+  const { lastRepeatable, repeatPlan } = await import('../src/lib/repeat.ts');
+  const { periodGoal, periodPace, periodRange, periodRecap, periodRecapText } = await import(
+    '../src/lib/periods.ts'
+  );
+  const { weekDots } = await import('../src/lib/stats.ts');
+
+  const at = (day: string) => new Date(`${day}T18:00:00`).toISOString();
+  const session = (
+    id: string,
+    day: string,
+    type: SessionRecord['type'],
+    rounds: number,
+    workSec = 180,
+    workWeightKg?: number,
+  ): SessionRecord => ({
+    id,
+    planId: 'plan',
+    title: id,
+    type,
+    startedAt: at(day),
+    endedAt: at(day),
+    durationSec: rounds * (workSec + 60),
+    rounds,
+    workSec,
+    exercises: [],
+    level: 'Beginner',
+    ...(workWeightKg ? { workWeightKg } : {}),
+  });
+
+  const sessions: SessionRecord[] = [
+    session('bag-dec-20', '2026-12-20', 'boxing', 5, 180, 24),
+    session('bag-dec-05', '2026-12-05', 'boxing', 3, 180, 20),
+    session('engine-dec-25', '2026-12-25', 'conditioning', 8, 120, 30),
+    session('iron-dec-10', '2026-12-10', 'strength', 0),
+    session('bag-nov-28', '2026-11-28', 'boxing', 3, 180, 18),
+  ];
+
+  // The same type wins over a newer session of another type, so strength days
+  // never inherit the bag weight.
+  assert.equal(lastWorkingWeight(sessions, 'boxing')?.kg, 24);
+  assert.equal(lastWorkingWeight(sessions, 'boxing')?.title, 'bag-dec-20');
+  assert.equal(lastWorkingWeight(sessions)?.kg, 30);
+  assert.equal(lastWorkingWeight([], 'boxing'), null);
+
+  assert.deepEqual(periodWorkingWeight(sessions, { start: '2026-12-01', end: '2027-01-01' }), {
+    sessions: 3,
+    avgKg: 24.7,
+    maxKg: 30,
+  });
+  assert.deepEqual(periodWorkingWeight(sessions, { start: '2026-12-25', end: '2026-12-26' }), {
+    sessions: 1,
+    avgKg: 30,
+    maxKg: 30,
+  });
+  assert.deepEqual(periodWorkingWeight(sessions, { start: '2024-01-01', end: '2024-02-01' }), {
+    sessions: 0,
+    avgKg: null,
+    maxKg: null,
+  });
+
+  const goals = {
+    weeklyDays: 3,
+    weeklyMinutes: 90,
+    weeklyRounds: 20,
+    monthlySessions: 12,
+    monthlyMinutes: 360,
+    yearlySessions: 144,
+    yearlyMinutes: 4320,
+  };
+  const month = periodRange('month', new Date(2026, 11, 15));
+  const recap = periodRecap('month', new Date(2026, 11, 15), sessions, [], []);
+  assert.equal(recap.load.sessions, 3);
+  assert.match(
+    periodRecapText(recap, periodGoal('month', goals), 'kg'),
+    /Working weight: 24\.7 kg average · 30 kg best/,
+  );
+  assert.match(
+    periodRecapText(recap, periodGoal('month', goals), 'lb'),
+    /Working weight: 54 lb average · 66 lb best/,
+  );
+
+  // Halfway through December the goal expects six of twelve sessions.
+  assert.deepEqual(periodPace(month, 6, 12, new Date(2026, 11, 16)), { done: 6, expected: 6, ahead: true });
+  assert.equal(periodPace(month, 2, 12, new Date(2026, 11, 16))?.ahead, false);
+  assert.equal(periodPace(month, 0, 0), null);
+
+  const repeat = repeatPlan(sessions[0]);
+  assert.ok(repeat);
+  assert.equal(repeat.rounds, 5);
+  assert.equal(repeat.blocks.filter((block) => block.kind === 'work').length, 5);
+  assert.equal(repeat.blocks.reduce((total, block) => total + block.seconds, 0), 8 + 5 * 180 + 4 * 60);
+  assert.equal(repeatPlan(sessions[3]), null);
+  assert.equal(lastRepeatable(sessions)?.id, 'engine-dec-25');
+
+  const week = weekDots(sessions, new Date(2026, 11, 7));
+  assert.equal(week.length, 7);
+  assert.equal(week[0].date, '2026-12-07');
+  assert.equal(week[0].trained, false);
+  assert.equal(week[3].date, '2026-12-10');
+  assert.equal(week[3].trained, true);
+
+  const now = Date.now();
+  const resumed = parseResumeSnapshot(
+    JSON.stringify({
+      planId: 'p',
+      index: 2,
+      remainingMs: 1000,
+      elapsedMs: 5000,
+      loggedSets: [],
+      workWeightKg: 24,
+      savedAt: new Date(now).toISOString(),
+    }),
+    'p',
+    now,
+  );
+  assert.equal(resumed?.workWeightKg, 24);
 });

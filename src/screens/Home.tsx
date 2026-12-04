@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useStore } from '../lib/store.tsx';
 import { useSocial } from '../lib/social.tsx';
-import { computeStats } from '../lib/stats.ts';
+import { computeStats, weekDots } from '../lib/stats.ts';
 import { makeRecoveryPlan, planMinutes, recommendedPlan } from '../lib/build.ts';
 import { lightenPlan, readiness } from '../lib/readiness.ts';
 import { launch } from '../lib/start.ts';
@@ -20,7 +20,8 @@ import {
   pendingClassCheckin,
   xpForClass,
 } from '../lib/classes.ts';
-import { dayTotals, targetsFor } from '../lib/nutrition.ts';
+import { dayTotals, targetsFor, weightInUnit } from '../lib/nutrition.ts';
+import { lastRepeatable, repeatPlan } from '../lib/repeat.ts';
 import { presenceStatusLabel } from '../lib/socialMaps.ts';
 import { friendsTrainingNow } from '../lib/presenceSync.ts';
 import Avatar from './circle/Avatar.tsx';
@@ -163,6 +164,10 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
   };
 
   const cards = state.settings.homeCards ?? [];
+  const weightUnit = state.settings.weightUnit ?? 'kg';
+  const repeatable = useMemo(() => lastRepeatable(state.sessions), [state.sessions]);
+  const repeatablePlan = useMemo(() => (repeatable ? repeatPlan(repeatable) : null), [repeatable]);
+  const week = useMemo(() => weekDots(state.sessions), [state.sessions]);
 
   return (
     <div className="screen home">
@@ -226,6 +231,34 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
           {ready.label} · {ready.note}
         </p>
       </section>
+
+      {repeatable && repeatablePlan && (
+        <section className="card repeat-card">
+          <div className="repeat-top">
+            <div>
+              <span className="eyebrow">{t('Repeat last workout')}</span>
+              <p className="display repeat-title">{tr(repeatable.title)}</p>
+              <p className="tiny muted">
+                {t('{count} rounds', { count: repeatablePlan.rounds })} ·{' '}
+                {t('{count} min', { count: Math.max(1, Math.round(repeatable.durationSec / 60)) })}
+                {repeatable.workWeightKg
+                  ? ` · ${t('Working weight: {weight} {unit}', {
+                      weight: weightInUnit(repeatable.workWeightKg, weightUnit),
+                      unit: weightUnit,
+                    })}`
+                  : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={() => launch(repeatablePlan, navigate)}
+            >
+              <IconPlay size={15} /> {t('Repeat last')}
+            </button>
+          </div>
+        </section>
+      )}
 
       {cards.includes('classes') && (pending ? (
         <section className="card home-class-card">
@@ -391,6 +424,19 @@ export default function Home({ navigate }: { navigate: (path: string) => void })
             </span>
           </div>
           <ProgressBar value={stats.weekDays} max={state.goals.weeklyDays} />
+          <div className="week-dots" aria-label={t('This week')}>
+            {week.map((day) => (
+              <span
+                key={day.date}
+                className={`week-dot${day.trained ? ' is-on' : ''}${day.today ? ' is-today' : ''}`}
+              >
+                <span className="week-dot-day tiny muted">
+                  {new Date(`${day.date}T12:00:00`).toLocaleDateString(localeFor(), { weekday: 'narrow' })}
+                </span>
+                <span className="week-dot-mark" aria-hidden />
+              </span>
+            ))}
+          </div>
           <div className="today-stats">
             <span>
               <span className="display">{stats.streak}</span>

@@ -9,6 +9,8 @@ export interface ResumeSnapshot {
   remainingMs: number;
   elapsedMs: number;
   loggedSets: [number, LoggedSet][];
+  /** The load chosen on the start screen, so a reload keeps it. */
+  workWeightKg?: number;
   savedAt: string;
 }
 
@@ -33,12 +35,14 @@ export function parseResumeSnapshot(
     const elapsedMs = Number.isFinite(snapshot.elapsedMs) ? Math.max(0, Number(snapshot.elapsedMs)) : 0;
     const loggedSets = Array.isArray(snapshot.loggedSets) ? snapshot.loggedSets : [];
     if (!elapsedMs && !index && !loggedSets.length) return null;
+    const workWeightKg = Number(snapshot.workWeightKg);
     return {
       planId,
       index,
       remainingMs,
       elapsedMs,
       loggedSets,
+      ...(Number.isFinite(workWeightKg) && workWeightKg > 0 ? { workWeightKg } : {}),
       savedAt: new Date(savedAt).toISOString(),
     };
   } catch {

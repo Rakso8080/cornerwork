@@ -48,6 +48,7 @@ import { fileToMealPhoto } from '../lib/image.ts';
 import {
   goalPercent,
   periodGoal,
+  periodPace,
   periodRecap,
   periodRecapText,
   type PeriodKind,
@@ -159,6 +160,10 @@ export default function Progress({
     [periodKind, state.sessions, state.weights, state.measurements],
   );
   const periodTarget = useMemo(() => periodGoal(periodKind, state.goals), [periodKind, state.goals]);
+  const periodPaceData = useMemo(
+    () => periodPace(periodRecapData.range, periodRecapData.totals.sessions, periodTarget.sessions),
+    [periodRecapData.range, periodRecapData.totals.sessions, periodTarget.sessions],
+  );
   const weightUnit = state.settings.weightUnit ?? 'kg';
   const periodText = periodRecapText(periodRecapData, periodTarget, weightUnit);
 
@@ -557,6 +562,30 @@ export default function Progress({
                   delta: `${periodRecapData.sessionsChange >= 0 ? '+' : ''}${periodRecapData.sessionsChange}`,
                 })}
           </p>
+        )}
+        {periodPaceData && periodPaceData.expected > 0 && (
+          <p className={`tiny ${periodPaceData.ahead ? 'is-good' : 'is-warn-text'}`}>
+            {t('Pace: {done} of {expected} by today', {
+              done: periodPaceData.done,
+              expected: periodPaceData.expected,
+            })}
+          </p>
+        )}
+        {periodRecapData.load.avgKg !== null && periodRecapData.load.maxKg !== null && (
+          <div className="goal-rows mt-12">
+            <div className="goal-row">
+              <span className="tiny muted">{t('Average working weight')}</span>
+              <span className="small">
+                {weightInUnit(periodRecapData.load.avgKg, weightUnit)} {weightUnit}
+              </span>
+            </div>
+            <div className="goal-row">
+              <span className="tiny muted">{t('Best working weight')}</span>
+              <span className="small">
+                {weightInUnit(periodRecapData.load.maxKg, weightUnit)} {weightUnit}
+              </span>
+            </div>
+          </div>
         )}
         {(periodRecapData.body.weightKg !== null || periodRecapData.body.waistCm !== null) && (
           <div className="goal-rows mt-12">
@@ -1411,6 +1440,14 @@ export default function Progress({
                 <div className="goal-row">
                   <span className="tiny muted">{t("Rounds")}</span>
                   <span className="small">{detail.rounds}</span>
+                </div>
+              )}
+              {typeof detail.workWeightKg === 'number' && detail.workWeightKg > 0 && (
+                <div className="goal-row">
+                  <span className="tiny muted">{t('Working weight')}</span>
+                  <span className="small">
+                    {weightInUnit(detail.workWeightKg, weightUnit)} {weightUnit}
+                  </span>
                 </div>
               )}
               <div className="goal-row">

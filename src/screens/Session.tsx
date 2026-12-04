@@ -3,7 +3,9 @@ import { t, tr } from '../lib/i18n.ts';
 import type { Achievement, NewPr } from '../lib/stats.ts';
 import { computeStats, earnedAchievements, lastExerciseSession, newPrExercises } from '../lib/stats.ts';
 import type { LoggedSet, SessionRecord, SessionPlan } from '../types.ts';
-import { clockMs, sessionMinutes, uid, xpFor } from '../lib/format.ts';
+import { clockMs, relativeDate, sessionMinutes, uid, xpFor } from '../lib/format.ts';
+import { kgToLb, weightFromUnit, weightInUnit } from '../lib/nutrition.ts';
+import { lastWorkingWeight } from '../lib/workload.ts';
 import { useSessionEngine } from '../lib/engine.ts';
 import { clearResume, readResume, writeResume } from '../lib/resume.ts';
 import { restSecondsFor } from '../lib/training.ts';
@@ -33,6 +35,10 @@ interface SummaryData {
   newAchievements: Achievement[];
   prs: NewPr[];
   early: boolean;
+  /** The working weight saved with this session, in kg. */
+  loadKg: number | null;
+  /** The working weight of the last session of the same type before this one. */
+  prevLoadKg: number | null;
 }
 
 function statusLabel(plan: SessionPlan, kind: string, round?: number) {
@@ -106,11 +112,28 @@ export default function Session({ navigate }: { navigate: (path: string) => void
 function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string) => void }) {
   const { state, logSession, update, setSettings } = useStore();
   const resume = useMemo(() => readResume(plan.id), [plan.id]);
+  // The start screen is where the load is set, so a fresh session waits there
+  // instead of counting down while the athlete is still typing.
+  const [prepOpen, setPrepOpen] = useState(!resume);
+  const [prepUnit, setPrepUnit] = useState<'kg' | 'lb'>(state.settings.weightUnit ?? 'kg');
+  // The same family of work keeps its load: a bag day never inherits a barbell
+  // number from a strength day.
+  const loadTypes: SessionRecord['type'][] = BOXING_TYPES.has(plan.type)
+    ? ['boxing', 'shadowboxing', 'combinations']
+    : [plan.type];
+  const suggested = useMemo(
+    () => lastWorkingWeight(state.sessions, loadTypes),
+    [state.sessions, plan.type],
+  );
+  const [prepWeight, setPrepWeight] = useState(() =>
+    suggested ? weightInUnit(suggested.kg, state.settings.weightUnit ?? 'kg') : 0,
+  );
+  const [workWeightKg, setWorkWeightKg] = useState<number | null>(resume?.workWeightKg ?? null);
   const engine = useSessionEngine(
     plan,
     resume
       ? { index: resume.index, remainingMs: resume.remainingMs, elapsedMs: resume.elapsedMs, paused: true }
-      : null,
+      : { index: 0, remainingMs: (plan.blocks[0]?.seconds ?? 0) * 1000, elapsedMs: 0, paused: true },
   );
   const blk = engine.block;
   const [confirmEnd, setConfirmEnd] = useState(false);
@@ -155,11 +178,12 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
         remainingMs: engine.remainingMs,
         elapsedMs: engine.elapsedMs,
         loggedSets: [...loggedRef.current.entries()],
+        ...(workWeightKg ? { workWeightKg } : {}),
         savedAt: new Date().toISOString(),
       });
     }, 600);
     return () => window.clearTimeout(id);
-  }, [plan.id, summary, engine.index, engine.remainingMs, engine.elapsedMs, engine.done]);
+  }, [plan.id, summary, engine.index, engine.remainingMs, engine.elapsedMs, engine.done, workWeightKg]);
 
   const boxingish = BOXING_TYPES.has(plan.type);
   const isStrength = plan.type === 'strength';
@@ -234,6 +258,7 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
       workSec: plan.workSec,
       exercises,
       ...(setLog.length ? { sets: setLog } : {}),
+      ...(workWeightKg ? { workWeightKg } : {}),
       level: plan.level,
       focus: plan.focus,
       programId: plan.programId,
@@ -252,6 +277,8 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
       newAchievements,
       prs: newPrExercises(state.sessions, [record, ...state.sessions], record.id),
       early,
+      loadKg: workWeightKg,
+      prevLoadKg: lastWorkingWeight(state.sessions, loadTypes)?.kg ?? null,
     });
   };
 
@@ -412,6 +439,128 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
     return Array.from({ length: Math.min(plan.rounds, 16) }, (_, i) => i + 1);
   }, [boxingish, plan.rounds]);
 
+  const begin = (kg: number | null) => {
+    setWorkWeightKg(kg);
+    setPrepOpen(false);
+    engine.resume();
+  };
+
+  if (prepOpen) {
+    const step = prepUnit === 'kg' ? 2.5 : 5;
+    const totalMin = Math.max(1, Math.round(engine.totalMs / 60000));
+    const changeUnit = (next: 'kg' | 'lb') => {
+      if (next === prepUnit) return;
+      const kg = prepWeight > 0 ? weightFromUnit(prepWeight, prepUnit) : 0;
+      setPrepUnit(next);
+      setPrepWeight(kg > 0 ? weightInUnit(kg, next) : 0);
+      setSettings({ weightUnit: next });
+    };
+    return (
+      <div className="prep">
+        <div className="prep-glow" aria-hidden />
+        <div className="prep-inner">
+          <button type="button" className="text-link prep-back" onClick={leave}>
+            {t('Back')}
+          </button>
+          <span className="eyebrow accent-text">{t('Before you start')}</span>
+          <h1 className="display prep-title">{plan.title}</h1>
+          <p className="small muted prep-meta">
+            {plan.rounds > 0
+              ? `${t('{count} rounds', { count: plan.rounds })} · ${t('{count} min', { count: totalMin })}`
+              : t('{count} min', { count: totalMin })}
+          </p>
+
+          <section className="card prep-card">
+            <div className="row-between">
+              <span className="eyebrow">{t('Working weight (optional)')}</span>
+              <div className="setlog-units" role="group" aria-label={t('Weight unit')}>
+                {(['kg', 'lb'] as const).map((unit) => (
+                  <button
+                    key={unit}
+                    type="button"
+                    className={`setlog-unit${prepUnit === unit ? ' is-on' : ''}`}
+                    aria-pressed={prepUnit === unit}
+                    onClick={() => changeUnit(unit)}
+                  >
+                    {unit}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="prep-weight">
+              <button
+                type="button"
+                className="prep-step"
+                aria-label={t('Decrease weight')}
+                onClick={() => setPrepWeight((value) => Math.max(0, Math.round((value - step) * 10) / 10))}
+              >
+                <IconMinus size={20} />
+              </button>
+              <span className="prep-value">
+                <input
+                  className="prep-input"
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  max={500}
+                  step={step}
+                  value={prepWeight || ''}
+                  placeholder={t('BW')}
+                  aria-label={t('Working weight')}
+                  onChange={(event) => {
+                    const value = Number(event.target.value);
+                    setPrepWeight(Number.isFinite(value) ? Math.min(500, Math.max(0, value)) : 0);
+                  }}
+                />
+                <span className="prep-unit">{prepUnit}</span>
+              </span>
+              <button
+                type="button"
+                className="prep-step"
+                aria-label={t('Increase weight')}
+                onClick={() => setPrepWeight((value) => Math.min(500, Math.round((value + step) * 10) / 10))}
+              >
+                <IconPlus size={20} />
+              </button>
+            </div>
+            <p className="tiny muted">
+              {t('The load you are working with today. It is saved with the session.')}
+            </p>
+            <p className={`tiny ${suggested ? 'accent-text' : 'muted'}`}>
+              {suggested
+                ? t('Last time: {weight} {unit} · {when}', {
+                    weight: weightInUnit(suggested.kg, prepUnit),
+                    unit: prepUnit,
+                    when: relativeDate(suggested.at),
+                  })
+                : t('No working weight last time.')}
+            </p>
+          </section>
+
+          <button
+            type="button"
+            className="btn btn-primary btn-lg btn-block"
+            onClick={() => begin(prepWeight > 0 ? weightFromUnit(prepWeight, prepUnit) : null)}
+          >
+            <IconPlay size={16} /> {t('Start workout')}
+          </button>
+          <button type="button" className="text-link prep-skip" onClick={() => begin(null)}>
+            {t('Skip weight')}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const loadUnit = state.settings.weightUnit ?? 'kg';
+  const loadShown = summary && summary.loadKg !== null ? weightInUnit(summary.loadKg, loadUnit) : null;
+  const loadDelta =
+    summary && summary.loadKg !== null && summary.prevLoadKg !== null
+      ? loadUnit === 'lb'
+        ? Math.round(kgToLb(summary.loadKg - summary.prevLoadKg) * 10) / 10
+        : Math.round((summary.loadKg - summary.prevLoadKg) * 10) / 10
+      : null;
+
   if (summary) {
     return (
       <div className="summary-screen">
@@ -477,6 +626,26 @@ function Player({ plan, navigate }: { plan: SessionPlan; navigate: (path: string
               <span>
                 <strong>{t("New PR ·")}</strong>
                 {summary.prs.map((pr) => `${pr.name} ${pr.value} ${pr.unit} est.`).join(' · ')}
+              </span>
+            </p>
+          )}
+
+          {summary.loadKg !== null && loadShown !== null && (
+            <p className="notice summary-load">
+              <span>
+                <strong>
+                  {t('Working weight: {weight} {unit}', { weight: loadShown, unit: loadUnit })}
+                </strong>
+                {summary.prevLoadKg !== null && loadDelta !== null && (
+                  <span className="tiny muted block">
+                    {loadDelta === 0
+                      ? t('Same weight as last time')
+                      : t('{delta} {unit} vs last time', {
+                          delta: `${loadDelta > 0 ? '+' : ''}${loadDelta}`,
+                          unit: loadUnit,
+                        })}
+                  </span>
+                )}
               </span>
             </p>
           )}

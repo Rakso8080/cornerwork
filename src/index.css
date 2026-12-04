@@ -2837,8 +2837,8 @@ button.history-row:active {
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  width: 66px;
-  height: 66px;
+  width: 72px;
+  height: 72px;
   justify-content: center;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.14);
@@ -2854,8 +2854,8 @@ button.history-row:active {
   color: #fff;
 }
 .player-ctl-main {
-  width: 82px;
-  height: 82px;
+  width: 88px;
+  height: 88px;
   background: var(--accent);
   border-color: var(--accent-text);
   color: var(--on-accent);
@@ -7953,8 +7953,8 @@ mark {
   gap: 6px;
 }
 .setlog-btn {
-  width: 40px;
-  height: 40px;
+  width: 48px;
+  height: 48px;
   border-radius: 11px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: #ffffff0d;
@@ -7969,7 +7969,7 @@ mark {
 }
 .setlog-value {
   min-width: 74px;
-  height: 40px;
+  height: 48px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -7991,12 +7991,12 @@ mark {
   background: #ffffff0a;
 }
 .setlog-input {
-  width: 54px;
+  width: 62px;
   border: 0;
   background: transparent;
   color: #fff;
   font: inherit;
-  font-size: 17px;
+  font-size: 19px;
   font-variant-numeric: tabular-nums;
   text-align: right;
   padding: 0;
@@ -8021,7 +8021,7 @@ mark {
   color: #ffffff73;
 }
 .setlog-bw {
-  height: 40px;
+  height: 48px;
   padding: 0 8px;
   border-radius: 11px;
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -8855,4 +8855,160 @@ html[dir="rtl"] .insight-row {
 .photo-thumb:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* Pre-workout screen: set the working weight before the first bell. */
+.prep {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(28px + env(safe-area-inset-top)) 18px calc(28px + env(safe-area-inset-bottom));
+  background: var(--bg);
+  overflow: hidden;
+  animation: rise 0.35s cubic-bezier(0.22, 0.8, 0.24, 1) both;
+}
+.prep-glow {
+  position: absolute;
+  inset: -20% -10% 40%;
+  background: radial-gradient(circle at 50% 20%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 65%);
+  pointer-events: none;
+}
+.prep-inner {
+  position: relative;
+  z-index: 1;
+  width: min(100%, 420px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.prep-back {
+  align-self: flex-start;
+  margin-bottom: 2px;
+}
+.prep-title {
+  font-size: calc(32px * var(--text-scale));
+  line-height: 1.02;
+}
+.prep-meta {
+  margin-top: -8px;
+}
+.prep-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+}
+.prep-weight {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 6px 0 2px;
+}
+.prep-step {
+  width: 60px;
+  height: 60px;
+  border-radius: 18px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.prep-step:active {
+  background: var(--surface-3);
+}
+.prep-value {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  min-width: 132px;
+}
+.prep-input {
+  width: 104px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 40px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  padding: 0;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.prep-input::-webkit-outer-spin-button,
+.prep-input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.prep-input::placeholder {
+  color: var(--muted-2);
+  font-size: 18px;
+}
+.prep-unit {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.prep-skip {
+  align-self: center;
+}
+
+/* One-glance consistency strip on Home. */
+.week-dots {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+}
+.week-dot {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.week-dot-day {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.week-dot-mark {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line-2);
+}
+.week-dot.is-on .week-dot-mark {
+  background: var(--accent);
+}
+.week-dot.is-today .week-dot-day {
+  color: var(--accent-text);
+}
+
+/* One-tap repeat of the last timed session. */
+.repeat-card {
+  padding: 16px 18px;
+}
+.repeat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.repeat-title {
+  font-size: calc(20px * var(--text-scale));
+  line-height: 1.1;
+  margin: 2px 0;
+}
+.summary-load {
+  text-align: start;
 }
